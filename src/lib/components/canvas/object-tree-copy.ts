@@ -3,6 +3,7 @@ import { locale } from 'svelte-i18n';
 import { get } from 'svelte/store';
 const en = {
   title: 'Objects', search: 'Find objects', count: '{total} objects · {selected} selected', hidden: '{count} selected outside this view',
+  showLayer: 'Filter by layer', allLayers: 'All layers', emptyLayer: 'No objects on this layer.',
   expandAll: 'Expand all', collapseAll: 'Collapse all', reveal: 'Reveal selection', expand: 'Expand', collapse: 'Collapse',
   help: 'Front objects appear first within each group. Arrows navigate; Space selects; Ctrl/Cmd toggles; Shift selects a visible range. F2 renames. Double-click to locate.',
   stack: 'Object order', stackHint: 'Drag a name above or below a sibling to reorder. Ctrl/Cmd + PgUp or PgDn raises or lowers the selection. Reverse swaps the selected positions.',
@@ -19,6 +20,7 @@ const en = {
 type Key = keyof typeof en;
 const ru: Record<Key, string> = {
   title: 'Объекты', search: 'Найти объекты', count: 'Объектов: {total} · Выбрано: {selected}', hidden: 'Выбрано вне этого списка: {count}',
+  showLayer: 'Фильтр по слою', allLayers: 'Все слои', emptyLayer: 'На этом слое нет объектов.',
   expandAll: 'Развернуть всё', collapseAll: 'Свернуть всё', reveal: 'Показать выбранные', expand: 'Развернуть', collapse: 'Свернуть',
   help: 'В каждой группе передние объекты показаны первыми. Стрелки — переход; пробел — выбор; Ctrl/Cmd — добавить или убрать; Shift — диапазон видимых строк. F2 — переименовать. Двойной щелчок — показать на холсте.',
   stack: 'Порядок объектов', stackHint: 'Перетащите имя выше или ниже соседнего объекта. Ctrl/Cmd + PgUp или PgDn сдвигает выделение на одну позицию. Обратный порядок меняет местами выбранные позиции.',
@@ -34,6 +36,7 @@ const ru: Record<Key, string> = {
 };
 const lv: Record<Key, string> = {
   title: 'Objekti', search: 'Meklēt objektus', count: '{total} objekti · Atlasīti: {selected}', hidden: '{count} atlasīti ārpus šī skata',
+  showLayer: 'Filtrēt pēc slāņa', allLayers: 'Visi slāņi', emptyLayer: 'Šajā slānī nav objektu.',
   expandAll: 'Izvērst visu', collapseAll: 'Sakļaut visu', reveal: 'Parādīt atlasi', expand: 'Izvērst', collapse: 'Sakļaut',
   help: 'Katrā grupā priekšējie objekti ir pirmie. Bultas — pārvietoties; atstarpe — atlasīt; Ctrl/Cmd — pievienot vai noņemt; Shift — redzamo rindu diapazons. F2 — pārdēvēt. Dubultklikšķis — parādīt uz audekla.',
   stack: 'Objektu secība', stackHint: 'Velciet nosaukumu virs vai zem blakusobjekta. Ctrl/Cmd + PgUp vai PgDn pārvieto atlasi par vienu pozīciju. Apgrieztā secība samaina atlasītās pozīcijas.',

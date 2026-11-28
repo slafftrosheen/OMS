@@ -159,6 +159,53 @@ async function harness(run: (value: any) => Promise<void>) {
 }
 
 describe('Corel ordinary repeated Pick click through native tldraw events', () => {
+  it('Ctrl-click opens one nested group at a time and Ctrl+Alt can reach a covered member directly', async () => {
+    await harness(async ({ makeCanvas, act, skew }) => {
+      const f = await makeCanvas(), { installDrawingPickHit } = await import('../../src/lib/components/canvas/drawing-pick-hit');
+      const stop = installDrawingPickHit(f.editor);
+      try {
+        const g = await f.group(true);
+        const point = { x: 150, y: 100 };
+        await act(async () => { f.editor.setFocusedGroup(null); });
+        await f.click(point, { ctrlKey: true });
+        assert.deepEqual(f.editor.getSelectedShapeIds(), [g.inner]);
+        assert.equal(f.editor.getFocusedGroupId(), g.outer);
+        await f.click(point, { ctrlKey: true });
+        assert.deepEqual(f.editor.getSelectedShapeIds(), [g.a]);
+        assert.equal(f.editor.getFocusedGroupId(), g.inner);
+        assert.equal(skew.isDrawingSkewMode(f.editor), false);
+
+        await act(async () => { f.editor.setFocusedGroup(null); });
+        const cover = await f.add('cover', { type: 'geo', props: { w: 100, h: 80, fill: 'solid' } });
+        await f.select(cover);
+        await f.click(point, { ctrlKey: true, altKey: true });
+        assert.deepEqual(f.editor.getSelectedShapeIds(), [g.a]);
+        assert.equal(f.editor.getFocusedGroupId(), g.inner);
+      } finally { stop(); }
+    });
+  });
+
+  it('rechecks a pending Alt-click if overlapping artwork moves before release', async () => {
+    await harness(async ({ makeCanvas, act }) => {
+      const f = await makeCanvas(), { installDrawingPickHit } = await import('../../src/lib/components/canvas/drawing-pick-hit');
+      const stop = installDrawingPickHit(f.editor);
+      try {
+        const back = await f.add('overlap-back'), front = await f.add('overlap-front');
+        await f.select(front);
+        const point = f.screen({ x: 150, y: 100 }), keys = { altKey: true };
+        await f.pointer('pointerdown', point, keys);
+        assert.equal(f.editor.getPath(), 'select.pointing_pick_member');
+        await act(async () => { f.editor.updateShape({ id: back, type: 'cad-path', x: 400 }); });
+        await f.pointer('pointerup', point, keys);
+        assert.deepEqual(f.editor.getSelectedShapeIds(), [front]);
+        await act(async () => { f.editor.updateShape({ id: back, type: 'cad-path', x: 100 }); });
+        await f.pointer('pointerdown', point, keys);
+        await f.pointer('pointerup', point, keys);
+        assert.deepEqual(f.editor.getSelectedShapeIds(), [back]);
+      } finally { stop(); }
+    });
+  });
+
   it('Shift-click toggles the hollow upper object without changing the filled artwork beneath it', async () => {
     await harness(async ({ makeCanvas }) => {
       const f = await makeCanvas(), { installDrawingPickHit } = await import('../../src/lib/components/canvas/drawing-pick-hit');

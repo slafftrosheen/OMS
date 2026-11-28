@@ -319,7 +319,7 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-objects-toggle').click();
     const panel = page.getByTestId('drawing-production-layers');
     await panel.getByText('Production layers', { exact: true }).click();
-    await panel.getByRole('combobox', { name: 'Layer for selection' }).selectOption('cut');
+    await page.getByTestId('drawing-objects-panel').getByRole('combobox', { name: 'Layer for selection' }).selectOption('cut');
     const member = async () => (await scene(page)).shapes.find((shape: any) => shape.id === 'shape:dimension-sample');
     const visible = panel.getByRole('checkbox', { name: 'Show layer', exact: true });
     const lock = panel.getByRole('checkbox', { name: 'Lock layer', exact: true });
@@ -356,7 +356,7 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-objects-toggle').click();
     const layers = page.getByTestId('drawing-production-layers');
     await layers.getByText('Production layers', { exact: true }).click();
-    await layers.getByRole('combobox', { name: 'Layer for selection' }).selectOption('bend');
+    await page.getByTestId('drawing-objects-panel').getByRole('combobox', { name: 'Layer for selection' }).selectOption('bend');
     await page.getByTestId('drawing-files').click();
     await page.getByRole('combobox', { name: 'Cutting layers', exact: true }).selectOption('production');
     await page.getByRole('combobox', { name: 'Layers to export' }).selectOption('bend');
@@ -952,3 +952,34 @@ test('drawing menus retain invalid export options, restore keyboard focus, and e
   expect(png.readUInt32BE(16)).toBe(Math.floor((shape.props.w + 16) * 2));
   expect(png.readUInt32BE(20)).toBe(Math.floor((shape.props.h + 16) * 2));
 });
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} filters the Objects docker by layer, moves the selection and reveals it`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing=1`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.getByRole('button', { name: 'Load Corel editing example', exact: true }).click();
+    await page.getByTestId('drawing-objects-toggle').click();
+    const objects = page.getByTestId('drawing-objects-panel');
+    const tree = objects.getByRole('tree');
+    const assign = objects.getByRole('combobox', { name: 'Layer for selection' });
+    const show = objects.getByRole('combobox', { name: 'Filter by layer' });
+    await tree.getByRole('treeitem', { name: 'Letter A', exact: true }).click();
+    await tree.getByRole('treeitem', { name: 'Panel B', exact: true }).click({ modifiers: ['Control'] });
+    await assign.selectOption('cut');
+    await show.selectOption('layer:cut');
+    await expect(tree.getByRole('treeitem')).toHaveCount(2);
+    await assign.selectOption('engrave');
+    await expect(tree.getByRole('treeitem')).toHaveCount(0);
+    await expect(objects.getByText('No objects on this layer.')).toBeVisible();
+    await page.getByTestId('drawing-undo').click();
+    await expect(tree.getByRole('treeitem')).toHaveCount(2);
+    await show.selectOption('layer:bend');
+    await objects.getByRole('button', { name: 'Reveal selection' }).click();
+    await expect(show).toHaveValue('all');
+    await expect(tree.getByRole('treeitem', { name: 'Letter A', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'Toggle read only', exact: true }).click();
+    await expect(assign).toBeDisabled();
+    await expect(show).toBeEnabled();
+  });
+}

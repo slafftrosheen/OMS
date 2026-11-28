@@ -15,7 +15,7 @@ export interface DrawingObjectRow {
 }
 
 /** Object indices are local to their parent, never a single global stack. */
-export function drawingObjectTree(shapes: readonly TLShape[], collapsed: ReadonlySet<TLShapeId>, search = ''): DrawingObjectRow[] {
+export function drawingObjectTree(shapes: readonly TLShape[], collapsed: ReadonlySet<TLShapeId>, search = '', members?: ReadonlySet<TLShapeId>): DrawingObjectRow[] {
   const byId = new Map(shapes.map(shape => [shape.id, shape]));
   const children = new Map<TLShapeId | null, TLShape[]>();
   for (const shape of shapes) {
@@ -30,7 +30,6 @@ export function drawingObjectTree(shapes: readonly TLShape[], collapsed: Readonl
   // A matching child always brings its ancestor context; a matching group is
   // shown with its contents. Searching never changes the saved collapsed state.
   if (query) {
-    for (const id of matches) for (const parent of ancestorsFromMap(byId, id)) included.add(parent);
     const pending = [...matches];
     const visited = new Set<TLShapeId>();
     while (pending.length) {
@@ -38,6 +37,15 @@ export function drawingObjectTree(shapes: readonly TLShape[], collapsed: Readonl
       if (visited.has(id)) continue;
       visited.add(id);
       for (const child of children.get(id) ?? []) { included.add(child.id); pending.push(child.id); }
+    }
+  }
+  if (members) for (const id of included) if (!members.has(id)) included.delete(id);
+  if (query || members) {
+    // Follow each shared ancestry path once, including in damaged cyclic imports.
+    const pending = [...included];
+    while (pending.length) {
+      const parent = byId.get(pending.pop()!)?.parentId as TLShapeId;
+      if (byId.has(parent) && !included.has(parent)) { included.add(parent); pending.push(parent); }
     }
   }
   const rows: DrawingObjectRow[] = [], visited = new Set<TLShapeId>();
@@ -53,8 +61,8 @@ export function drawingObjectTree(shapes: readonly TLShape[], collapsed: Readonl
       if (visited.has(item.shape.id)) continue;
       visited.add(item.shape.id);
       const own = children.get(item.shape.id) ?? [];
-      const expanded = !!query || !collapsed.has(item.shape.id);
-      rows.push({ ...item, children: own.length, expanded, matched: matches.has(item.shape.id) });
+      const expanded = !!query || !!members || !collapsed.has(item.shape.id);
+      rows.push({ ...item, children: members ? own.filter(child => included.has(child.id)).length : own.length, expanded, matched: matches.has(item.shape.id) && (!members || members.has(item.shape.id)) });
       if (expanded) add(own, item.shape.id, item.depth + 1);
       else {
         // Mark collapsed descendants as visited so they cannot become orphan roots.

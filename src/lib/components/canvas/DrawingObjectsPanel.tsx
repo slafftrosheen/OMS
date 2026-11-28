@@ -1,5 +1,5 @@
 import { fitDrawingSelection } from './drawing-camera';
-import { isProductionLayerHidden, isProductionLayerProtected } from './cad-production-layers';
+import { isProductionLayerHidden, isProductionLayerProtected, productionLayerMembers, readProductionLayers } from './cad-production-layers';
 import { useCadText } from './cad-copy';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useEditor, useValue, type Editor, type TLShapeId } from '@tldraw/tldraw';
@@ -11,7 +11,7 @@ import { CadProductionLayers } from './CadProductionLayers';
 import './drawing-objects.css';
 
 const rowDragType = 'application/x-oms-object-order';
-const sessions = new WeakMap<Editor, { page: string; search: string; collapsed: Set<TLShapeId> }>();
+const sessions = new WeakMap<Editor, { page: string; search: string; filter?: string | null; collapsed: Set<TLShapeId> }>();
 
 export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }: { focusRequest?: number; layerFocusRequest?: number } = {}) {
   const editor = useEditor(), t = useObjectTreeText(), helpId = useId();
@@ -21,6 +21,7 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
     locked: new Set(editor.getCurrentPageShapesSorted().filter(shape => editor.isShapeOrAncestorLocked(shape)).map(shape => shape.id)) }), [editor]);
   const saved = sessions.get(editor);
   const [search, setSearch] = useState(saved?.page === state.page ? saved.search : '');
+  const [filter, setFilter] = useState<string | null | undefined>(saved?.page === state.page ? saved.filter : undefined);
   const [collapsed, setCollapsed] = useState<Set<TLShapeId>>(() => saved?.page === state.page ? saved.collapsed : new Set());
   const [focused, setFocused] = useState<TLShapeId | null>(null), [failed, setFailed] = useState(false);
   const [renaming, setRenaming] = useState(false), [draft, setDraft] = useState('');
@@ -31,13 +32,20 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
   const relativeOrderRef = useRef<HTMLDetailsElement>(null), referenceRef = useRef<HTMLSelectElement>(null);
   const lastPage = useRef(state.page);
   useEffect(() => {
-    if (lastPage.current !== state.page) { lastPage.current = state.page; setSearch(''); setCollapsed(new Set()); setFocused(null); anchor.current = null; }
+    if (lastPage.current !== state.page) { lastPage.current = state.page; setSearch(''); setFilter(undefined); setCollapsed(new Set()); setFocused(null); anchor.current = null; }
   }, [state.page]);
-  useEffect(() => { sessions.set(editor, { page: state.page, search, collapsed }); }, [editor, state.page, search, collapsed]);
-  const rows = useMemo(() => drawingObjectTree(state.shapes, collapsed, search), [state.shapes, collapsed, search]);
+  useEffect(() => { sessions.set(editor, { page: state.page, search, filter, collapsed }); }, [editor, state.page, search, filter, collapsed]);
+  const { layers, members } = useValue('object tree production layers', () => {
+    const layers = readProductionLayers(editor);
+    return { layers, members: productionLayerMembers(editor.getCurrentPageShapesSorted(), layers) };
+  }, [editor]);
+  const activeFilter = filter !== undefined && members.has(filter) ? filter : undefined;
+  const layerMembers = activeFilter === undefined ? undefined : members.get(activeFilter);
+  const filtered = !!search.trim() || !!layerMembers;
+  const rows = useMemo(() => drawingObjectTree(state.shapes, collapsed, search, layerMembers), [state.shapes, collapsed, search, layerMembers]);
   const ids = rows.map(row => row.shape.id);
   const visibleIds = new Set(ids), selectedIds = new Set(state.selected);
-  const selectableIds = rows.filter(row => !isProductionLayerHidden(row.shape)).map(row => row.shape.id);
+  const selectableIds = rows.filter(row => !isProductionLayerHidden(row.shape) && (!layerMembers || layerMembers.has(row.shape.id))).map(row => row.shape.id);
   const tabId = focused && visibleIds.has(focused) ? focused : state.selected.find(id => visibleIds.has(id)) ?? ids[0];
   const single = state.selected.length === 1 ? state.shapes.find(shape => shape.id === state.selected[0]) : undefined;
   const alias = single ? drawingObjectAlias(single) : '';
@@ -114,7 +122,7 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
     }
   };
   const reveal = () => {
-    setSearch(''); setCollapsed(previous => {
+    setSearch(''); setFilter(undefined); setCollapsed(previous => {
       const next = new Set(previous);
       for (const id of state.selected) for (const parent of drawingObjectAncestors(state.shapes, id)) next.delete(parent);
       return next;
@@ -126,7 +134,7 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
     const index = ids.indexOf(row.shape.id), additive = event.ctrlKey || event.metaKey;
     let next: TLShapeId | undefined;
     if (additive && !event.altKey && !event.shiftKey && (event.key === 'PageUp' || event.key === 'PageDown')) {
-      if (!state.readonly && !isProductionLayerHidden(row.shape) && !state.locked.has(row.shape.id)) {
+      if (!state.readonly && selectableIds.includes(row.shape.id) && !state.locked.has(row.shape.id)) {
         if (!selectedIds.has(row.shape.id)) select(row.shape.id);
         setFailed(!reorderDrawingObjects(editor, event.key === 'PageUp' ? 'forward' : 'backward'));
       }
@@ -135,13 +143,13 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
     else if (event.key === 'Home') next = ids[0];
     else if (event.key === 'End') next = ids.at(-1);
     else if (event.key === 'ArrowRight') {
-      if (row.children && !row.expanded && !search.trim()) toggle(row.shape.id);
+      if (row.children && !row.expanded && !filtered) toggle(row.shape.id);
       else if (rows[index + 1]?.parent === row.shape.id) next = rows[index + 1].shape.id;
     } else if (event.key === 'ArrowLeft') {
-      if (row.children && row.expanded && !search.trim()) toggle(row.shape.id);
+      if (row.children && row.expanded && !filtered) toggle(row.shape.id);
       else if (row.parent) next = row.parent;
     } else if (event.key === ' ' || event.key === 'Enter') select(row.shape.id, { toggle: additive, range: event.shiftKey });
-    else if (event.key === 'F2') {
+    else if (event.key === 'F2' && selectableIds.includes(row.shape.id) && !state.readonly && !state.locked.has(row.shape.id)) {
       select(row.shape.id); setRenaming(true);
       // Selecting a different row resets the form; focus after that render.
       requestAnimationFrame(() => { setRenaming(true); requestAnimationFrame(() => { nameRef.current?.focus(); nameRef.current?.select(); }); });
@@ -151,12 +159,13 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
   };
   const hiddenSelected = state.selected.reduce((count, id) => count + (visibleIds.has(id) ? 0 : 1), 0);
   return <section className="drawing-objects-panel" data-testid="drawing-objects-panel" onKeyDown={event => event.stopPropagation()}>
-    <CadProductionLayers focusRequest={layerFocusRequest} />
+    <CadProductionLayers focusRequest={layerFocusRequest} layers={layers} members={members} filter={activeFilter}
+      onFilter={value => { setFilter(value); anchor.current = null; endDrag(); }} />
     <p className="drawing-help" aria-live="polite">{t('count').replace('{total}', String(state.shapes.length)).replace('{selected}', String(state.selected.length))}{hiddenSelected > 0 && <> · {t('hidden').replace('{count}', String(hiddenSelected))}</>}</p>
     <label className="drawing-object-search"><span>{t('search')}</span><input type="search" value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></label>
     <div className="drawing-tree-actions">
-      <button type="button" disabled={!rows.length || !!search.trim()} onClick={() => setCollapsed(new Set())}>{t('expandAll')}</button>
-      <button type="button" disabled={!rows.length || !!search.trim()} onClick={() => setCollapsed(new Set(state.shapes.map(shape => shape.id)))}>{t('collapseAll')}</button>
+      <button type="button" disabled={!rows.length || filtered} onClick={() => setCollapsed(new Set())}>{t('expandAll')}</button>
+      <button type="button" disabled={!rows.length || filtered} onClick={() => setCollapsed(new Set(state.shapes.map(shape => shape.id)))}>{t('collapseAll')}</button>
       <button type="button" disabled={!state.selected.length} onClick={reveal}>{t('reveal')}</button>
     </div>
     <p className="drawing-help" id={helpId}>{t('help')}</p>
@@ -165,30 +174,31 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
         const shape = row.shape, selected = selectedIds.has(shape.id), locked = state.locked.has(shape.id);
         const parentLocked = state.locked.has(shape.parentId as TLShapeId), name = drawingObjectName(shape);
         const hiddenByLayer = isProductionLayerHidden(shape), layerProtected = isProductionLayerProtected(shape);
+        const unavailable = hiddenByLayer || !!layerMembers && !layerMembers.has(shape.id);
         return <div key={shape.id} ref={node => { if (node) rowRefs.current.set(shape.id, node); else rowRefs.current.delete(shape.id); }}
           role="treeitem" aria-label={`${name}${hiddenByLayer ? `, ${label('productionHiddenObject')}` : locked ? `, ${t('locked')}` : ''}`} aria-level={row.depth + 1} aria-posinset={row.position} aria-setsize={row.siblings}
-          aria-expanded={row.children ? row.expanded : undefined} aria-selected={selected} aria-disabled={hiddenByLayer || undefined} tabIndex={shape.id === tabId ? 0 : -1}
-          className={`drawing-tree-row${selected ? ' is-selected' : ''}${search.trim() && !row.matched ? ' is-context' : ''}`}
+          aria-expanded={row.children ? row.expanded : undefined} aria-selected={selected} aria-disabled={unavailable || undefined} tabIndex={shape.id === tabId ? 0 : -1}
+          className={`drawing-tree-row${selected ? ' is-selected' : ''}${filtered && !row.matched ? ' is-context' : ''}`}
           style={{ paddingInlineStart: Math.min(row.depth, 8) * 12 + 3 }} data-testid="drawing-object-row"
-          onDragOver={event => overRow(event, shape.id, hiddenByLayer)} onDrop={event => overRow(event, shape.id, hiddenByLayer, true)}
+          onDragOver={event => overRow(event, shape.id, unavailable)} onDrop={event => overRow(event, shape.id, unavailable, true)}
           onDragLeave={event => {
             if (drag.current?.marked === event.currentTarget && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) clearDropLine();
           }}
           onFocus={() => setFocused(shape.id)} onKeyDown={event => onTreeKey(event, row)}
           onClick={event => { select(shape.id, { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey }); focusRow(shape.id); }}
-          onDoubleClick={() => { if (!hiddenByLayer) { select(shape.id); fitDrawingSelection(editor); } }}>
-          {row.children ? <button type="button" tabIndex={-1} className="drawing-tree-expander" disabled={!!search.trim()} aria-label={t(row.expanded ? 'collapse' : 'expand')} onClick={event => { event.stopPropagation(); toggle(shape.id); }} onDoubleClick={event => event.stopPropagation()}><TreeIcon kind={row.expanded ? 'expanded' : 'collapsed'} /></button> : <span className="drawing-tree-expander" />}
-          <span className="drawing-tree-label" draggable={!state.readonly && !locked && !hiddenByLayer && (!selected || state.canReorder)}
+          onDoubleClick={() => { if (!unavailable) { select(shape.id); fitDrawingSelection(editor); } }}>
+          {row.children ? <button type="button" tabIndex={-1} className="drawing-tree-expander" disabled={filtered} aria-label={t(row.expanded ? 'collapse' : 'expand')} onClick={event => { event.stopPropagation(); toggle(shape.id); }} onDoubleClick={event => event.stopPropagation()}><TreeIcon kind={row.expanded ? 'expanded' : 'collapsed'} /></button> : <span className="drawing-tree-expander" />}
+          <span className="drawing-tree-label" draggable={!state.readonly && !locked && !unavailable && (!selected || state.canReorder)}
             onDragStart={event => startDrag(event, shape.id)} onDragEnd={endDrag}>
           <TreeIcon kind={shape.type === 'group' || row.children ? 'group' : shape.type === 'text' ? 'text' : shape.type === 'image' || shape.type === 'document' ? 'file' : 'object'} />
           <span className="drawing-tree-name" title={name}>{name}</span>{hiddenByLayer && <small>{label('productionHiddenObject')}</small>}{row.children > 0 && <span className="drawing-tree-count" aria-hidden="true">{row.children}</span>}
           </span>
-          <button type="button" tabIndex={-1} className="drawing-tree-lock" title={layerProtected ? label('productionObjectProtected') : parentLocked ? t('lockedParent') : t(shape.isLocked ? 'unlock' : 'lock')} aria-label={t(shape.isLocked ? 'unlock' : 'lock')} disabled={state.readonly || parentLocked || layerProtected}
+          <button type="button" tabIndex={-1} className="drawing-tree-lock" title={layerProtected ? label('productionObjectProtected') : parentLocked ? t('lockedParent') : t(shape.isLocked ? 'unlock' : 'lock')} aria-label={t(shape.isLocked ? 'unlock' : 'lock')} disabled={state.readonly || parentLocked || layerProtected || unavailable}
             onClick={event => { event.stopPropagation(); setFailed(!toggleDrawingObjectLock(editor, shape.id)); }} onDoubleClick={event => event.stopPropagation()}><TreeIcon kind={locked ? 'lock' : 'unlock'} /></button>
         </div>;
       })}
     </div>
-    {!rows.length && <p className="drawing-help">{t(search.trim() ? 'noMatches' : 'empty')}</p>}
+    {!rows.length && <p className="drawing-help">{t(search.trim() ? 'noMatches' : layerMembers ? 'emptyLayer' : 'empty')}</p>}
     <div className="drawing-tree-actions" aria-label={t('stack')}>
       {(['front', 'forward', 'backward', 'back'] as const).map((action: ObjectStackAction) => <button type="button" key={action} disabled={!state.canReorder} onClick={() => setFailed(!reorderDrawingObjects(editor, action))}>{t(action)}</button>)}
       <button type="button" disabled={!state.stack || state.stack.selected.length < 2} onClick={() => order({ kind: 'reverse' })} data-testid="drawing-object-reverse-order">{t('reverse')}</button>

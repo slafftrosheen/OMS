@@ -1,4 +1,7 @@
 .drawing-objects-panel { min-width: 0; }
+.drawing-objects-panel .drawing-layer-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 4px 8px; margin-bottom: 6px; }
+.drawing-layer-controls .drawing-cad-field { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.drawing-layer-controls select { min-width: 0; width: 100%; }
 .drawing-tree-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .drawing-tree-actions button { flex: 1 1 auto; min-height: 26px; }
 .drawing-object-tree { display: flex; flex-direction: column; border: 1px solid var(--border-color, #cbd5e1); border-radius: 3px; max-height: 52vh; overflow: auto; }

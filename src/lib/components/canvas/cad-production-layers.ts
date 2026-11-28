@@ -187,6 +187,18 @@ export function removeProductionLayer(editor: Editor, id: string, target: string
 }
 
 const protectedLayerTypes = new Set(['order-details', 'order-address', 'profile-7st']);
+export function productionLayerMembers(shapes: readonly TLShape[], layers: readonly ProductionLayer[]) {
+  const members = new Map<string | null, Set<TLShapeId>>([[null, new Set()]]);
+  for (const layer of layers) members.set(layer.id, new Set());
+  for (const shape of shapes) {
+    const id = productionLayerId(shape);
+    const layer = id ? members.get(id) : undefined;
+    if (layer) layer.add(shape.id);
+    else if (shape.type !== 'group' && shape.type !== 'frame' && !protectedLayerTypes.has(shape.type)) members.get(null)!.add(shape.id);
+  }
+  return members;
+}
+
 export function assignableProductionObjects(editor: Editor): TLShape[] {
   const selected = [...editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])]
     .map(id => editor.getShape(id)).filter((shape): shape is TLShape => !!shape);
@@ -195,11 +207,13 @@ export function assignableProductionObjects(editor: Editor): TLShape[] {
 }
 
 export function assignProductionLayer(editor: Editor, id: string | null): boolean {
-  if (editor.getInstanceState().isReadonly || id && !readProductionLayers(editor).some(layer => layer.id === id)) return false;
+  const layers = readProductionLayers(editor);
+  if (editor.getInstanceState().isReadonly || (id !== null && !layers.some(layer => layer.id === id))) return false;
   const shapes = assignableProductionObjects(editor);
   if (!shapes.length) return false;
-  const page = editor.getCurrentPage(), layers = readProductionLayers(editor);
-  return drawingTransaction(editor, () => { projectLayerState(editor, page, layers, new Map(shapes.map(shape => [shape.id, id]))); });
+  const changed = shapes.filter(shape => (productionLayerId(shape) ?? null) !== id);
+  if (!changed.length) return true;
+  return writeProductionLayers(editor, layers, new Map(changed.map(shape => [shape.id, id])));
 }
 
 export function selectableProductionLayerObjects(editor: Editor, id: string): TLShapeId[] {

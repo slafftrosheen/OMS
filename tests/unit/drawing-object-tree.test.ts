@@ -1,6 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
+import { assignProductionLayer, productionLayerMembers } from '../../src/lib/components/canvas/cad-production-layers';
 import { canReorderDrawingObjects, drawingObjectAncestors, drawingObjectTree, reorderDrawingObjects, resolveObjectTreeSelection, selectDrawingObject } from '../../src/lib/components/canvas/drawing-object-tree';
 
 const id = (name: string) => `shape:${name}` as TLShapeId;
@@ -26,6 +27,18 @@ function fakeEditor(initial = fixture()) {
 }
 
 describe('Objects hierarchy and selection', () => {
+  it('intersects search with layer members and exposes their parent groups without changing collapse state', () => {
+    const collapsed = new Set([id('group'), id('nested')]);
+    const members = new Set([id('needle'), id('front')]);
+    const rows = drawingObjectTree(fixture(), collapsed, '', members);
+    assert.deepEqual(names(rows), ['front', 'group', 'nested', 'needle'].map(id));
+    assert.deepEqual(rows.map(row => row.matched), [true, false, false, true]);
+    assert.equal(rows[1].children, 1);
+    assert.deepEqual(names(drawingObjectTree(fixture(), collapsed, 'group', members)), ['group', 'nested', 'needle'].map(id));
+    assert.deepEqual(names(drawingObjectTree(fixture(), collapsed, 'low', members)), []);
+    assert.deepEqual(names(drawingObjectTree(fixture(), collapsed, '', new Set())), []);
+    assert.deepEqual([...collapsed], [id('group'), id('nested')]);
+  });
   it('sorts each sibling stack front-first and retains nested depth', () => {
     const rows = drawingObjectTree(fixture(), new Set());
     assert.deepEqual(names(rows), ['front', 'group', 'nested', 'needle', 'low', 'back'].map(id));
@@ -107,5 +120,33 @@ describe('Objects stacking', () => {
     f.api.bringToFront = () => { f.shapes().find(shape => shape.id === id('front'))!.index = 'z9' as TLShape['index']; throw new Error('native failure'); };
     assert.equal(reorderDrawingObjects(f.editor, 'front'), false);
     assert.equal(f.shapes().find(shape => shape.id === id('front'))!.index, 'a4');
+  });
+});
+
+describe('Objects production layer controls', () => {
+  it('counts unassigned artwork including a missing definition, while a structural parent supplies context', () => {
+    const shapes = [
+      shape('case', 'page:one', 'a1', 'group'), shape('outline', id('case'), 'a1', 'geo', { meta: { omsProductionLayer: 'cut' } }),
+      shape('old', id('case'), 'a2', 'geo', { meta: { omsProductionLayer: 'retired' } }), shape('new'),
+      shape('form', 'page:one', 'a3', 'order-details'),
+    ];
+    const layers = [{ id: 'cut', name: 'Cut', visible: true, locked: false, includeInDxf: true }];
+    const members = productionLayerMembers(shapes, layers);
+    assert.deepEqual([...members.get('cut')!], [id('outline')]);
+    assert.deepEqual([...members.get(null)!], [id('old'), id('new')]);
+  });
+
+  it('keeps a multi-object layer move atomic if the editor only accepts the first update', () => {
+    const session = fakeEditor([shape('one'), shape('two')]);
+    session.select('one', 'two');
+    const editor = Object.assign(session.editor, {
+      getCurrentPage: () => ({ id: 'page:one', meta: {} }),
+      getCurrentPageId: () => 'page:one',
+      getPageShapeIds: () => session.api.getCurrentPageShapeIds(),
+      updateShapes: (updates: Partial<TLShape>[]) => { Object.assign(session.shapes()[0], updates[0]); },
+    });
+    assert.equal(assignProductionLayer(editor, 'cut'), false);
+    assert.deepEqual(session.shapes().map(item => item.meta), [{ omsObjectName: 'one' }, { omsObjectName: 'two' }]);
+    assert.deepEqual(session.api.getSelectedShapeIds(), [id('one'), id('two')]);
   });
 });

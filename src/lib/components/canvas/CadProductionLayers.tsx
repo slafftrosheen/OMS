@@ -1,10 +1,20 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { useEditor, useValue } from '@tldraw/tldraw';
+import { useEditor, useValue, type TLShapeId } from '@tldraw/tldraw';
+import { useObjectTreeText } from './object-tree-copy';
 import { useCadText } from './cad-copy';
 import { addProductionLayer, assignableProductionObjects, assignProductionLayer, MAX_PRODUCTION_LAYER_NAME,
-  MAX_PRODUCTION_LAYERS, productionDxfNames, productionLayerId, readProductionLayers, removeProductionLayer, selectableProductionLayerObjects, selectProductionLayer, updateProductionLayer } from './cad-production-layers';
+  type ProductionLayer, MAX_PRODUCTION_LAYERS, productionDxfNames, productionLayerId, readProductionLayers, removeProductionLayer, selectableProductionLayerObjects, selectProductionLayer, updateProductionLayer } from './cad-production-layers';
 
-export function CadProductionLayers({ focusRequest = 0 }: { focusRequest?: number } = {}) {
+interface ProductionLayerControls {
+  layers: ProductionLayer[];
+  members: ReadonlyMap<string | null, ReadonlySet<TLShapeId>>;
+  filter: string | null | undefined;
+  onFilter: (id: string | null | undefined) => void;
+  focusRequest?: number;
+}
+
+export function CadProductionLayers({ focusRequest = 0, layers, members, filter, onFilter }: ProductionLayerControls) {
+  const t = useObjectTreeText();
   const editor = useEditor(), { label } = useCadText();
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -16,19 +26,13 @@ export function CadProductionLayers({ focusRequest = 0 }: { focusRequest?: numbe
   const [failed, setFailed] = useState(false);
   const [removal, setRemoval] = useState<{ source: string; destination: string }>();
   const removalHint = useId();
-  const { layers, selected, readonly, counts } = useValue('production layers', () => {
-    const counts = new Map<string, number>();
-    for (const shape of editor.getCurrentPageShapesSorted()) {
-      const id = productionLayerId(shape);
-      if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-    return { layers: readProductionLayers(editor), selected: assignableProductionObjects(editor),
-      readonly: editor.getInstanceState().isReadonly, counts };
-  }, [editor]);
+  const { selected, readonly } = useValue('production layer selection', () => ({
+    selected: assignableProductionObjects(editor), readonly: editor.getInstanceState().isReadonly
+  }), [editor]);
   const current = layers.find(layer => layer.id === picked) ?? layers[0];
   const names = productionDxfNames(layers);
   const pendingRemoval = current && removal?.source === current.id ? removal : undefined;
-  const memberCount = current ? counts.get(current.id) ?? 0 : 0;
+  const memberCount = current ? members.get(current.id)?.size ?? 0 : 0;
   const removalChoices = layers.filter(layer => layer.id !== current?.id);
   const removalDestination = pendingRemoval?.destination ?? '';
   const validRemoval = !memberCount || removalDestination === 'none' ||
@@ -36,24 +40,36 @@ export function CadProductionLayers({ focusRequest = 0 }: { focusRequest?: numbe
   const selectable = useValue('selectable layer objects', () => current ? selectableProductionLayerObjects(editor, current.id) : [], [editor, current?.id]);
   const ids = new Set(selected.map(shape => productionLayerId(shape) ?? ''));
   const assigned = ids.size === 1 ? ids.values().next().value : undefined;
-  const assignment = assigned === undefined ? selected.length ? 'mixed' : '' : layers.some(layer => layer.id === assigned) ? assigned : '';
-  return <details ref={details} className="drawing-cad-section" data-testid="drawing-production-layers">
+  const assignment = assigned === undefined ? selected.length ? ':mixed' : '' : layers.some(layer => layer.id === assigned) ? assigned : '';
+  return <>
+    <div className="drawing-cad-fields drawing-layer-controls">
+      <label className="drawing-cad-field"><span>{t('showLayer')}</span>
+        <select value={filter === undefined ? 'all' : filter === null ? 'none' : `layer:${filter}`}
+          onChange={event => onFilter(event.target.value === 'all' ? undefined : event.target.value === 'none' ? null : event.target.value.slice('layer:'.length))}>
+          <option value="all">{t('allLayers')}</option>
+          <option value="none">{label('productionUnassigned')} ({members.get(null)?.size ?? 0})</option>
+          {layers.map(layer => <option key={layer.id} value={`layer:${layer.id}`}>{layer.name} ({members.get(layer.id)?.size ?? 0})</option>)}
+        </select>
+      </label>
+      <label className="drawing-cad-field">
+        <span>{label('productionAssign')}</span>
+        <select value={assignment} disabled={readonly || !selected.length} onChange={event => setFailed(!assignProductionLayer(editor, event.target.value || null))}>
+          {assignment === ':mixed' && <option value=":mixed" disabled>{label('productionMixed')}</option>}
+          <option value="">{label('productionUnassigned')}</option>
+          {layers.map(layer => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
+        </select>
+      </label>
+    </div>
+    {failed && <p className="drawing-help is-error" role="alert">{label('failed')}</p>}
+    <details ref={details} className="drawing-cad-section" data-testid="drawing-production-layers">
     <summary>{label('productionLayers')}</summary>
     <p className="drawing-help">{label('productionLayerHelp')}</p>
-    <label className="drawing-cad-field">
-      <span>{label('productionAssign')}</span>
-      <select value={assignment} disabled={readonly || !selected.length} onChange={event => setFailed(!assignProductionLayer(editor, event.target.value || null))}>
-        {assignment === 'mixed' && <option value="mixed" disabled>{label('productionMixed')}</option>}
-        <option value="">{label('productionUnassigned')}</option>
-        {layers.map(layer => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
-      </select>
-    </label>
     {current && <div className="drawing-cad-fields">
       <label className="drawing-cad-field"><span>{label('productionLayerEdit')}</span>
         <select value={current.id} onChange={event => {
           setPicked(event.target.value); setRename(''); setRemoval(undefined); setFailed(false);
         }}>
-          {layers.map(layer => <option key={layer.id} value={layer.id}>{layer.name} ({counts.get(layer.id) ?? 0})</option>)}
+          {layers.map(layer => <option key={layer.id} value={layer.id}>{layer.name} ({members.get(layer.id)?.size ?? 0})</option>)}
         </select>
       </label>
       <button type="button" disabled={!selectable.length} onClick={() => setFailed(!selectProductionLayer(editor, current.id))}>
@@ -120,6 +136,6 @@ export function CadProductionLayers({ focusRequest = 0 }: { focusRequest?: numbe
         }
       }}>{label('productionAddLayer')}</button>
     </fieldset>
-    {failed && <p className="drawing-help is-error" role="alert">{label('failed')}</p>}
-  </details>;
+    </details>
+  </>;
 }
