@@ -118,6 +118,12 @@ function validateCopy(editor: Editor, roots: TLShapeId[], offset: CadPoint): TLS
   return shapes;
 }
 
+/** A drag can request a copy after native translation has already begun. */
+export function canDuplicateMovingSelection(editor: Editor): boolean {
+  try { return !!validateCopy(editor, arrangementRoots(editor), { x: 0, y: 0 }); }
+  catch { return false; }
+}
+
 /** Shared toolbar, Ctrl+D and in-place copy command. Native duplication keeps
  * editable groups, paint, assets and bindings; rejection cannot leave half a copy.
  * An explicit offset bypasses remembered displacement (e.g. numpad + at {0,0}). */

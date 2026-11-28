@@ -10,6 +10,7 @@ function* pickHits(editor: Editor, point: VecLike) {
     const shape = shapes[index];
     if (shape.type === 'group' || !shape.opacity || editor.isShapeOrAncestorLocked(shape)) continue;
     if (!editor.getShapePageBounds(shape)?.containsPoint(point, margin)) continue;
+    if (editor.findShapeAncestor(shape, ancestor => ancestor.opacity === 0)) continue;
     const inside = shape.type !== 'frame';
     if (editor.isPointInShape(shape, point, { margin, hitInside: inside })) {
       yield shape;
@@ -20,6 +21,8 @@ function* pickHits(editor: Editor, point: VecLike) {
       if ('hitTestPickInterior' in geometry && typeof geometry.hitTestPickInterior === 'function' &&
           geometry.hitTestPickInterior(editor.getPointInShapeSpace(shape, point))) yield shape;
     }
+    // A frame masks the layer below it, even when its empty interior is hit.
+    if (!inside && editor.isPointInShape(shape, point, { hitInside: true })) break;
   }
 }
 
@@ -49,9 +52,10 @@ class PointingPickMember extends StateNode {
     this.parent.getCurrent()?.onPointerMove?.(info);
   };
   override onPointerUp: NonNullable<StateNode['onPointerUp']> = info => {
-    const { target, drill } = this.press, editor = this.editor;
+    const { drill } = this.press, editor = this.editor;
     if (info.pointerId !== this.press.info.pointerId) return;
-    if (editor.getAncestorPageId(target.id) === editor.getCurrentPageId() && !editor.isShapeOrAncestorLocked(target) &&
+    const target = editor.getShape(this.press.target.id);
+    if (target && editor.getAncestorPageId(target) === editor.getCurrentPageId() && !editor.isShapeOrAncestorLocked(target) &&
         !editor.getInstanceState().isReadonly) {
       editor.run(() => {
         const group = drill && editor.findShapeAncestor(target, shape => shape.type === 'group');
@@ -70,12 +74,42 @@ class PointingPickMember extends StateNode {
   override onComplete = this.onCancel;
 }
 
+/** Blank space inside a multi-selection or a compound contour is still paper.
+ * Dragging there starts a marquee. The center X has its own selection target. */
+class PointingPickPaper extends StateNode {
+  static override id = 'pointing_pick_paper';
+  private pointerId = -1;
+  override onEnter = (info: TLPointerEventInfo) => {
+    this.pointerId = info.pointerId;
+    if (!info.shiftKey && this.editor.getSelectedShapeIds().length) {
+      this.editor.mark('selecting none');
+      this.editor.selectNone();
+    }
+  };
+  override onPointerMove: NonNullable<StateNode['onPointerMove']> = info => {
+    if (info.pointerId === this.pointerId && this.editor.inputs.isDragging) this.parent.transition('brushing', info);
+  };
+  override onPointerUp: NonNullable<StateNode['onPointerUp']> = info => {
+    if (info.pointerId !== this.pointerId) return;
+    const group = this.editor.getFocusedGroup();
+    if (!info.shiftKey && group && !this.editor.isPointInShape(group, this.editor.inputs.currentPagePoint, { hitInside: true })) {
+      this.editor.setFocusedGroup(null);
+    }
+    this.parent.transition('idle');
+  };
+  override onCancel = () => { this.parent.transition('idle'); };
+  override onInterrupt = this.onCancel;
+  override onComplete = this.onCancel;
+}
+
 export function installDrawingPickHit(editor: Editor): () => void {
   const select = editor.getStateDescendant('select'), children = select?.children;
   const idle = children?.idle, nativeDown = idle?.onPointerDown;
   if (!select || !children || !idle || !nativeDown) return () => {};
   const state = new PointingPickMember(editor, select);
+  const paper = new PointingPickPaper(editor, select);
   children[state.id] = state;
+  children[paper.id] = paper;
   let forwarding = false;
   const down: typeof nativeDown = info => {
     // Idle re-enters its own handler when it resolves a canvas hit to a shape.
@@ -88,31 +122,53 @@ export function installDrawingPickHit(editor: Editor): () => void {
         isCadNodeEditing(editor) || isDrawingPointerGestureActive(editor) || info.target === 'handle' ||
         (info.target === 'selection' && info.handle)) return native();
     const point = editor.inputs.currentPagePoint;
-    if (!info.ctrlKey && !info.altKey) {
+    if (!info.ctrlKey && !info.altKey && !info.shiftKey) {
       if (info.target !== 'canvas') return native();
       const hit = firstDrawingPickHit(editor, point);
       if (hit) return native({ ...info, target: 'shape', shape: hit });
-      return native();
+      select.transition(paper.id, info);
+      return;
     }
     const candidates = new Map<string, TLShape>();
+    let first: TLShape | undefined;
     for (const shape of pickHits(editor, point)) {
+      first ??= shape;
       const candidate = info.ctrlKey ? shape : editor.getOutermostSelectableShape(shape);
       candidates.set(candidate.id, candidate);
       if (!info.altKey) break;
     }
     const stack = [...candidates.values()];
     const drill = info.ctrlKey && stack.some(shape => editor.findShapeAncestor(shape, parent => parent.type === 'group'));
-    if (!stack.length || !drill && stack.length < 2) return native();
+    const shiftPick = info.shiftKey && !info.ctrlKey && !info.altKey && info.target !== 'selection';
+    if (!first) {
+      if (shiftPick && info.target === 'canvas') select.transition(paper.id, info);
+      else native();
+      return;
+    }
+    if (!shiftPick && !drill && stack.length < 2) return native();
     const selected = editor.getSelectedShapeIds();
     const current = stack.findIndex(shape => selected.includes(shape.id));
     const target = info.altKey && info.shiftKey ? stack.find(shape => !selected.includes(shape.id)) ?? stack[0]
       : stack[info.altKey ? (current + 1) % stack.length : 0];
-    select.transition(state.id, { info, target, drill, resumeNativeDrag: native } satisfies ModifiedPress);
+    // By the first drag event the pointer can already be over a different shape.
+    // Give the native tool the artwork and page point from the original press.
+    const start = point.clone(), pressedId = first.id;
+    const resumeNativeDrag = () => {
+      const pressed = editor.getShape(pressedId);
+      if (!pressed || editor.getInstanceState().isReadonly || editor.isShapeOrAncestorLocked(pressed) ||
+          editor.getAncestorPageId(pressed) !== editor.getCurrentPageId()) return;
+      const current = editor.inputs.currentPagePoint;
+      editor.inputs.currentPagePoint = start;
+      try { native(info.target === 'selection' ? info : { ...info, target: 'shape', shape: pressed }); }
+      finally { editor.inputs.currentPagePoint = current; }
+    };
+    select.transition(state.id, { info, target, drill, resumeNativeDrag } satisfies ModifiedPress);
   };
   idle.onPointerDown = down;
   return () => {
-    if (select.getCurrent() === state) select.transition('idle');
+    if (select.getCurrent() === state || select.getCurrent() === paper) select.transition('idle');
     if (idle.onPointerDown === down) idle.onPointerDown = nativeDown;
     if (children[state.id] === state) delete children[state.id];
+    if (children[paper.id] === paper) delete children[paper.id];
   };
 }

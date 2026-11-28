@@ -304,16 +304,19 @@ function NumberField({ field, value, disabled, label }: { field: DrawingTransfor
   const editor = useEditor();
   const [draft, setDraft] = useState('');
   const cancelBlur = useRef(false);
+  const editingShape = useRef<TLShapeId | undefined>();
   useEffect(() => { setDraft(value === undefined ? '' : String(Math.round(value * 100) / 100)); }, [value]);
   function commit() {
     if (cancelBlur.current) { cancelBlur.current = false; return; }
+    if (disabled || !editingShape.current || editor.getOnlySelectedShape()?.id !== editingShape.current) return;
     if (value !== undefined && Number(draft) === Math.round(value * 100) / 100) return;
     if (draft.trim() && transformDrawingSelection(editor, field, Number(draft))) return;
     setDraft(value === undefined ? '' : String(Math.round(value * 100) / 100));
   }
   return <label className="drawing-number"><span>{field === 'rotation' ? '∠' : field.toUpperCase()}</span>
     <input type="number" aria-label={label} value={draft} disabled={disabled || value === undefined}
-      step={field === 'rotation' ? 15 : 1} onChange={event => setDraft(event.target.value)} onBlur={commit}
+      step={field === 'rotation' ? 15 : 1} onFocus={() => { editingShape.current = editor.getOnlySelectedShape()?.id; }}
+      onChange={event => setDraft(event.target.value)} onBlur={commit}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { cancelBlur.current = true; setDraft(value === undefined ? '' : String(Math.round(value * 100) / 100)); event.currentTarget.blur(); } }} />
   </label>;
 }
@@ -342,6 +345,7 @@ function CadNumberField({ field, value, disabled, label, settings, anchor, propo
   const [editedFor, setEditedFor] = useState<string | null>(null);
   const editIdentity = JSON.stringify([value, settings.precision, settings.unit, settings.scale, anchor]);
   const cancelBlur = useRef(false);
+  const editingShape = useRef<TLShapeId | undefined>();
   useEffect(() => { setDraft(displayed); setFailed(false); setEditedFor(null); }, [value, settings.precision, settings.unit, settings.scale, anchor]);
   const valid = !!draft.trim() && Number.isFinite(Number(draft)) && Math.abs(Number(draft)) <= 1_000_000 && (!['w', 'h'].includes(field) || Number(draft) > 0);
   // A horizontal or vertical line legitimately displays a zero extent. Validate
@@ -349,6 +353,7 @@ function CadNumberField({ field, value, disabled, label, settings, anchor, propo
   const hasError = value !== undefined && editedFor === editIdentity && ((draft !== displayed && !valid) || failed);
   function commit() {
     if (cancelBlur.current) { cancelBlur.current = false; return; }
+    if (disabled || !editingShape.current || editor.getOnlySelectedShape()?.id !== editingShape.current) return;
     if (draft === displayed) return;
     if (!valid) return;
     if (!transformCadSelection(editor, field, Number(draft), settings, anchor, proportional)) { setFailed(true); return; }
@@ -358,6 +363,7 @@ function CadNumberField({ field, value, disabled, label, settings, anchor, propo
     <input type="number" aria-label={`${label} (${field === 'rotation' ? '°' : settings.unit})`} aria-invalid={hasError}
       aria-describedby={hasError ? errorId : undefined} title={hasError && failed ? cadLabel('failed') : label}
       value={draft} disabled={disabled || value === undefined} step={field === 'rotation' ? 1 : settings.nudge}
+      onFocus={() => { editingShape.current = editor.getOnlySelectedShape()?.id; }}
       onChange={event => { setDraft(event.target.value); setFailed(false); setEditedFor(editIdentity); }} onBlur={commit}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { cancelBlur.current = true; setDraft(displayed); setFailed(false); setEditedFor(null); event.currentTarget.blur(); } }} />
     {hasError && <span className="drawing-sr-only" id={errorId} role="alert">{cadLabel(failed ? 'failed' : 'invalidNumber')}</span>}
@@ -369,12 +375,12 @@ const cadAnchors: Array<[CadAnchor, CadLabel]> = [
   ['left', 'anchorLeft'], ['center', 'anchorCenter'], ['right', 'anchorRight'],
   ['bottom-left', 'anchorBottomLeft'], ['bottom', 'anchorBottom'], ['bottom-right', 'anchorBottomRight'],
 ];
-function CadAnchorControl({ value, onChange }: { value: CadAnchor; onChange: (anchor: CadAnchor) => void }) {
+function CadAnchorControl({ value, onChange, name }: { value: CadAnchor; onChange: (anchor: CadAnchor) => void; name?: string }) {
   const { label } = useCadText();
   return <label className="drawing-cad-anchor" title={label('anchor')}>
     <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">{cadAnchors.map(([anchor], index) =>
       <rect key={anchor} x={4 + index % 3 * 8} y={4 + Math.floor(index / 3) * 8} width="4" height="4" fill={anchor === value ? 'var(--brand)' : 'currentColor'} opacity={anchor === value ? 1 : .35} />)}</svg>
-    <select value={value} aria-label={label('anchor')} onChange={event => onChange(event.target.value as CadAnchor)}>
+    <select value={value} aria-label={name ?? label('anchor')} onChange={event => onChange(event.target.value as CadAnchor)}>
       {cadAnchors.map(([anchor, key]) => <option key={anchor} value={anchor}>{label(key)}</option>)}
     </select>
   </label>;
@@ -1190,11 +1196,17 @@ export function DrawingChrome() {
     </button>;
   });
   const fieldNames = { x: 'positionX', y: 'positionY', w: 'width', h: 'height', rotation: 'rotation' } as const;
-  const transformField = (field: DrawingTransformField) => settings ? <CadNumberField key={`cad-${state.selected.join(',')}-${field}`} field={field} label={label(fieldNames[field])}
-    value={cadSelection?.[field]} settings={settings} anchor={cadAnchor} proportional={proportional}
-    disabled={protectedForm || (field === 'w' || field === 'h' ? !canResize : field === 'rotation' ? !canRotate : !controls.canEditSelection)} /> : <NumberField key={field} field={field} label={label(fieldNames[field])}
-    value={field === 'x' ? position?.x : field === 'y' ? position?.y : field === 'w' ? bounds?.w : field === 'h' ? bounds?.h : state.single ? editor.getShapePageTransform(state.single).rotation() * 180 / Math.PI : undefined}
-    disabled={field === 'w' || field === 'h' ? !canResize : field === 'rotation' ? !canRotate : !controls.canEditSelection} />;
+  function transformField(field: DrawingTransformField, inspector = false) {
+    const fieldLabel = label(fieldNames[field]);
+    const name = inspector ? `${label('properties')} · ${fieldLabel}` : fieldLabel;
+    const key = `${state.single?.id ?? ''}-${field}`;
+    const disabled = protectedForm || (field === 'w' || field === 'h' ? !canResize : field === 'rotation' ? !canRotate : !controls.canEditSelection);
+    if (settings) return <CadNumberField key={key} field={field} label={name} value={cadSelection?.[field]}
+      settings={settings} anchor={cadAnchor} proportional={proportional} disabled={disabled}/>;
+    const value = field === 'rotation' ? state.single && editor.getShapePageTransform(state.single).rotation() * 180 / Math.PI
+      : field === 'x' || field === 'y' ? position?.[field] : bounds?.[field];
+    return <NumberField key={key} field={field} label={name} value={value ?? undefined} disabled={disabled}/>;
+  }
   const panelLabel = (mode: Exclude<Panel, null>) => mode === 'clipart' ? productionLabel('clipart') : mode === 'pen' ? penLabel('title') : mode === 'guides' ? guideLabel('title') : mode === 'snap' ? snapLabel('title') : mode === 'cad' ? cadLabel('cad') : mode === 'properties' || mode === 'objects' ? label(mode) : workbenchLabel(mode);
   function switchDocker(mode: Panel) {
     setToolGroup(null);
@@ -1675,8 +1687,21 @@ export function DrawingChrome() {
           </div>
           {(controls.readOnly || controls.selectionLocked) && <p className="drawing-help">{label(controls.readOnly ? 'readOnly' : 'locked')}</p>}
           <FormScaleControl/>
+          {inspectingSelection && state.single && !protectedForm && <fieldset className="drawing-inspector-fields drawing-inspector-transform"
+            data-testid="drawing-inspector-transform" disabled={!controls.canEditSelection}>
+            <legend>{label('positionAndSize')} <span>{settings?.unit ?? 'px'}</span></legend>
+            <div className="drawing-inspector-coordinates">
+              {transformField('x', true)}{transformField('y', true)}
+              {transformField('w', true)}{transformField('h', true)}
+              {transformField('rotation', true)}
+              {settings && <ToolButton icon={proportional ? 'lock' : 'unlock'}
+                label={`${label('properties')} · ${cadLabel('proportional')}`} disabled={!canResize} active={proportional}
+                onClick={() => setProportional(value => !value)} testId="drawing-inspector-proportional"/>}
+            </div>
+            {settings && <CadAnchorControl value={cadAnchor} onChange={setCadAnchor} name={`${label('properties')} · ${cadLabel('anchor')}`}/>}
+          </fieldset>}
           <div className="drawing-inspector-links">
-            {inspectingSelection && !protectedForm && propertyLink('transform', label('positionAndSize'), openTransform)}
+            {inspectingSelection && !protectedForm && propertyLink('transform', arrangeTaskLabel('transform'), openTransform)}
             {inspectingSelection && !protectedForm && <>
               {selectionSummary.fill && propertyLink('paint', words.ui.fill, () => focusCad('paint'))}
               {selectionSummary.outline && propertyLink('outline', words.ui.outline, () => focusCad('outline'))}

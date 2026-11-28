@@ -22,6 +22,35 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} right-click during a Pick drag leaves one snapped copy and supports Undo`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => { const fixture = (window as any).__drawingFixture; fixture.emptyArea(); fixture.pickMoveSample(); });
+    const before = await scene(page), original = before.shapes.find((shape: any) => shape.id === 'shape:pick-source');
+    const corner = await screenPoint(page, original);
+    const target = before.shapes.find((shape: any) => shape.id === 'shape:pick-target');
+    const drop = await screenPoint(page, target);
+    await page.mouse.move(corner.x, corner.y); await page.mouse.down();
+    await page.mouse.move(corner.x + 40, corner.y + 19, { steps: 5 });
+    await page.mouse.down({ button: 'right' });
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 1);
+    await page.mouse.move(drop.x + 2, drop.y + 2, { steps: 8 });
+    await page.waitForTimeout(200);
+    await page.mouse.move(drop.x + 1, drop.y + 1);
+    const first = mode === 'idea' ? 'left' : 'right';
+    await page.mouse.up({ button: first });
+    await page.mouse.up({ button: first === 'left' ? 'right' : 'left' });
+    const after = await scene(page);
+    expect(after.shapes.find((shape: any) => shape.id === original.id)).toEqual(original);
+    const copy = after.shapes.find((shape: any) => !before.shapes.some((old: any) => old.id === shape.id));
+    expect(after.selected).toEqual([copy.id]);
+    expect(copy.x).toBeCloseTo(target.x, 5); expect(copy.y).toBeCloseTo(target.y, 5);
+    expect(copy.props).toEqual(original.props);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length);
+    expect((await scene(page)).shapes.find((shape: any) => shape.id === original.id)).toEqual(original);
+  });
+
   test(`${mode} Pick selects hollow artwork and cycles the stack under the pointer`, async ({ page }) => {
     await load(page, mode);
     const point = await page.evaluate(() => {

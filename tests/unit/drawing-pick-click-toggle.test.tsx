@@ -159,6 +159,61 @@ async function harness(run: (value: any) => Promise<void>) {
 }
 
 describe('Corel ordinary repeated Pick click through native tldraw events', () => {
+  it('Shift-click toggles the hollow upper object without changing the filled artwork beneath it', async () => {
+    await harness(async ({ makeCanvas }) => {
+      const f = await makeCanvas(), { installDrawingPickHit } = await import('../../src/lib/components/canvas/drawing-pick-hit');
+      const stop = installDrawingPickHit(f.editor);
+      try {
+        const lower = await f.add('lower', { type: 'geo', props: { w: 100, h: 80, fill: 'solid' } });
+        const upper = await f.add('upper', { type: 'geo', props: { w: 100, h: 80, fill: 'none' } });
+        await f.select(lower, upper);
+        await f.click({ x: 120, y: 125 }, { shiftKey: true });
+        assert.deepEqual(f.editor.getSelectedShapeIds(), [lower]);
+        await f.click({ x: 120, y: 125 }, { shiftKey: true });
+        assert.deepEqual(f.editor.getSelectedShapeIds(), [lower, upper]);
+      } finally { stop(); }
+    });
+  });
+
+  it('starts a marquee in the empty space between selected objects and leaves their positions intact', async () => {
+    await harness(async ({ makeCanvas }) => {
+      const f = await makeCanvas(), { installDrawingPickHit } = await import('../../src/lib/components/canvas/drawing-pick-hit');
+      const stop = installDrawingPickHit(f.editor);
+      try {
+        const a = await f.add('left'), b = await f.add('right', { x: 350 });
+        await f.select(a, b);
+        const before = structuredClone(f.editor.getCurrentPageShapesSorted());
+        await f.pointer('pointerdown', f.screen({ x: 240, y: 135 }));
+        assert.deepEqual(f.editor.getSelectedShapeIds(), []);
+        await f.pointer('pointermove', f.screen({ x: 300, y: 165 }));
+        assert.equal(f.editor.getPath(), 'select.brushing');
+        await f.pointer('pointerup', f.screen({ x: 300, y: 165 }));
+        assert.deepEqual(f.editor.getCurrentPageShapesSorted(), before);
+      } finally { stop(); }
+    });
+  });
+
+  it('starts an Alt-drag at the originally pressed object when the first move crosses onto different artwork', async () => {
+    await harness(async ({ makeCanvas }) => {
+      const f = await makeCanvas(), { installDrawingPickHit } = await import('../../src/lib/components/canvas/drawing-pick-hit');
+      const stop = installDrawingPickHit(f.editor);
+      try {
+        await f.add('under');
+        const original = await f.add('over', { type: 'geo', props: { w: 100, h: 80, fill: 'none' }, meta: { omsObjectName: 'Over' } });
+        await f.add('beside', { type: 'geo', x: 225, props: { w: 100, h: 80, fill: 'solid' }, meta: { omsObjectName: 'Beside' } });
+        const before = structuredClone(f.editor.getShape(original));
+        const keys = { altKey: true };
+        await f.pointer('pointerdown', f.screen({ x: 125, y: 125 }), keys);
+        await f.pointer('pointermove', f.screen({ x: 245, y: 125 }), keys);
+        await f.pointer('pointerup', f.screen({ x: 245, y: 125 }), keys);
+        const duplicate = f.editor.getOnlySelectedShape();
+        assert.ok(duplicate && duplicate.id !== original && duplicate.meta.omsObjectName === 'Over');
+        assert.equal(duplicate.x, before.x + 120);
+        assert.deepEqual(f.editor.getShape(original), before);
+      } finally { stop(); }
+    });
+  });
+
   it('separates eight outward-facing resize squares from movable geometry and the center X', async () => {
     await harness(async ({ makeCanvas, skew }) => {
       const f = await makeCanvas(), id = await f.add(); await f.select(id);
@@ -198,12 +253,18 @@ describe('Corel ordinary repeated Pick click through native tldraw events', () =
     });
   });
 
-  it('keeps first selection click native, then toggles on ordinary repeated clicks without document writes', async () => {
+  it('exposes the next CAD handles on release, without waiting or serializing the document', async () => {
     await harness(async ({ makeCanvas, skew }) => {
       const f = await makeCanvas(), id = await f.add(); const before = structuredClone(f.editor.getShape(id));
       await f.click(); await f.settle(); assert.deepEqual(f.editor.getSelectedShapeIds(), [id]); assert.equal(skew.isDrawingSkewMode(f.editor), false);
-      await f.click(); assert.equal(skew.isDrawingSkewMode(f.editor), false); await f.settle(); assert.equal(skew.isDrawingSkewMode(f.editor), true);
-      await f.click(); await f.settle(); assert.equal(skew.isDrawingSkewMode(f.editor), false, JSON.stringify(f.eventsSeen));
+      const snapshot = f.editor.store.getStoreSnapshot;
+      f.editor.store.getStoreSnapshot = () => { throw new Error('Pick release serialized the full drawing'); };
+      try {
+        await f.click(); assert.equal(skew.isDrawingSkewMode(f.editor), true);
+        assert.ok(f.container.querySelector('[data-drawing-rotate-corner]'));
+        await f.click(); assert.equal(skew.isDrawingSkewMode(f.editor), false);
+        assert.equal(f.container.querySelectorAll('[data-drawing-pick-size]').length, 8);
+      } finally { f.editor.store.getStoreSnapshot = snapshot; }
       assert.deepEqual(f.editor.getShape(id), before); assert.equal(f.editor.getPath(), 'select.idle');
     });
   });
@@ -314,7 +375,7 @@ describe('Corel ordinary repeated Pick click through native tldraw events', () =
     });
   });
 
-  it('does not toggle after a drag, a drag that returns to its starting point, or a new click before the timer', async () => {
+  it('preserves the current handle mode during a drag, including one immediately after switching modes', async () => {
     await harness(async ({ makeCanvas, skew, act }) => {
       const f = await makeCanvas(), a = await f.add('a'), b = await f.add('b', { x: 400 }); await f.select(a);
       for (const returning of [false, true]) {
@@ -329,7 +390,7 @@ describe('Corel ordinary repeated Pick click through native tldraw events', () =
       assert.deepEqual(f.editor.getSelectedShapeIds(), [b]); assert.equal(skew.isDrawingSkewMode(f.editor), false);
       await f.select(a); await f.click();
       await f.pointer('pointerdown', f.screen({ x: 150, y: 100 })); await f.pointer('pointermove', f.screen({ x: 210, y: 160 }));
-      await f.pointer('pointerup', f.screen({ x: 210, y: 160 })); await f.settle(); assert.equal(skew.isDrawingSkewMode(f.editor), false);
+      await f.pointer('pointerup', f.screen({ x: 210, y: 160 })); await f.settle(); assert.equal(skew.isDrawingSkewMode(f.editor), true);
       assert.equal(f.editor.getShape(a).x, 160);
     });
   });
@@ -362,14 +423,14 @@ describe('Corel ordinary repeated Pick click through native tldraw events', () =
   it('invalidates pending toggles when selection, document, camera, page, readonly or explicit mode changes', async () => {
     await harness(async ({ makeCanvas, skew, act, tldraw }) => {
       for (const reason of ['selection', 'document', 'camera', 'page', 'readonly', 'lock', 'mode', 'dispose']) {
-        const f = await makeCanvas(), a = await f.add('a'), b = await f.add('b', { x: 400 }); await f.select(a); await f.click();
+        const f = await makeCanvas(), a = await f.add('a', { type: 'geo', props: { w: 100, h: 80 } }), b = await f.add('b', { x: 400 }); await f.select(a); await f.click();
         await act(async () => {
           if (reason === 'selection') f.editor.select(b);
           if (reason === 'document') f.editor.updateShape({ id: b, type: 'cad-path', x: 420 });
           if (reason === 'camera') f.editor.setCamera({ x: 30, y: 20, z: 2 });
           if (reason === 'page') { const id = tldraw.PageRecordType.createId('other'); f.editor.createPage({ id, name: 'Other' }); f.editor.setCurrentPage(id); }
           if (reason === 'readonly') f.editor.updateInstanceState({ isReadonly: true });
-          if (reason === 'lock') f.editor.updateShape({ id: a, type: 'cad-path', isLocked: true });
+          if (reason === 'lock') f.editor.updateShape({ id: a, type: 'geo', isLocked: true });
           if (reason === 'mode') skew.setDrawingSkewMode(f.editor, true);
           if (reason === 'dispose') f.stopToggle();
         });
@@ -396,7 +457,7 @@ describe('Corel ordinary repeated Pick click through native tldraw events', () =
 
   it('keeps pending clicks editor-local and cancels the old editor when focus moves to another canvas', async () => {
     await harness(async ({ makeCanvas, skew }) => {
-      const first = await makeCanvas(), a = await first.add(); await first.select(a);
+      const first = await makeCanvas(), a = await first.add('a', { type: 'geo', props: { w: 100, h: 80 } }); await first.select(a);
       const second = await makeCanvas(), b = await second.add(); await second.select(b);
       await first.click(); await second.click(); await second.settle();
       assert.equal(skew.isDrawingSkewMode(first.editor), false); assert.equal(skew.isDrawingSkewMode(second.editor), true);

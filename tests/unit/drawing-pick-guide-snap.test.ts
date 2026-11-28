@@ -93,6 +93,26 @@ async function harness(run: (h: any) => Promise<void>) {
 }
 
 describe('ordinary Pick guideline snapping through native public hooks', () => {
+  it('clears a stationary grab marker when its target or master preference is turned off', async () => {
+    await harness(async ({ editor, snaps, snapping, add, ready, pointer, tick }) => {
+      const source = add(); ready(source);
+      const show = async () => {
+        await pointer('pointer_move', { x: 141, y: 101 }, { target: 'shape', shape: editor.getShape(source) });
+        assert.equal(snapping.drawingPickGrabIndicator(editor).get()?.kind, 'midpoints');
+      };
+      snaps.writeCadSnapSettings(editor, { midpoints: true });
+      await show();
+      snaps.writeCadSnapSettings(editor, { midpoints: false });
+      await tick();
+      assert.equal(snapping.drawingPickGrabIndicator(editor).get(), null);
+      snaps.writeCadSnapSettings(editor, { midpoints: true });
+      await show();
+      editor.user.updateUserPreferences({ isSnapMode: false });
+      await tick();
+      assert.equal(snapping.drawingPickGrabIndicator(editor).get(), null);
+    });
+  });
+
   it('shows the hovered geometric source and aligns a grabbed midpoint with the target center', async () => {
     await harness(async ({ editor, snaps, snapping, add, ready, pointer, down, move, up, snapshot }) => {
       const source = add(), target = add('shape:target', 600, 400);

@@ -1,12 +1,12 @@
 import { atom, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { isCadSnapSuppressed, readCadSnapSettings, type CadSnapSettings } from './cad-snap-settings';
-import { getCadShapePageBounds } from './cad-bounds';
+import { cadSnapCenter, cadSnapGeometry, nearSnapBounds, nearbyCadSpans } from './cad-snap-spans';
 import { nearestDrawingGuidePoint, readDrawingGuides } from './drawing-guides';
 import { drawingPageBounds } from './drawing-pages';
 import { nearestDrawingPageSnap } from './drawing-page-snap';
-import { contourSegments, cubicAt, splitCubic, type CadContour } from './cad-curves';
-import { cubicLength } from './cad-measurements';
+import { cubicAt, splitCubic } from './cad-curves';
+import { cubicLength } from './cad-curve-length';
 import { ellipseTangentPoints, perpendicularSegmentPoint } from './cad-construction-snaps';
 import { cubicConstructionPoints, MAX_CUBIC_CONSTRUCTION_SOURCES } from './cad-cubic-construction';
 import { MAX_SNAP_INTERSECTION_SOURCES, MAX_CUBIC_ELLIPSE_SNAP_PAIRS, snapIntersections, type SnapIntersectionSource } from './cad-intersections';
@@ -38,10 +38,6 @@ export function clearCadSnap(editor: Editor) {
 const distance = (a: CadPoint, b: CadPoint) => Math.hypot(a.x - b.x, a.y - b.y);
 const middle = (a: CadPoint, b: CadPoint): CadPoint => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const subtract = (a: CadPoint, b: CadPoint) => ({ x: a.x - b.x, y: a.y - b.y });
-function nearby(point: CadPoint, points: CadPoint[], tolerance: number) {
-  return point.x >= Math.min(...points.map(p => p.x)) - tolerance && point.x <= Math.max(...points.map(p => p.x)) + tolerance
-    && point.y >= Math.min(...points.map(p => p.y)) - tolerance && point.y <= Math.max(...points.map(p => p.y)) + tolerance;
-}
 export function nearestLinePoint(point: CadPoint, a: CadPoint, b: CadPoint): CadPoint {
   const d = subtract(b, a), size = d.x * d.x + d.y * d.y;
   const t = size ? Math.max(0, Math.min(1, ((point.x - a.x) * d.x + (point.y - a.y) * d.y) / size)) : 0;
@@ -74,7 +70,6 @@ function cubicMidpoint(points: CadPoint[]): CadPoint {
   }
   return cubicAt(points, (lo + hi) / 2);
 }
-const midpoints = new WeakMap<object, Map<number, CadPoint>>();
 
 /** Geometric snaps are shared by every CAD drawing tool. Discrete targets win
  * over nearest-edge and grid fallback; each category remains independently off. */
@@ -84,7 +79,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
   const constructionAnchor = anchor && validCadPoint(anchor) ? anchor : null;
   if (!Number.isFinite(tolerance) || tolerance <= 0) return null;
   let best: CadSnapResult | null = null, bestDistance = tolerance;
-  const near: CadPoint[] = [], intersections: SnapIntersectionSource[] = [];
+  const nearestEdges: Array<() => CadPoint> = [], intersections: SnapIntersectionSource[] = [];
   let constructionCubics = 0;
   const offer = (candidate: CadPoint, kind: CadSnapKind) => {
     if (!validCadPoint(candidate)) return;
@@ -103,54 +98,53 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
     if (editor.getShapeMask?.(shape.id) || (shape.meta.omsVectorPaint as any)?.clips?.length) continue;
     const p = shape.props as Record<string, any>;
     const analytic = shape.type === 'cad-ellipse' || shape.type === 'cad-arc' || shape.type === 'geo' && p.geo === 'ellipse';
-    const bounds = editor.getShapePageBounds(shape);
     // Native page bounds use sampled vertices and can undershoot a rotated
     // ellipse. Its exact analytic envelope is checked below instead.
-    if (!analytic && bounds && !nearby(point, [{ x: bounds.minX, y: bounds.minY }, { x: bounds.maxX, y: bounds.maxY }], tolerance)) continue;
+    if (!analytic) {
+      const bounds = editor.getShapePageBounds(shape);
+      if (bounds && !nearSnapBounds(bounds, point, tolerance)) continue;
+    }
     const matrix = editor.getShapePageTransform(shape);
     const world = (q: CadPoint) => matrix.applyToPoint(q);
     const offerLocal = (q: CadPoint, kind: CadSnapKind) => offer(world(q), kind);
-    if (settings.centers && (shape.type === 'cad-bezier' || shape.type === 'cad-path')) {
-      const exact = getCadShapePageBounds(editor, shape);
-      if (exact) offer(exact.center, 'centers');
-    }
-    const segment = (a: CadPoint, b: CadPoint) => {
-      const aa = world(a), bb = world(b);
-      if (!nearby(point, [aa, bb], tolerance)) return;
+    const segment = (aa: CadPoint, bb: CadPoint) => {
+      if (point.x < Math.min(aa.x, bb.x) - tolerance || point.x > Math.max(aa.x, bb.x) + tolerance ||
+          point.y < Math.min(aa.y, bb.y) - tolerance || point.y > Math.max(aa.y, bb.y) + tolerance) return;
       if (settings.midpoints) offer(middle(aa, bb), 'midpoints');
       if (settings.perpendicular && constructionAnchor) {
         const foot = perpendicularSegmentPoint(constructionAnchor, aa, bb);
         if (foot) offer(foot, 'perpendicular');
       }
       if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) intersections.push({ kind: 'line', a: aa, b: bb });
-      if (settings.nearest) near.push(nearestLinePoint(point, aa, bb));
+      if (settings.nearest) nearestEdges.push(() => nearestLinePoint(point, aa, bb));
     };
     const path = (points: CadPoint[], closed: boolean) => {
       if (settings.endpoints) points.forEach(q => offerLocal(q, 'endpoints'));
-      for (let i = 0; i < points.length - (closed ? 0 : 1); i++) segment(points[i], points[(i + 1) % points.length]);
+      for (let i = 0; i < points.length - (closed ? 0 : 1); i++) segment(world(points[i]), world(points[(i + 1) % points.length]));
     };
-    if (shape.type === 'cad-bezier') {
-      let index = 0, cache = midpoints.get(shape.props);
-      if (!cache) { cache = new Map(); midpoints.set(shape.props, cache); }
-      for (const contour of p.contours as CadContour[]) {
-        if (settings.endpoints) contour.nodes.forEach(q => offerLocal(q, 'endpoints'));
-        for (const local of contourSegments(contour)) {
-          const key = index++, points = local.map(world);
-          if (!nearby(point, points, tolerance)) continue;
-          if (distance(local[0], local[1]) < 1e-9 && distance(local[2], local[3]) < 1e-9) { segment(local[0], local[3]); continue; }
-          if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) intersections.push({ kind: 'cubic', points });
-          if (settings.midpoints) {
-            try { if (!cache.has(key)) cache.set(key, cubicMidpoint(local)); offerLocal(cache.get(key)!, 'midpoints'); } catch { /* Bounded integration refuses pathological curves. */ }
-          }
-          if (constructionAnchor && (settings.perpendicular || settings.tangent) && constructionCubics++ < MAX_CUBIC_CONSTRUCTION_SOURCES) {
-            if (settings.perpendicular) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'perpendicular')) offer(candidate, 'perpendicular');
-            if (settings.tangent) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'tangent')) offer(candidate, 'tangent');
-          }
-          if (settings.nearest) near.push(nearestCubicPoint(point, points));
-        }
+    if (shape.type === 'cad-bezier' || shape.type === 'cad-path') {
+      const geometry = cadSnapGeometry(shape, matrix);
+      if (settings.centers) {
+        const center = cadSnapCenter(editor, shape, geometry);
+        if (center) offer(center, 'centers');
       }
-    } else if (shape.type === 'cad-path') path(p.points, p.closed);
-    else if (shape.type === 'line') {
+      for (const span of nearbyCadSpans(geometry, point, tolerance)) {
+        const { points, localCurve } = span;
+        if (settings.endpoints) {
+          offer(points[0], 'endpoints'); offer(points[points.length - 1], 'endpoints');
+        }
+        if (!localCurve) { segment(points[0], points[1]); continue; }
+        if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) intersections.push({ kind: 'cubic', points });
+        if (settings.midpoints) {
+          try { offer(span.midpoint ??= world(cubicMidpoint(localCurve)), 'midpoints'); } catch { /* Bounded integration refuses pathological curves. */ }
+        }
+        if (constructionAnchor && (settings.perpendicular || settings.tangent) && constructionCubics++ < MAX_CUBIC_CONSTRUCTION_SOURCES) {
+          if (settings.perpendicular) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'perpendicular')) offer(candidate, 'perpendicular');
+          if (settings.tangent) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'tangent')) offer(candidate, 'tangent');
+        }
+        if (settings.nearest) nearestEdges.push(() => nearestCubicPoint(point, points));
+      }
+    } else if (shape.type === 'line') {
       if (p.spline === 'line') {
         const points = Object.values(p.points) as Array<CadPoint & { index: string }>;
         path(points.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0), false);
@@ -166,7 +160,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         const first = stroke.points[0], last = stroke.points.at(-1);
         if (!first || !last) continue;
         if (settings.endpoints) { offerLocal(first, 'endpoints'); offerLocal(last, 'endpoints'); }
-        if (stroke.type === 'straight') segment(first, last);
+        if (stroke.type === 'straight') segment(world(first), world(last));
       }
       if (settings.centers) offerLocal(editor.getShapeGeometry(shape).bounds.center, 'centers');
     } else if (analytic) {
@@ -178,7 +172,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
       const at = (angle: number) => ({ x: cx + rx * Math.cos(angle * Math.PI / 180), y: cy - ry * Math.sin(angle * Math.PI / 180) });
       const center = world({ x: cx, y: cy }), rotation = matrix.rotation();
       const c = Math.cos(rotation), s = Math.sin(rotation), w = Math.hypot(rx * c, ry * s), h = Math.hypot(rx * s, ry * c);
-      if (!nearby(point, [{ x: center.x - w, y: center.y - h }, { x: center.x + w, y: center.y + h }], tolerance)) continue;
+      if (Math.abs(point.x - center.x) > w + tolerance || Math.abs(point.y - center.y) > h + tolerance) continue;
       if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) {
         intersections.push({ kind: 'ellipse', ellipse: { center, rx, ry, rotation, start, end } });
       }
@@ -190,13 +184,13 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         const localAnchor = matrix.clone().invert().applyToPoint(constructionAnchor);
         for (const tangent of ellipseTangentPoints(localAnchor, { x: cx, y: cy }, rx, ry, start, end)) offerLocal(tangent, 'tangent');
       }
-      if (settings.nearest) {
+      if (settings.nearest) nearestEdges.push(() => {
         let nearest = world(at(start)), value = start;
         for (let i = 1; i <= 48; i++) { const angle = start + (end - start) * i / 48, q = world(at(angle)); if (distance(point, q) < distance(point, nearest)) { nearest = q; value = angle; } }
         let lo = Math.max(start, value - (end - start) / 48), hi = Math.min(end, value + (end - start) / 48);
         for (let i = 0; i < 40; i++) { const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3; if (distance(point, world(at(a))) < distance(point, world(at(b)))) hi = b; else lo = a; }
-        const q = world(at((lo + hi) / 2)); near.push(distance(point, q) < distance(point, nearest) ? q : nearest);
-      }
+        const q = world(at((lo + hi) / 2)); return distance(point, q) < distance(point, nearest) ? q : nearest;
+      });
     } else if (shape.type === 'geo' && ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star'].includes(p.geo)) {
       const geometry = editor.getShapeGeometry(shape) as any;
       path((geometry.children?.[0] ?? geometry).vertices, true);
@@ -210,7 +204,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
   }
   let cubicEllipsePairs = 0, cubicPairs = 0;
   const cubicBudget = { remaining: MAX_CUBIC_CUBIC_SNAP_STEPS };
-  if (settings.intersections) for (let i = 0; i < intersections.length; i++) for (let j = i + 1; j < intersections.length; j++) {
+  if (settings.intersections && bestDistance > 0) for (let i = 0; i < intersections.length; i++) for (let j = i + 1; j < intersections.length; j++) {
     const a = intersections[i], b = intersections[j];
     const cubicEllipse = a.kind === 'cubic' && b.kind === 'ellipse' || a.kind === 'ellipse' && b.kind === 'cubic';
     if (cubicEllipse && cubicEllipsePairs++ >= MAX_CUBIC_ELLIPSE_SNAP_PAIRS) continue;
@@ -226,7 +220,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
     const page = drawingPageBounds(editor), snap = page && nearestDrawingPageSnap(page, point, tolerance);
     if (snap) return { point: snap.point, kind: 'page' };
   }
-  if (settings.nearest) near.forEach(q => offer(q, 'nearest'));
+  for (const project of nearestEdges) offer(project(), 'nearest');
   if (best) return best;
   if (settings.grid) offer({ x: Math.round(point.x / settings.gridSpacing) * settings.gridSpacing, y: Math.round(point.y / settings.gridSpacing) * settings.gridSpacing }, 'grid');
   return best;

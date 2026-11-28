@@ -43,6 +43,41 @@ async function checkOverviewEdge(page: Page, id: string, zoom: number) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} edits the selected artwork in Properties and shares its values with the property bar`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);
+    await expect(page.locator('.tl-canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Load Corel editing example' }).click();
+    const point = await page.evaluate(() => (window as any).__drawingFixture.point('shape:corel-a', .05, .2));
+    await page.mouse.click(point.x, point.y);
+    const inspector = page.getByTestId('drawing-inspector-transform');
+    const bar = page.locator('.drawing-properties');
+    const width = inspector.getByRole('spinbutton', { name: /Width \(mm\)/ });
+    const height = inspector.getByRole('spinbutton', { name: /Height \(mm\)/ });
+    const initialW = Number(await width.inputValue()), initialH = Number(await height.inputValue());
+    const ratioLock = page.getByTestId('drawing-inspector-proportional');
+    await ratioLock.click();
+    await expect(page.getByTestId('drawing-cad-proportional')).toHaveAttribute('aria-pressed', 'true');
+    await width.fill(String(initialW * 2));
+    await width.press('Enter');
+    await expect(bar.getByRole('spinbutton', { name: 'Width (mm)', exact: true })).toHaveValue(String(initialW * 2));
+    await expect.poll(async () => Number(await height.inputValue())).toBeCloseTo(initialH * 2, 1);
+    const angle = inspector.getByRole('spinbutton', { name: /Rotation/ });
+    await angle.fill('45'); await angle.press('Tab');
+    await expect(bar.getByRole('spinbutton', { name: /Rotation/ })).toHaveValue('45');
+    const x = inspector.getByRole('spinbutton', { name: /X position/ });
+    const startX = await x.inputValue();
+    await x.fill('123.5'); await x.press('Escape');
+    await expect(x).toHaveValue(startX);
+    await x.fill('123.5'); await x.press('Enter');
+    await expect(bar.getByRole('spinbutton', { name: 'X position (mm)', exact: true })).toHaveValue('123.5');
+    await page.getByTestId('drawing-undo').click();
+    await expect(x).toHaveValue(startX);
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await expect(x).toBeDisabled();
+    await expect(width).toBeDisabled();
+  });
+
   test(`${mode} opens a grouped toolbox by holding its icon and releases onto a tool`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}`);

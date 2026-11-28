@@ -499,9 +499,17 @@ export function installDrawingPickGuideSnapping(editor: Editor): () => void {
   editor.on('tick', tick);
   const container = editor.getContainer();
   container.addEventListener('pointerleave', clearGrab);
+  let previousPage = editor.getCurrentPageId();
   const stop = react('clear inactive Pick guideline snap', () => {
     const path = editor.getPath(), readonly = editor.getInstanceState().isReadonly, pageId = editor.getCurrentPageId();
-    if (readonly || path !== 'select.idle' && !pointingPaths.has(path) || isCadSnapSuppressed(editor)) clearGrab();
+    const grab = grabIndicator.get();
+    if (grab) {
+      const targets = readCadSnapSettings(editor);
+      if (readonly || pageId !== previousPage || path !== 'select.idle' && !pointingPaths.has(path) || isCadNodeEditing(editor) ||
+          isCadSnapSuppressed(editor) || editor.user.getIsSnapMode() === !!editor.inputs.ctrlKey || !targets[grab.kind] ||
+          !(targets.objects || targets.guidelines || targets.page || targets.grid)) clearGrab();
+    }
+    previousPage = pageId;
     if (!gesture) return;
     if (!pointingPaths.has(path) && path !== 'select.translating') { clear(); return; }
     if (readonly || pageId !== gesture.pageId || pickTargetRevision(editor) !== gesture.revision || isCadNodeEditing(editor)) invalidate();

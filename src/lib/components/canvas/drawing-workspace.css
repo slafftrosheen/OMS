@@ -141,6 +141,15 @@
 .drawing-inspector-links button svg:last-child { width: 12px; }
 .drawing-docker .drawing-inspector-fields { gap: var(--drawing-field-gap); margin: 0 0 10px; padding: 0 2px; min-width: 0; }
 .drawing-inspector-fields legend { width: 100%; padding: 5px 2px; margin: 0 0 5px; border-bottom: 1px solid var(--border); font-weight: 600; color: var(--ink-primary); }
+.drawing-inspector-transform { border: 0; }
+.drawing-inspector-transform legend span { float: right; font-weight: normal; color: var(--ink-secondary); }
+.drawing-inspector-coordinates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; align-items: center; }
+.drawing-inspector-coordinates .drawing-number { min-width: 0; }
+.drawing-inspector-coordinates .drawing-number > span { flex: none; }
+.drawing-workspace .drawing-inspector-coordinates .drawing-number > input[type="number"] { flex: 1; width: 0; min-width: 0; }
+.drawing-inspector-coordinates .drawing-button { justify-self: end; }
+.drawing-inspector-transform .drawing-cad-anchor { margin-top: 5px; }
+.drawing-inspector-transform .drawing-cad-anchor select { flex: 1; min-width: 0; }
 .drawing-help { font-size: 11px; color: var(--ink-secondary); margin: 0 0 8px; line-height: 1.5; }
 .drawing-style-fields { border: 0; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
 .drawing-style-fields > label { display: grid; grid-template-columns: minmax(60px, 1fr) minmax(90px, 1fr); gap: 8px; align-items: center; font-size: 11px; }

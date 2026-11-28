@@ -252,7 +252,8 @@ describe('combined Pick click, pivot and guideline controller integration', () =
 
   it('cancels a pending click toggle when the pivot takes pointer ownership and does not revive it after Escape', async () => {
     await harness(async ({ editor, add, addGuide, enable, setPivot, pivot, skew, rotation, snapping, gesture, canvas, pivotControl, pointer, press, screen, snapshot, tick }) => {
-      await add(); await addGuide('x', 300); await enable(); const center = { x: 40, y: 30 }; await setPivot(center);
+      await add('labelled', { type: 'geo', props: { w: 100, h: 80, text: 'Plate' } });
+      await addGuide('x', 300); await enable(); const center = { x: 40, y: 30 }; await setPivot(center);
       const before = snapshot();
       await pointer(canvas, 'pointerdown', screen({ x: 150, y: 100 }));
       await pointer(canvas, 'pointerup', screen({ x: 150, y: 100 }));

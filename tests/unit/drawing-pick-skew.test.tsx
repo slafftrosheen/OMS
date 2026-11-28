@@ -229,10 +229,28 @@ describe('Pick rotate/skew with native tldraw and DOM events', () => {
     });
   });
 
-  it('exposes only rotation on native rectangle, text and image selections', async () => {
+  it('skews a solid native rectangle from the Pick edge and restores the native record on Undo', async () => {
+    await harness(async ({ editor, container, add, enable, edge, screen, pointer, act }) => {
+      const id = await add('panel', { type: 'geo', props: { geo: 'rectangle', w: 100, h: 80, dash: 'solid', fill: 'solid' } });
+      const before = structuredClone(editor.getShape(id));
+      await enable();
+      assert.equal(container.querySelectorAll('[data-drawing-skew-edge]').length, 4);
+      const start = screen({ x: 150, y: 100 }), end = { x: start.x + 40, y: start.y };
+      await pointer(edge(), 'pointerdown', start); await pointer(document.body, 'pointermove', end);
+      assert.deepEqual(editor.getShape(id), before);
+      await pointer(document.body, 'pointerup', end);
+      const after = structuredClone(editor.getShape(id));
+      assert.equal(after.type, 'cad-bezier'); assert.equal(after.parentId, before.parentId);
+      assert.equal(after.index, before.index); assert.deepEqual(editor.getSelectedShapeIds(), [id]);
+      await act(async () => editor.undo()); assert.deepEqual(editor.getShape(id), before);
+      await act(async () => editor.redo()); assert.deepEqual(editor.getShape(id), after);
+    });
+  });
+
+  it('exposes only rotation on sketch-style rectangles, text and images', async () => {
     await harness(async ({ editor, container, add, enable, act, skew }) => {
       for (const [type, props] of [
-        ['geo', { geo: 'rectangle', w: 100, h: 80 }], ['text', { text: 'Live text' }], ['image', { w: 100, h: 80 }],
+        ['geo', { geo: 'rectangle', w: 100, h: 80, dash: 'draw' }], ['text', { text: 'Live text' }], ['image', { w: 100, h: 80 }],
       ]) {
         await add(type, { type, props });
         assert.equal(skew.isDrawingSkewMode(editor), false);

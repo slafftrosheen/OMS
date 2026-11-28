@@ -20,7 +20,7 @@ import { cadShapePaint } from './cad-shape-appearance';
 import { retainCadSourceGroups } from './cad-source-groups';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 
-function shapeCadLocalContours(editor: Editor, shape: TLShape, toleranceCanvas = 0.01, preserveNativeTraversal = false): CadContour[] {
+export function shapeCadLocalContours(editor: Editor, shape: TLShape, toleranceCanvas = 0.01, preserveNativeTraversal = false): CadContour[] {
   const p = shape.props as Record<string, any>;
   let contours: CadContour[];
   if (shape.type === 'cad-bezier') contours = p.contours;

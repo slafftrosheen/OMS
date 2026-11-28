@@ -7,7 +7,6 @@ import { firstDrawingPickHit } from './drawing-pick-hit';
 
 interface SelectionState { ids: TLShapeId[]; focused: TLShapeId | null }
 type DocumentStamp = { page: ReturnType<Editor['getCurrentPage']>; shapes: ReturnType<Editor['getCurrentPageShapesSorted']> };
-type DocumentRecords = ReturnType<Editor['store']['getStoreSnapshot']>['store'];
 interface Snapshot {
   document: DocumentStamp;
   viewport: string;
@@ -27,7 +26,7 @@ interface Press {
   released: boolean;
   nativeDown?: TLPointerEventInfo;
   nativeTime?: number;
-  releaseDocument?: DocumentRecords;
+  releaseRevision?: number[];
   historyMark?: string;
   previous: Pending | null;
 }
@@ -46,11 +45,6 @@ const selectionState = (editor: Editor): SelectionState => ({
 function documentStamp(editor: Editor): DocumentStamp {
   return { page: editor.getCurrentPage(), shapes: editor.getCurrentPageShapesSorted() };
 }
-function sameDocumentRecords(before: DocumentRecords | undefined, after: DocumentRecords): boolean {
-  if (!before) return false;
-  const ids = Object.keys(before) as Array<keyof DocumentRecords>;
-  return ids.length === Object.keys(after).length && ids.every(id => before[id] === after[id]);
-}
 function viewportStamp(editor: Editor): string {
   const camera = editor.getCamera(), bounds = editor.getViewportScreenBounds();
   return JSON.stringify([camera.x, camera.y, camera.z, bounds.x, bounds.y, bounds.w, bounds.h]);
@@ -65,18 +59,15 @@ function restoreSelection(editor: Editor, selection: SelectionState) {
   editor.setFocusedGroup(selection.focused);
 }
 
-/** Corel's ordinary repeated click toggles Pick handles. Native tldraw emits
- * pointer_up before double_click(up), and a group/multiselection click normally
- * drills in or narrows the selection. Keep the original selection in that same
- * transaction, then wait out the editor's own double-click interval before
- * toggling. A real multi-click restores the native first-click result and gives
- * the second press back to the native selection tool. No document records,
- * pointer events or editable-content handlers are replaced. */
+/** CAD artwork switches Pick handles on release. Text and group selections
+ * wait for tldraw's double-click interval so editing and drill-in stay native.
+ * Preserve the selected roots through the ordinary click's release transaction. */
 export function installDrawingPickClickToggle(editor: Editor): () => void {
   installations.get(editor)?.();
   const container = editor.getContainer(), doc = container.ownerDocument, win = doc.defaultView;
   if (!win) return () => {};
   const stopResize = installDrawingPickResize(editor);
+  const documentHistory = [...editor.store.scopedTypes.document].map(type => editor.store.query.filterHistory(type));
   const epoch = atom('Pick repeat click lifecycle', 0);
   let press: Press | null = null, pending: Pending | null = null, timer = 0, disposed = false;
   const notify = () => epoch.update(value => value + 1);
@@ -119,9 +110,9 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
     press.released = true;
     // Isolate only this synchronous native release. Native selection changes
     // otherwise leave a no-op Undo entry even after the original selection is
-    // restored. A full document check below prevents rolling back any artwork,
-    // asset, page or collaborator edit performed by another release handler.
-    press.releaseDocument = editor.store.getStoreSnapshot('document').store;
+    // restored. Per-type revisions catch document edits on any page without
+    // serializing every record in the drawing for each click.
+    press.releaseRevision = documentHistory.map(history => history.get());
     press.historyMark = `oms-pick-click-${++markSequence}`;
     editor.mark(press.historyMark);
   };
@@ -169,11 +160,11 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
           !editor.isInAny('select.pointing_shape', 'select.pointing_selection') || !fresh(press.before)) { reset(); return; }
       press.nativeDown = info; press.nativeTime = win.performance.now();
     } else if (info.name === 'pointer_up') {
-      const current = press;
+      const current = press, releaseRevision = current.releaseRevision;
       const editing = editor.getEditingShape(), pickedLabel = editor.isIn('select.editing_shape') && editing &&
         (editing.type === 'text' || editing.type === 'geo') && current.before.selection.ids.length === 1 && current.before.selection.ids[0] === editing.id;
       if (!current.nativeDown || !current.released || !current.historyMark || modified(info) || !(editor.isIn('select.idle') || pickedLabel) || !fresh(current.before, false) ||
-          !sameDocumentRecords(current.releaseDocument, editor.store.getStoreSnapshot('document').store)) { reset(); return; }
+          !releaseRevision || !documentHistory.every((history, i) => history.get() === releaseRevision[i])) { reset(); return; }
       const nativeSelection = selectionState(editor);
       press = null;
       // The native Pick release can begin editing a previously selected label.
@@ -182,6 +173,16 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
       editor.bailToMark(current.historyMark);
       editor.run(() => restoreSelection(editor, current.before.selection), { history: 'ignore' });
       if (current.before.mode && !isDrawingSkewMode(editor)) setDrawingSkewMode(editor, true);
+      const shape = editor.getOnlySelectedShape();
+      if (shape && ['cad-path', 'cad-bezier', 'cad-ellipse', 'cad-arc'].includes(shape.type) &&
+          sameSelection(current.before.selection, nativeSelection)) {
+        // These Pick selections have no label editor or child to drill into.
+        // A completed click can expose the new handles before the next press.
+        // Start a fresh click sequence so successive clicks toggle independently.
+        editor.cancelDoubleClick();
+        setDrawingSkewMode(editor, !current.before.mode);
+        return;
+      }
       pending = { before: current.before, nativeSelection, deadline: current.nativeTime! + editor.options.doubleClickDurationMs };
       notify();
       timer = win.setTimeout(commit, Math.max(0, pending.deadline - win.performance.now()) + 1);

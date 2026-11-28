@@ -35,11 +35,13 @@ function canvas(initial: any[], selected = initial.filter(s => s.parentId === 'p
   const editor: any = {
     options: { maxShapesPerPage: 2000 },
     getShape: (id: string) => records.get(id), getSelectedShapeIds: () => [...ids], setSelectedShapes: (next: string[]) => { ids = [...next]; },
-    getCurrentPage: () => page, getCurrentPageShapeIds: () => new Set(records.keys()), getCurrentPageShapesSorted: () => [...records.values()],
+    getCurrentPage: () => page, getCurrentPageId: () => page.id, getCurrentPageShapeIds: () => new Set(records.keys()), getCurrentPageShapesSorted: () => [...records.values()],
     getShapeAndDescendantIds: descendants, getInstanceState: () => ({ isReadonly: readonly }),
     isShapeOrAncestorLocked: (s: any): boolean => s.isLocked || !!(records.get(s.parentId) && editor.isShapeOrAncestorLocked(records.get(s.parentId))),
     getShapeMask: (id: string) => records.get(id)?.masked, getBindingsInvolvingShape: (id: string) => records.get(id)?.bound ? [{}] : [],
-    getShapePageTransform: matrix,
+    getShapePageTransform: matrix, user: { getIsDarkMode: () => false },
+    getShapeGeometry: (shape: any) => ({ vertices: rectangle(0, 0, shape.props.w, shape.props.h).nodes }),
+    deleteShapes: (remove: string[]) => { if (!refuse) remove.forEach(id => records.delete(id)); },
     getSortedChildIdsForParent: (id: string) => [...records.values()].filter(shape => shape.parentId === id).sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0).map(shape => shape.id),
     store: { getStoreSnapshot: () => ({ records: [...records.values()], oversized }) },
     getCamera: () => ({ x: 10, y: 20, z: 2 }), setCamera: () => {}, complete: () => {}, setCurrentTool: () => {},
@@ -254,11 +256,57 @@ describe('Skew transactions and protected selections', () => {
     const b = canvas([group('g', { isLocked: true }), path('a', { parentId: 'shape:g' })], ['shape:a']);
     assert.throws(() => prepareSkewPlan(b.editor, options()), /protected/);
   });
-  it('requires explicit conversion of native shapes, text and analytic geometry', () => {
+  it('skews a plain rectangle into a curve, retaining its ID, paint, selection and undo', () => {
+    const original = base('rect', 'geo', { geo: 'rectangle', w: 70, h: 40, color: 'blue', dash: 'solid', fill: 'solid', size: 's', scale: 2, growY: 0, text: '', url: '' },
+      { rotation: .24, opacity: .7, x: 40, index: 'a3', meta: { omsObjectName: 'Panel' } });
+    const c = canvas([original]), plan = prepareSkewPlan(c.editor, options());
+    assert.deepEqual(c.all(), [original]);
+    assert.equal(applySkewPlan(c.editor, plan), true);
+    const output = c.get('rect');
+    assert.equal(output.type, 'cad-bezier'); assert.equal(output.id, original.id); assert.equal(output.index, original.index);
+    assert.equal(output.meta.omsObjectName, 'Panel'); assert.equal(output.opacity, .7); assert.equal(output.meta.omsVectorPaint.strokeWidth, 4);
+    assert.equal(output.props.contours[0].closed, true);
+    output.props.contours[0].nodes.forEach((node: any, i: number) =>
+      samePoint(c.editor.getShapePageTransform(output).applyToPoint(node), plan.items[0].result[0].nodes[i]));
+    assert.deepEqual(c.editor.getSelectedShapeIds(), [original.id]);
+    c.editor.undo(); assert.deepEqual(c.all(), [original]);
+  });
+  it('retains analytic ellipses and their exact support bounds through group rotation, skew and undo', () => {
+    for (const type of ['cad-ellipse', 'geo']) {
+      const props = { w: 140, h: 24, color: 'blue', ...(type === 'geo' ? { geo: 'ellipse', dash: 'solid', fill: 'none', size: 'm', scale: 1, growY: 0, text: '' } : {}) };
+      const original = base('ellipse', type, props, { x: 70, y: -40, rotation: .51, parentId: 'shape:g' });
+      const c = canvas([group('g', { x: 58, y: 92, rotation: .42 }), original], ['shape:g']);
+      const before = structuredClone(c.all()), plan = prepareSkewPlan(c.editor, options({ axis: 'vertical', angle: -35 }));
+      const transform = c.editor.getShapePageTransform(original);
+      assert.equal(applySkewPlan(c.editor, plan), true);
+      const ellipse = c.get('ellipse'), nextTransform = c.editor.getShapePageTransform(ellipse);
+      assert.equal(ellipse.type, type); assert.equal(ellipse.parentId, original.parentId);
+      near(ellipse.props.w * ellipse.props.h, props.w * props.h);
+      const theta = nextTransform.rotation(), origin = nextTransform.point();
+      for (let i = 0; i < 128; i++) {
+        const t = Math.PI * i / 64;
+        const p = skewPoint(transform.applyToPoint({ x: props.w * (1 + Math.cos(t)) / 2, y: props.h * (1 + Math.sin(t)) / 2 }), plan.anchor, 'vertical', -35);
+        const dx = p.x - origin.x, dy = p.y - origin.y;
+        const x = dx * Math.cos(theta) + dy * Math.sin(theta), y = dy * Math.cos(theta) - dx * Math.sin(theta);
+        near((2 * x / ellipse.props.w - 1) ** 2 + (2 * y / ellipse.props.h - 1) ** 2, 1);
+      }
+      const center = nextTransform.applyToPoint({ x: ellipse.props.w / 2, y: ellipse.props.h / 2 });
+      const hw = Math.hypot(ellipse.props.w * Math.cos(theta), ellipse.props.h * Math.sin(theta)) / 2;
+      near(plan.resultBounds.x, center.x - hw); near(plan.resultBounds.w, 2 * hw);
+      c.editor.undo(); assert.deepEqual(c.all(), before);
+    }
+  });
+  it('requires separate preparation for unsupported shapes and rejects incomplete conics', () => {
     for (const type of ['geo', 'text', 'cad-ellipse', 'cad-arc', 'image']) {
       const c = canvas([path('a'), base('b', type, {}, { index: 'a2' })]);
       assert.throws(() => prepareSkewPlan(c.editor, options()), /curves/); assert.equal(c.stats().marks, 0);
     }
+    const polygon = { geo: 'rectangle', w: 80, h: 50, color: 'blue', dash: 'solid', fill: 'solid', size: 'm', scale: 1 };
+    for (const extra of [{ dash: 'draw' }, { fill: 'pattern' }, { url: 'https://example.com/' }, { text: 'Legend' }])
+      assert.equal(readSkewSelection(canvas([base('rect', 'geo', { ...polygon, ...extra })]).editor).error, 'curves');
+    const dashed = base('ellipse', 'cad-ellipse', { w: 100, h: 80, color: 'black' },
+      { meta: { omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, dash: [10, 8] } } });
+    assert.equal(readSkewSelection(canvas([dashed]).editor).error, 'curves');
   });
   it('rejects frames, bindings, masks and production forms', () => {
     for (const extra of [{ bound: true }, { masked: [{}] }]) assert.throws(() => prepareSkewPlan(canvas([path('a', extra)]).editor, options()), /unsupported/);

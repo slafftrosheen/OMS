@@ -17,10 +17,15 @@ The rail beside the colour palette groups ten dockers by object editing, precisi
 | Click artwork, then click the selection again | Switch between sizing and rotation. Another single click restores sizing. A text double-click opens editing. |
 | Drag an outer square | A corner scales proportionally. A side changes one dimension. Hold Shift to size from the center or Alt to resize a corner freely. |
 | Drag the center X or a geometric corner, node or midpoint | Move the selection using the grabbed point as the snap source. |
+| Right-click while moving artwork with the left mouse button held | Leave the original in place and move one copy. Release to drop it. Escape cancels the drag. Ctrl+D repeats the drop displacement. |
 | Drag a curved arrow or the center bullseye in rotation mode | Rotate the selection or reposition its pivot. Double-click the bullseye to reset it. On shearable artwork, side arrows skew. |
 | Alt-click overlapping artwork | Cycle through the stack. Add Shift to extend the selection or Ctrl to target a group member. Ctrl-click alone selects a member of a group. |
 
 Snapping starts enabled for new users. All object, construction, guide, page and grid targets start enabled on pages with no saved choices. Use the **Snap** docker to change individual targets.
+
+For a single editable object, **Properties** exposes its position, size and angle in the document units. It shares the reference point and proportional resize setting with the property bar. Enter or Tab applies a value. Escape discards the edit.
+
+Side-arrow skew supports CAD paths, Bézier curves, straight native lines, eligible ellipses and plain unlabeled native polygons. An ellipse retains its analytic shape. Skewing a supported native polygon turns it into an editable curve and preserves its object ID. Undo restores its previous shape type. For text and circular arcs, use the explicit curve conversion if you want to skew the resulting outlines.
 
 The property bar follows the active tool and selection:
 

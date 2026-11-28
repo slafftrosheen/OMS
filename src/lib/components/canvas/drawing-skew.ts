@@ -10,6 +10,9 @@ import { validCadPoint, validCadPoints, type CadPoint } from './cad-settings';
 import { multiplyMatrix, transformAppearance, type VectorMatrix } from './cad-appearance';
 import { validVectorPaint } from './cad-paint';
 import { paintMetadata } from './cad-vector';
+import { convertedCurvePaint, shapeCadLocalContours } from './cad-editing';
+import { retainCadSourceGroups } from './cad-source-groups';
+import { affineEllipseBounds, decomposeSkewEllipse } from './drawing-skew-ellipse';
 
 export const MAX_SKEW_ANGLE = 80;
 export type SkewAxis = 'horizontal' | 'vertical';
@@ -22,6 +25,9 @@ export interface SkewOptions {
 export type SkewBounds = ReturnType<typeof curveBounds>;
 export interface SkewItem {
   id: TLShapeId;
+  type: TLShape['type'];
+  pose?: { x: number; y: number; rotation: number };
+  bounds: SkewBounds;
   source: CadContour[];
   result: CadContour[];
   props: Record<string, unknown>;
@@ -50,7 +56,7 @@ export function skewPoint(point: CadPoint, anchor: CadPoint, axis: SkewAxis, ang
     : { x: point.x, y: point.y - factor * (point.x - anchor.x) };
 }
 
-function localContours(shape: TLShape): CadContour[] {
+function localContours(editor: Editor, shape: TLShape): CadContour[] {
   const props = shape.props as Record<string, any>;
   if (shape.type === 'cad-bezier') {
     if (!validContours(props.contours)) throw new CadOperationError('bounds');
@@ -64,7 +70,42 @@ function localContours(shape: TLShape): CadContour[] {
     const nodes = sortedLinePoints(shape).map(([, point]) => nodeAt(point));
     return [{ closed: false, nodes }];
   }
+  if (shape.type === 'geo') {
+    if (props.text || props.url || props.growY || props.dash !== 'solid' ||
+        !['solid', 'none', 'fill', 'semi'].includes(props.fill)) throw new CadOperationError('curves');
+    if (props.geo !== 'ellipse') {
+      if (!['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'trapezoid', 'rhombus'].includes(props.geo))
+        throw new CadOperationError('curves');
+      return shapeCadLocalContours(editor, shape);
+    }
+  }
+  if (shape.type === 'cad-ellipse' || shape.type === 'geo' && props.geo === 'ellipse') {
+    // After a shear the principal axes rotate relative to the old dash seam.
+    const paint = shape.meta.omsVectorPaint;
+    if (validVectorPaint(paint) && paint.dash.length) throw new CadOperationError('curves');
+    const size = ellipseSize(shape)!;
+    if (!(size.w > 0 && size.h > 0) || !validCadPoint({ x: size.w, y: size.h })) throw new CadOperationError('curves');
+    // These vertices are for the preview only. The stored ellipse stays analytic.
+    return shapeCadLocalContours(editor, shape, Math.max(size.w, size.h) * 1e-9);
+  }
   throw new CadOperationError('curves');
+}
+
+function ellipseSize(shape: TLShape) {
+  const p = shape.props as { geo?: string; w: number; h: number };
+  if (shape.type === 'geo' && p.geo === 'ellipse') return { w: Math.max(1, p.w), h: Math.max(1, p.h) };
+  return shape.type === 'cad-ellipse' ? { w: p.w, h: p.h } : null;
+}
+
+function commonBounds(boxes: SkewBounds[]): SkewBounds {
+  const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y));
+  return { x, y, w: Math.max(...boxes.map(b => b.x + b.w)) - x, h: Math.max(...boxes.map(b => b.y + b.h)) - y };
+}
+
+function pageMatrix(editor: Editor, shape: TLShape): VectorMatrix {
+  const transform = editor.getShapePageTransform(shape), origin = transform.point(), angle = transform.rotation();
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [c, s, -s, c, origin.x, origin.y];
 }
 
 function sortedLinePoints(shape: TLLineShape) {
@@ -132,15 +173,17 @@ export function readDrawingPickSelection(editor: Editor): PickSelection {
 function selection(editor: Editor) {
   const { roots, records } = selectionRecords(editor, 'skew');
   const leaves = records.filter(shape => shape.type !== 'group').map(shape => {
-    const contours = localContours(shape);
+    const contours = localContours(editor, shape);
     const pageContours = mapContours(contours, point => editor.getShapePageTransform(shape).applyToPoint(point));
     if (!validContours(pageContours)) throw new CadOperationError('bounds');
-    return { shape, contours, pageContours };
+    const ellipse = ellipseSize(shape);
+    const bounds = ellipse ? affineEllipseBounds(ellipse.w, ellipse.h, pageMatrix(editor, shape)) : curveBounds(pageContours);
+    return { shape, contours, pageContours, bounds };
   });
   if (!leaves.length) throw new CadOperationError('selection');
   if (leaves.length > 100 || leaves.reduce((n, item) => n + item.contours.reduce((sum, c) => sum + c.nodes.length, 0), 0) > 20000)
     throw new CadOperationError('limit');
-  return { roots, shapes: records, leaves, bounds: curveBounds(leaves.flatMap(item => item.pageContours)) };
+  return { roots, shapes: records, leaves, bounds: commonBounds(leaves.map(item => item.bounds)) };
 }
 
 /** Give the docker a specific reason before an operator prepares a preview. */
@@ -162,7 +205,7 @@ function capacity(editor: Editor, shapes: TLShape[], items: SkewItem[], keepOrig
   let delta = 0;
   for (const shape of shapes) {
     const item = replacements.get(shape.id);
-    const next = item ? { ...shape, props: item.props, meta: item.meta } : shape;
+    const next = item ? { ...shape, type: item.type, ...item.pose, props: item.props, meta: item.meta } : shape;
     delta += JSON.stringify(next).length - (keepOriginal ? 0 : JSON.stringify(shape).length);
   }
   // New IDs and root stack indices can be longer than those in the source.
@@ -196,27 +239,49 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
       const a = pageContours[ci].nodes[ni], b = result[ci].nodes[ni];
       if (['x', 'y', 'inX', 'inY', 'outX', 'outY'].some(key => Math.abs(a[key as 'x'] - b[key as 'x']) > 1e-8)) changed = true;
     }
-    const props = { ...shape.props, ...(shape.type === 'line' ? {
-      points: Object.fromEntries(sortedLinePoints(shape).map(([key, point], index) => [
-        key, { ...point, x: next[0].nodes[index].x, y: next[0].nodes[index].y },
-      ])),
-    } : shape.type === 'cad-path'
-      ? { points: next[0].nodes.map(({ x, y }) => ({ x, y })) }
-      : { contours: next }) };
+    const ellipse = ellipseSize(shape);
+    let pose: SkewItem['pose'], type = shape.type, resultBounds: SkewBounds;
+    let paintMatrix = matrix;
+    let props: Record<string, unknown>, meta = structuredClone(shape.meta);
+    if (ellipse) {
+      const conic = decomposeSkewEllipse(ellipse.w, ellipse.h, matrix);
+      const c = Math.cos(shape.rotation), s = Math.sin(shape.rotation);
+      pose = { x: shape.x + c * conic.origin.x - s * conic.origin.y,
+        y: shape.y + s * conic.origin.x + c * conic.origin.y, rotation: shape.rotation + conic.rotation };
+      if (!validCadPoint(pose) || !validCadPoint({ x: conic.w, y: conic.h }) ||
+          shape.type === 'geo' && Math.min(conic.w, conic.h) < 1) throw new CadOperationError('bounds');
+      props = { ...shape.props, w: conic.w, h: conic.h };
+      paintMatrix = conic.paintMatrix;
+      resultBounds = affineEllipseBounds(ellipse.w, ellipse.h, multiplyMatrix(shear, forward));
+    } else if (shape.type === 'geo') {
+      type = 'cad-bezier';
+      props = { color: shape.props.color, fillRule: 'evenodd', contours: next };
+      meta = { ...meta, omsVectorPaint: paintMetadata(convertedCurvePaint(editor, shape)) };
+      resultBounds = curveBounds(result);
+    } else {
+      props = { ...shape.props, ...(shape.type === 'line' ? {
+        points: Object.fromEntries(sortedLinePoints(shape).map(([key, point], index) => [
+          key, { ...point, x: next[0].nodes[index].x, y: next[0].nodes[index].y },
+        ])),
+      } : shape.type === 'cad-path'
+        ? { points: next[0].nodes.map(({ x, y }) => ({ x, y })) }
+        : { contours: next }) };
+      resultBounds = curveBounds(result);
+    }
     if (shape.type === 'cad-path' && !validCadPoints((props as any).points, (props as any).closed))
       throw new CadOperationError('bounds');
-    const paint = shape.meta.omsVectorPaint;
+    const paint = meta.omsVectorPaint;
     // A gradient's own matrix receives exactly the same local affine map as
     // its curve. Solid paint, physical stroke width and dashes are retained.
-    const nextPaint = validVectorPaint(paint) && paint.gradient ? transformAppearance(paint, matrix) : undefined;
+    const nextPaint = validVectorPaint(paint) && paint.gradient ? transformAppearance(paint, paintMatrix) : undefined;
     if (nextPaint && !validVectorPaint(nextPaint)) throw new CadOperationError('bounds');
-    return { id: shape.id, source: pageContours, result, props,
-      meta: nextPaint ? { ...shape.meta, omsVectorPaint: paintMetadata(nextPaint) } : structuredClone(shape.meta) };
+    return { id: shape.id, type, pose, bounds: resultBounds, source: pageContours, result, props,
+      meta: nextPaint ? { ...meta, omsVectorPaint: paintMetadata(nextPaint) } : meta };
   });
   if (!changed) throw new CadOperationError('unchanged');
   capacity(editor, shapes, items, options.keepOriginal);
   return { revision: cadRevision(editor), options: { ...options }, roots, items,
-    sourceBounds: bounds, resultBounds: curveBounds(items.flatMap(item => item.result)), anchor, generated: options.keepOriginal ? shapes.length : 0 };
+    sourceBounds: bounds, resultBounds: commonBounds(items.map(item => item.bounds)), anchor, generated: options.keepOriginal ? shapes.length : 0 };
 }
 
 function sameValues(actual: object, expected: object) {
@@ -224,9 +289,11 @@ function sameValues(actual: object, expected: object) {
     Object.entries(expected).every(([key, value]) => JSON.stringify((actual as Record<string, unknown>)[key]) === JSON.stringify(value));
 }
 
-/** Edit mode changes only curve data and gradient coordinates. Copy mode makes
- * one complete hierarchy above its originals; no source IDs are repurposed. */
+/** Keep source identity and stacking when a polygon becomes a curve. Copy mode
+ * makes one complete hierarchy above its originals. */
 export function applySkewPlan(editor: Editor, plan: SkewPlan): boolean {
+  const finishes: Array<(committed: boolean) => void> = [];
+  let committed = false;
   try {
     if (plan.revision !== cadRevision(editor)) return false;
     editor.complete(); editor.setCurrentTool('select');
@@ -243,12 +310,27 @@ export function applySkewPlan(editor: Editor, plan: SkewPlan): boolean {
         index = getIndexBetween(shape.index, siblings.find(sibling => sibling.index > shape.index)?.index);
       }
       return { ...structuredClone(shape), id: ids.get(shape.id)!, parentId: ids.get(shape.parentId as TLShapeId) ?? shape.parentId, index,
-        ...(item ? { props: item.props, meta: item.meta } : {}) };
+        ...(item ? { type: item.type, ...item.pose, props: item.props, meta: item.meta } : {}) };
     });
     const camera = { ...editor.getCamera() };
-    const result = drawingTransaction(editor, () => {
+    const replacements = fresh.options.keepOriginal ? [] : expected.filter(shape => shape.type !== editor.getShape(shape.id)?.type);
+    for (const parent of new Set(replacements.map(shape => shape.parentId))) finishes.push(retainCadSourceGroups(editor, parent));
+    committed = drawingTransaction(editor, () => {
       if (fresh.options.keepOriginal) editor.createShapes(expected as any);
-      else editor.updateShapes(expected.filter(shape => items.has(shape.id)).map(shape => ({ id: shape.id, type: shape.type, props: shape.props, meta: shape.meta })) as any);
+      else {
+        const replace = () => {
+          if (replacements.length) {
+            editor.deleteShapes(replacements.map(shape => shape.id));
+            if (replacements.some(shape => editor.getShape(shape.id))) throw new CadOperationError('failed');
+            editor.createShapes(replacements as any);
+          }
+          const updates = expected.filter(shape => items.has(shape.id) && !replacements.includes(shape));
+          if (updates.length) editor.updateShapes(updates.map(({ id, type, x, y, rotation, props, meta }) =>
+            ({ id, type, x, y, rotation, props, meta })) as any);
+        };
+        const store = editor.store as unknown as { atomic?: (change: () => void) => void };
+        if (replacements.length && store?.atomic) store.atomic(replace); else replace();
+      }
       for (const shape of expected) {
         const actual = editor.getShape(shape.id);
         if (!actual || !['type', 'parentId', 'index', 'x', 'y', 'rotation', 'opacity', 'isLocked'].every(key => actual[key as 'x'] === shape[key as 'x']) ||
@@ -259,6 +341,7 @@ export function applySkewPlan(editor: Editor, plan: SkewPlan): boolean {
       editor.setSelectedShapes(fresh.roots.map(id => ids.get(id)!));
     });
     editor.setCamera(camera);
-    return result;
+    return committed;
   } catch { return false; }
+  finally { for (const finish of finishes.reverse()) finish(committed); }
 }
