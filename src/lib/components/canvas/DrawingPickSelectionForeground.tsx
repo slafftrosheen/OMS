@@ -152,7 +152,7 @@ export function DrawingPickSelectionForeground(props: TLSelectionForegroundProps
       <path className="drawing-pick-skew-source" d={curvePathData(rotation.source)} strokeDasharray={`${4 / zoom} ${3 / zoom}`} />
       <path className="drawing-pick-skew-result" d={curvePathData(rotation.result)} />
       <text className="drawing-pick-skew-angle" x={bounds.x + bounds.w / 2} y={bounds.y - 25 / zoom} textAnchor="middle" fontSize={12 / zoom}
-        strokeWidth={3 / zoom} data-testid="drawing-pivot-rotation-angle">{Number(rotation.angle.toFixed(2))}°</text>
+        strokeWidth={3 / zoom} data-testid="drawing-pivot-rotation-angle">{Number(rotation.angle.toFixed(2))}°{rotation.keepOriginal ? ` · ${t('copy')}` : ''}</text>
     </g>}
     {plan && <g className="drawing-pick-skew-preview" data-testid="drawing-pick-skew-preview" strokeWidth={1.5 / zoom}>
       <path className="drawing-pick-skew-source" d={curvePathData(plan.items.flatMap(item => item.source))} strokeDasharray={`${4 / zoom} ${3 / zoom}`} />
@@ -161,7 +161,7 @@ export function DrawingPickSelectionForeground(props: TLSelectionForegroundProps
     </g>}
     {gesture && <text className="drawing-pick-skew-angle" x={bounds.x + bounds.w / 2} y={bounds.y - 25 / zoom}
       textAnchor="middle" fontSize={12 / zoom} strokeWidth={3 / zoom} data-testid="drawing-pick-skew-angle">
-      {Number(gesture.angle.toFixed(2))}°{gesture.limited ? ` · ${t('limit')}` : ''}
+      {Number(gesture.angle.toFixed(2))}°{gesture.limited ? ` · ${t('limit')}` : ''}{plan?.options.keepOriginal ? ` · ${t('copy')}` : ''}
     </text>}
     {value.skewable && interactive && !rotation && DRAWING_SKEW_EDGES.filter(edge => (edge === 'top' || edge === 'bottom' ? bounds.h : bounds.w) > 1e-8).map(edge => {
       const source = drawingSkewHandlePoint(bounds, edge), point = plan ? skewPoint(source, plan.anchor, plan.options.axis, plan.options.angle) : source;

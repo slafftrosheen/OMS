@@ -1,6 +1,7 @@
 import { react, type Editor } from '@tldraw/tldraw';
 import { beginDrawingSkew, cancelDrawingSkew, finishDrawingSkew, isDrawingSkewDragging, updateDrawingSkew, type DrawingSkewEdge } from './drawing-pick-skew';
 import { suppressDrawingKeyRelease } from './drawing-pointer-gesture';
+import { takeDrawingTransformCopyPress } from './drawing-pick-drag-copy';
 
 const editable = (target: EventTarget | null) => target instanceof Element && !!target.closest(
   'input,textarea,select,[contenteditable]:not([contenteditable="false"])');
@@ -20,6 +21,7 @@ export function startDrawingSkewPointer(editor: Editor, edge: DrawingSkewEdge, e
   const pointerId = event.pointerId;
   const constrained = (e: MouseEvent | KeyboardEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
   let last = { x: event.clientX, y: event.clientY }, snap = constrained(event), frame = 0, closed = false, moved = false;
+  let keepOriginal = false;
   const enoughMovement = (point: { x: number; y: number }) => Math.abs(edge === 'top' || edge === 'bottom' ? point.x - event.clientX : point.y - event.clientY) >= 3;
   let stopGuard = () => {};
   const update = () => {
@@ -29,7 +31,7 @@ export function startDrawingSkewPointer(editor: Editor, edge: DrawingSkewEdge, e
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
     moved ||= enoughMovement(last);
-    if (moved) updateDrawingSkew(editor, editor.screenToPage(last), snap);
+    if (moved) updateDrawingSkew(editor, editor.screenToPage(last), snap, keepOriginal);
   };
   const cleanup = () => {
     if (closed) return;
@@ -54,20 +56,22 @@ export function startDrawingSkewPointer(editor: Editor, edge: DrawingSkewEdge, e
   const cancel = () => { if (closed) return; cleanup(); cancelDrawingSkew(editor); };
   const move = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
+    if (keepOriginal && !(next.buttons & 1)) { up(next); return; }
     kill(next); last = { x: next.clientX, y: next.clientY }; snap = constrained(next);
+    if (moved || enoughMovement(last)) keepOriginal ||= takeDrawingTransformCopyPress(editor, next);
     if (!frame) frame = win.requestAnimationFrame(update);
   };
   const up = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
     kill(next); cleanup();
     const point = { x: next.clientX, y: next.clientY };
-    if (moved || enoughMovement(point)) finishDrawingSkew(editor, editor.screenToPage(point), constrained(next));
+    if (moved || enoughMovement(point)) finishDrawingSkew(editor, editor.screenToPage(point), constrained(next), keepOriginal);
     else cancelDrawingSkew(editor, null);
   };
   const pointerCancel = (next: PointerEvent) => { if (next.pointerId === pointerId) { kill(next); cancel(); } };
   const anotherPointer = (next: PointerEvent) => { kill(next); if (next.pointerId !== pointerId) cancel(); };
   const lostCapture = (next: PointerEvent) => { if (next.pointerId === pointerId) cancel(); };
-  const context = (next: Event) => { kill(next); cancel(); };
+  const context = (next: Event) => { kill(next); if (!keepOriginal) cancel(); };
   const visibility = () => { if (doc.visibilityState === 'hidden') cancel(); };
   const focus = (next: FocusEvent) => { if (editable(next.target)) cancel(); };
   const wheel = () => { cancel(); };

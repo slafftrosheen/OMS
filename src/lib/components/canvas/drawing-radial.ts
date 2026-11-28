@@ -107,7 +107,7 @@ function prepareRadialGeometry(editor: Editor, options: RadialOptions, expected:
 }
 
 /** Apply only the reviewed document/selection. Native duplication retains groups and assets. */
-export function applyRadialPlan(editor: Editor, plan: RadialPlan): boolean {
+export function applyRadialPlan(editor: Editor, plan: RadialPlan, selectCopiesOnly = false): boolean {
   try {
     // Completing a draft here would entangle this operation with its rollback
     // mark. Keep numeric rotation independent from an unfinished canvas gesture.
@@ -155,7 +155,7 @@ export function applyRadialPlan(editor: Editor, plan: RadialPlan): boolean {
         }
       }
       if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new Error('Drawing payload limit');
-      editor.setSelectedShapes(options.copies ? [...roots,...created] : roots);
+      editor.setSelectedShapes(created.length && selectCopiesOnly ? created : [...roots, ...created]);
     });
     editor.setCamera(camera);
     return success;

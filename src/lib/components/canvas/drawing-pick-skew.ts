@@ -67,9 +67,9 @@ export function drawingSkewAngle(bounds: SkewBounds, edge: DrawingSkewEdge, star
   const requested = snap ? Math.round(raw / 15) * 15 : raw;
   return { angle: Math.max(-maximum, Math.min(maximum, requested)), limited: Math.abs(requested) > maximum };
 }
-export function drawingSkewOptions(edge: DrawingSkewEdge, angle: number): SkewOptions {
+export function drawingSkewOptions(edge: DrawingSkewEdge, angle: number, keepOriginal = false): SkewOptions {
   return { axis: edge === 'top' || edge === 'bottom' ? 'horizontal' : 'vertical', angle,
-    anchor: ({ top: 'bottom', right: 'left', bottom: 'top', left: 'right' } as const)[edge], keepOriginal: false };
+    anchor: ({ top: 'bottom', right: 'left', bottom: 'top', left: 'right' } as const)[edge], keepOriginal };
 }
 export function drawingSkewHandlePoint(bounds: SkewBounds, edge: DrawingSkewEdge): CadPoint {
   return { x: bounds.x + bounds.w * (edge === 'left' ? 0 : edge === 'right' ? 1 : .5),
@@ -156,15 +156,16 @@ export function beginDrawingSkew(editor: Editor, edge: DrawingSkewEdge, point: C
   value.gesture.set({ edge, angle: 0, limited: false, plan: null, error: null });
   return true;
 }
-export function updateDrawingSkew(editor: Editor, point: CadPoint, snap = false): boolean {
+export function updateDrawingSkew(editor: Editor, point: CadPoint, snap = false, keepOriginal = false): boolean {
   const session = validSession(editor);
   if (!session) return false;
   const value = state(editor);
   try {
     const { angle, limited } = drawingSkewAngle(session.bounds, session.edge, session.start, point, snap);
     const previous = value.gesture.get();
-    if (previous?.angle === angle && previous.limited === limited && previous.error === null) return true;
-    const plan = Math.abs(angle) < 1e-9 ? null : prepareSkewPlan(editor, drawingSkewOptions(session.edge, angle));
+    if (previous?.angle === angle && previous.limited === limited && previous.error === null &&
+        (!previous.plan || previous.plan.options.keepOriginal === keepOriginal)) return true;
+    const plan = Math.abs(angle) < 1e-9 ? null : prepareSkewPlan(editor, drawingSkewOptions(session.edge, angle, keepOriginal));
     value.gesture.set({ edge: session.edge, angle, limited, plan, error: null });
     return true;
   } catch (error) {
@@ -172,14 +173,15 @@ export function updateDrawingSkew(editor: Editor, point: CadPoint, snap = false)
     return false;
   }
 }
-export function finishDrawingSkew(editor: Editor, point: CadPoint, snap = false): boolean {
-  if (!updateDrawingSkew(editor, point, snap)) { cancelDrawingSkew(editor, state(editor).gesture.get()?.error ?? 'stale'); return false; }
+export function finishDrawingSkew(editor: Editor, point: CadPoint, snap = false, keepOriginal = false): boolean {
+  if (!updateDrawingSkew(editor, point, snap, keepOriginal)) { cancelDrawingSkew(editor, state(editor).gesture.get()?.error ?? 'stale'); return false; }
   const value = state(editor), preview = value.gesture.get();
   // End the transient gesture before committing: a store listener observing our
   // own transaction must not mistake that transaction for an external edit.
   cancelDrawingSkew(editor, null);
   if (!preview?.plan) { value.notice.set(preview?.error ?? null); return false; }
   const applied = applySkewPlan(editor, preview.plan);
+  if (applied && keepOriginal) setDrawingSkewMode(editor, true);
   value.notice.set(applied ? 'done' : 'failed');
   return applied;
 }

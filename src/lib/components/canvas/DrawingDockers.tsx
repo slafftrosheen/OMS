@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { DrawingDocker } from './drawing-command-map';
 import type { DrawingLabel } from './drawing-copy';
 import { DrawingIcon } from './drawing-icons';
@@ -36,6 +36,8 @@ export function DrawingDockerTitle({ activePanel, label, panelLabel, onSelect, o
 export function DrawingDockerTabs({ panel, contentId, label, panelLabel, onSelect }: DockerNavigation & {
   panel: DrawingDocker | null; contentId: string;
 }) {
+  const [focusMode, setFocusMode] = useState<DrawingDocker>(panel ?? 'properties');
+  useEffect(() => { if (panel) setFocusMode(panel); }, [panel]);
   return <div className="drawing-docker-tabs" role="toolbar" aria-label={label('panels')} aria-orientation="vertical"
     onKeyDown={event => {
       if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
@@ -51,7 +53,8 @@ export function DrawingDockerTabs({ panel, contentId, label, panelLabel, onSelec
     {groups.map(group => <div key={group.label} role="group" className="drawing-docker-group" aria-label={label(group.label)}>
       {group.modes.map(mode => <button key={mode} type="button" className="drawing-docker-tab" data-testid={`drawing-${mode}-toggle`}
         title={panelLabel(mode)} aria-label={panelLabel(mode)} aria-controls={contentId} aria-expanded={panel === mode}
-        aria-pressed={panel === mode} onClick={() => onSelect(panel === mode ? null : mode)}>
+        aria-pressed={panel === mode} tabIndex={focusMode === mode ? 0 : -1} onFocus={() => setFocusMode(mode)}
+        onClick={() => onSelect(panel === mode ? null : mode)}>
         <DrawingIcon name={mode}/>{panel === mode && <span>{panelLabel(mode)}</span>}
       </button>)}
     </div>)}

@@ -43,6 +43,41 @@ async function checkOverviewEdge(page: Page, id: string, zoom: number) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} edits vector paint in Properties and navigates the docker rail with one tab stop`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);
+    await page.getByRole('button', { name: 'Load Corel editing example' }).click();
+    const id = 'shape:corel-a';
+    const point = await page.evaluate(id => (window as any).__drawingFixture.point(id, .05, .2), id);
+    await page.mouse.click(point.x, point.y);
+    const selected = async () => (await scene(page)).shapes.find((shape: any) => shape.id === id);
+    const before = await selected();
+    const paint = page.getByTestId('drawing-inspector-paint');
+    await expect(paint).toBeVisible();
+    await paint.getByRole('combobox', { name: 'Fill', exact: true }).selectOption({label: 'No fill'});
+    await expect.poll(async () => (await selected()).meta.omsVectorPaint).toEqual({ ...before.meta.omsVectorPaint, fill: 'none' });
+    await paint.getByRole('checkbox', {name: 'Hairline'}).check();
+    await expect.poll(async () => (await selected()).meta.omsVectorPaint.hairline).toBe(true);
+    const width = paint.getByTestId('drawing-inspector-outline-width');
+    await width.fill('1.25');
+    await width.press('Enter');
+    await expect(width).toHaveValue('1.25');
+    await expect(paint.getByRole('checkbox', {name: 'Hairline'})).not.toBeChecked();
+    await page.getByTestId('drawing-undo').click();
+    await expect(paint.getByRole('checkbox', {name: 'Hairline'})).toBeChecked();
+    expect((await selected()).props).toEqual(before.props);
+
+    const rail = page.locator('.drawing-docker-tabs');
+    const properties = rail.getByTestId('drawing-properties-toggle'), objects = rail.getByTestId('drawing-objects-toggle');
+    await expect(rail.locator('button[tabindex="0"]')).toHaveCount(1);
+    await properties.focus(); await properties.press('ArrowDown');
+    await expect(objects).toBeFocused();
+    await expect(page.getByTestId('drawing-docker-switcher')).toHaveValue('properties');
+    await objects.press('Enter');
+    await expect(page.getByTestId('drawing-docker-switcher')).toHaveValue('objects');
+    await expect.poll(async () => (await scene(page)).selected).toEqual([id]);
+  });
+
   test(`${mode} edits the selected artwork in Properties and shares its values with the property bar`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);

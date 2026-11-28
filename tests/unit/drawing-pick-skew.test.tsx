@@ -61,6 +61,7 @@ async function harness(run: (value: any) => Promise<void>) {
   const { CadBezierShapeUtil } = await import('../../src/lib/components/canvas/shapes/CadBezierShape');
   const { DrawingPickSelectionForeground, DrawingPickHandles } = await import('../../src/lib/components/canvas/DrawingPickSelectionForeground');
   const skew = await import('../../src/lib/components/canvas/drawing-pick-skew');
+  const { installDrawingPickDragCopy } = await import('../../src/lib/components/canvas/drawing-pick-drag-copy');
   const numeric = await import('../../src/lib/components/canvas/drawing-skew');
   const pointerClaim = await import('../../src/lib/components/canvas/drawing-pointer-gesture');
   const { VECTOR_DEFAULT_PAINT } = await import('../../src/lib/components/canvas/cad-paint');
@@ -78,6 +79,7 @@ async function harness(run: (value: any) => Promise<void>) {
   editor.updateViewportScreenBounds(new tldraw.Box(100, 60, 800, 600));
   editor.updateInstanceState({ isFocused: true });
   const stopSkew = skew.installDrawingSkewMode(editor);
+  const stopDragCopy = installDrawingPickDragCopy(editor);
   function Canvas() {
     useDocumentEvents();
     const events = useCanvasEvents();
@@ -121,12 +123,76 @@ async function harness(run: (value: any) => Promise<void>) {
     await run({ env, editor, container, canvas: container.querySelector('.tl-canvas'), act, tick, pointer, key, add, enable,
       edge, screen, skew, numeric, pointerClaim, tldraw, VECTOR_DEFAULT_PAINT, nodeAt });
   } finally {
-    await act(async () => { root.unmount(); stopSkew(); });
+    await act(async () => { root.unmount(); stopDragCopy(); stopSkew(); });
     editor.dispose(); container.remove(); env.restore();
   }
 }
 
 describe('Pick rotate/skew with native tldraw and DOM events', () => {
+  for (const gesture of ['skew', 'rotate'] as const) {
+    for (const releaseFirst of ['left', 'right'] as const) {
+      it(`copies a multiselection during ${gesture} when ${releaseFirst} is released first`, async () => {
+        await harness(async ({ editor, container, canvas, act, pointer, key, add, enable, edge, screen, skew }) => {
+          const a = await add('copy-a'), b = await add('copy-b', { x: 240 });
+          await act(async () => editor.select(a, b)); await enable();
+          const before = [structuredClone(editor.getShape(a)), structuredClone(editor.getShape(b))];
+          const { readDrawingRotationPivot, setDrawingRotationPivot } = await import('../../src/lib/components/canvas/drawing-rotation-pivot');
+          const pivot = { x: 60, y: 40 };
+          if (gesture === 'rotate') await act(async () => assert.ok(setDrawingRotationPivot(editor, pivot)));
+          const start = screen({ x: 220, y: 100 });
+          const end = gesture === 'skew' ? { x: start.x + 40, y: start.y } : screen({ x: 0, y: 200 });
+          const handle = () => gesture === 'skew' ? edge() : container.querySelector('[data-drawing-rotate-corner="top_right_rotate"]');
+          const begin = async () => {
+            await pointer(handle(), 'pointerdown', start);
+            await pointer(canvas, 'pointermove', end);
+            await pointer(canvas, 'pointermove', end, { button: 2, buttons: 3 });
+            assert.match(container.querySelector(gesture === 'skew' ? '[data-testid="drawing-pick-skew-angle"]' :
+              '[data-testid="drawing-pivot-rotation-angle"]').textContent, /Copy/);
+            assert.equal(editor.getCurrentPageShapeIds().size, 2);
+            assert.deepEqual([editor.getShape(a), editor.getShape(b)], before);
+          };
+          await begin(); await key(canvas, 'keydown', 'Escape'); await key(canvas, 'keyup', 'Escape');
+          await pointer(canvas, 'pointerup', end);
+          assert.deepEqual(editor.getSelectedShapeIds().slice().sort(), [a, b]);
+          assert.equal(editor.getCurrentPageShapeIds().size, 2);
+
+          await begin();
+          if (releaseFirst === 'left') {
+            await pointer(canvas, 'pointermove', end, { button: 0, buttons: 2 });
+            const beyond = { x: end.x + 50, y: end.y + 40 };
+            await pointer(canvas, 'pointermove', beyond, { button: -1, buttons: 2 });
+            await pointer(canvas, 'pointerup', beyond, { button: 2 });
+          } else {
+            await pointer(canvas, 'pointermove', end, { button: 2, buttons: 1 });
+            await pointer(canvas, 'pointerup', end);
+          }
+          const menu = await pointer(canvas, 'contextmenu', end, { button: 2, buttons: 0 });
+          assert.equal(menu.defaultPrevented, true);
+          const copies = editor.getSelectedShapes().slice().sort((one: any, two: any) =>
+            gesture === 'skew' ? one.x - two.x : one.y - two.y);
+          assert.equal(copies.length, 2);
+          assert.equal(editor.getCurrentPageShapeIds().size, 4);
+          assert.deepEqual([editor.getShape(a), editor.getShape(b)], before);
+          assert.ok(skew.isDrawingSkewMode(editor));
+          for (const [i, copy] of copies.entries()) {
+            assert.ok(copy.id !== a && copy.id !== b);
+            if (gesture === 'skew') {
+              assert.deepEqual(copy.props.points, [{ x: 40, y: 0 }, { x: 140, y: 0 }, { x: 100, y: 80 }, { x: 0, y: 80 }]);
+            } else {
+              assert.ok(Math.abs(copy.rotation - Math.PI / 2) < 1e-7);
+              assert.ok(Math.abs(copy.x - (pivot.x - (before[i].y - pivot.y))) < 1e-7);
+              assert.ok(Math.abs(copy.y - (pivot.y + before[i].x - pivot.x)) < 1e-7);
+              assert.deepEqual(readDrawingRotationPivot(editor), { point: pivot, custom: true });
+            }
+          }
+          await act(async () => editor.undo()); assert.equal(editor.getCurrentPageShapeIds().size, 2);
+          assert.deepEqual([editor.getShape(a), editor.getShape(b)], before);
+          await act(async () => editor.redo());
+          for (const copy of copies) assert.deepEqual(editor.getShape(copy.id), copy);
+        });
+      });
+    }
+  }
   it('previews a physical-page shear without writes and commits one native Undo/Redo step on release outside the handle', async () => {
     await harness(async ({ editor, container, act, pointer, add, enable, edge, screen, skew, pointerClaim }) => {
       const id = await add(); await enable();

@@ -1,6 +1,16 @@
 import { getPointerInfo, type Editor, type StateNode } from '@tldraw/tldraw';
 import { canDuplicateMovingSelection } from './drawing-duplicate';
 
+const transformCopyMenus = new WeakSet<Editor>();
+
+/** A mouse reports its second button press as pointermove while the first
+ * button is held. Its contextmenu can arrive after the handle is detached. */
+export function takeDrawingTransformCopyPress(editor: Editor, event: PointerEvent): boolean {
+  if (event.pointerType !== 'mouse' || event.button !== 2 || (event.buttons & 3) !== 3) return false;
+  transformCopyMenus.add(editor);
+  return true;
+}
+
 /** Right-click during a mouse move keeps the original and drops a single copy.
  * Use the native Alt-drag transaction so snapping, grouped children, dimension
  * links, Escape, Undo and the next Ctrl+D all follow the same copy. */
@@ -29,6 +39,7 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
 
   const down = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse') return;
+    transformCopyMenus.delete(editor);
     suppressMenu = false;
     leftReleased = false;
     pointerId = event.button === 0 && event.target instanceof Element && container.contains(event.target) &&
@@ -74,6 +85,11 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
     }
   };
   const up = (event: PointerEvent) => {
+    if (transformCopyMenus.has(editor) && event.button === 2 && event.pointerType === 'mouse') {
+      pointerId = null;
+      event.stopPropagation();
+      return;
+    }
     if (pointerId !== event.pointerId) return;
     pointerId = null;
     if (leftReleased) event.stopPropagation();
@@ -84,19 +100,24 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
     leftReleased = false;
   };
   const menu = (event: MouseEvent) => {
-    if (suppressMenu && event.button === 2 && event.target instanceof Node && container.contains(event.target)) {
+    if ((suppressMenu || transformCopyMenus.has(editor)) && event.button === 2 &&
+        event.target instanceof Node && container.contains(event.target)) {
       event.preventDefault();
       event.stopPropagation();
     }
   };
   const cancel = () => {
+    transformCopyMenus.delete(editor);
     if (copying && editor.isIn('select.translating')) editor.cancel();
     pointerId = null;
     leftReleased = suppressMenu = false;
   };
   const pointerCancel = (event: PointerEvent) => { if (pointerId === event.pointerId) cancel(); };
   const keyboardMenu = (event: KeyboardEvent) => {
-    if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') suppressMenu = false;
+    if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
+      suppressMenu = false;
+      transformCopyMenus.delete(editor);
+    }
   };
   win.addEventListener('pointerdown', down, true);
   win.addEventListener('pointermove', move, true);

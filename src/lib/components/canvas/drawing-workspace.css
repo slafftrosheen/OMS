@@ -150,6 +150,13 @@
 .drawing-inspector-coordinates .drawing-button { justify-self: end; }
 .drawing-inspector-transform .drawing-cad-anchor { margin-top: 5px; }
 .drawing-inspector-transform .drawing-cad-anchor select { flex: 1; min-width: 0; }
+.drawing-inspector-paint, .drawing-inspector-width { display: grid; gap: var(--drawing-field-gap); }
+.drawing-inspector-paint-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+.drawing-inspector-paint-row label, .drawing-inspector-width > label:first-child { display: grid; grid-template-columns: minmax(46px, 0.7fr) minmax(65px, 1fr); gap: 4px; align-items: center; font-size: 11px; }
+.drawing-inspector-width input[type="number"] { width: 100%; min-width: 0; }
+.drawing-inspector-hairline { display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 11px; }
+.drawing-inspector-hairline input[type="checkbox"] { width: auto; min-height: 0; margin: 0; }
+.drawing-inspector-fields .drawing-inspector-links { margin-bottom: 0; }
 .drawing-help { font-size: 11px; color: var(--ink-secondary); margin: 0 0 8px; line-height: 1.5; }
 .drawing-style-fields { border: 0; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
 .drawing-style-fields > label { display: grid; grid-template-columns: minmax(60px, 1fr) minmax(90px, 1fr); gap: 8px; align-items: center; font-size: 11px; }

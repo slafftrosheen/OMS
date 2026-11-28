@@ -4,7 +4,8 @@ import { isCadSnapSuppressed, setCadSnapSuppressed } from './cad-snap-settings';
 import { CAD_PLAN_GEOMETRY_LIMITS, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { applyRadialPlan, prepareRadialPlan, prepareRadialPointerPreview, type RadialPlan } from './drawing-radial';
-import { isDrawingSkewMode, readDrawingPickSelection } from './drawing-pick-skew';
+import { isDrawingSkewMode, readDrawingPickSelection, setDrawingSkewMode } from './drawing-pick-skew';
+import { takeDrawingTransformCopyPress } from './drawing-pick-drag-copy';
 import { readSkewSelectionContours } from './drawing-skew';
 import { readDrawingRotationPivot, setDrawingRotationPivot } from './drawing-rotation-pivot';
 import { claimDrawingPointerGesture, isDrawingPointerGestureActive, suppressDrawingKeyRelease } from './drawing-pointer-gesture';
@@ -12,7 +13,7 @@ import { claimDrawingPointerGesture, isDrawingPointerGestureActive, suppressDraw
 export type DrawingRotationNotice = 'moved' | 'reset' | 'rotated' | 'canceled' | 'stale' | 'invalid' | 'failed' | null;
 export interface DrawingRotationPreview {
   kind: 'pivot' | 'rotate'; point: CadPoint; angle: number;
-  source: CadContour[]; result: CadContour[]; error: DrawingRotationNotice;
+  source: CadContour[]; result: CadContour[]; error: DrawingRotationNotice; keepOriginal?: boolean;
 }
 const previews = new WeakMap<Editor, ReturnType<typeof atom<DrawingRotationPreview | null>>>();
 const notices = new WeakMap<Editor, ReturnType<typeof atom<DrawingRotationNotice>>>();
@@ -79,7 +80,7 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
   const source = kind === 'rotate' ? rotationOutline(editor) : [];
   const offset = { x: startPoint.x - pivot.point.x, y: startPoint.y - pivot.point.y };
   const pointer = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey || e.metaKey });
-  let last = pointer(event), qHeld = false;
+  let last = pointer(event), qHeld = false, keepOriginal = false;
   let closed = false, moved = false, frame = 0, plan: RadialPlan | null = null, total = 0;
   let previousAngle = Math.atan2(startPoint.y - pivot.point.y, startPoint.x - pivot.point.x);
   let stopGuard = () => {};
@@ -104,7 +105,7 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
     try { if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId); } catch { /* A detached handle already lost capture. */ }
   };
   const cancel = () => { if (!closed) { cleanup(); drawingRotationNotice(editor).set('canceled'); } };
-  const update = () => {
+  const update = (dropping = false) => {
     if (closed) return;
     if (frame) win.cancelAnimationFrame(frame); frame = 0;
     if (!fresh()) { cleanup(); drawingRotationNotice(editor).set('stale'); return; }
@@ -129,18 +130,25 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
     let error: DrawingRotationNotice = null;
     try {
       if (!validCadPoint(point) || !validContours(result, CAD_PLAN_GEOMETRY_LIMITS)) throw new Error('Invalid rotated geometry');
-      if (moved && Math.abs(normalized) > 1e-8) plan = prepareRadialPointerPreview(editor, { center: pivot.point, angle: normalized, copies: 0, rotateCopies: true });
+      // The copy capacity check measures the document. Do it once on drop,
+      // while the pointer is still owned, rather than on every animation frame.
+      if (moved && Math.abs(normalized) > 1e-8) plan = prepareRadialPointerPreview(editor, {
+        center: pivot.point, angle: normalized, copies: dropping && keepOriginal ? 1 : 0, rotateCopies: true,
+      });
     } catch { error = 'invalid'; }
-    drawingRotationPreview(editor).set({ kind, point: pivot.point, angle, source, result, error });
+    drawingRotationPreview(editor).set({ kind, point: pivot.point, angle, source, result, error, keepOriginal });
   };
   const move = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
+    if (keepOriginal && !(next.buttons & 1)) { up(next); return; }
     consume(next); last = pointer(next);
-    if (!frame) frame = win.requestAnimationFrame(update);
+    if (kind === 'rotate' && (moved || Math.hypot(last.x - event.clientX, last.y - event.clientY) >= 3))
+      keepOriginal ||= takeDrawingTransformCopyPress(editor, next);
+    if (!frame) frame = win.requestAnimationFrame(() => update());
   };
   const up = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
-    consume(next); last = pointer(next); update();
+    consume(next); last = pointer(next); update(true);
     if (closed) return;
     const preview = drawingRotationPreview(editor).get(), prepared = plan;
     cleanup();
@@ -148,8 +156,11 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
     if (preview.error) { drawingRotationNotice(editor).set(preview.error); return; }
     if (kind === 'pivot') { drawingRotationNotice(editor).set(setDrawingRotationPivot(editor, preview.point) ? 'moved' : 'failed'); return; }
     if (!prepared) return;
-    const applied = !readDrawingPickSelection(editor).error && applyRadialPlan(editor, prepared);
-    if (applied) setDrawingRotationPivot(editor, pivot.point);
+    const applied = !readDrawingPickSelection(editor).error && applyRadialPlan(editor, prepared, keepOriginal);
+    if (applied) {
+      if (keepOriginal) setDrawingSkewMode(editor, true);
+      setDrawingRotationPivot(editor, pivot.point);
+    }
     drawingRotationNotice(editor).set(applied ? 'rotated' : 'failed');
   };
   const pointerCancel = (next: PointerEvent) => { if (next.pointerId === pointerId) { consume(next); cancel(); } };

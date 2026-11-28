@@ -22,6 +22,8 @@ import {useRectangleShapeText} from './rectangle-shape-copy';
 import {DrawingObjectsPanel} from './DrawingObjectsPanel';
 import {DrawingPanelSession} from './DrawingPanelSession';
 import { DrawingDockerTabs, DrawingDockerTitle, drawingDockerModes } from './DrawingDockers';
+import { DrawingSelectionPaint } from './DrawingSelectionPaint';
+import { CAD_APPEARANCE_TYPES } from './cad-shape-appearance';
 import { installDrawingToolboxHold } from './drawing-toolbox-hold';
 import {DrawingTransformPanel} from './DrawingTransformPanel';
 import {DrawingGuidesPanel} from './DrawingGuidesPanel';
@@ -1109,7 +1111,7 @@ export function DrawingChrome() {
     const labelValue = (value: string) => field.values ? tr(`toolkit.toolbar.styleValues.${field.values}.${value}`)
       : label(({ s: 'small', m: 'medium', l: 'large', xl: 'extraLarge', fill: 'solid' } as Record<string, DrawingLabel>)[value] ?? value as DrawingLabel);
     return <label key={field.id} className={compact ? `drawing-property-field${field.id === 'font' ? ' drawing-property-font' : ''}` : undefined}>
-      <span>{name}</span><select aria-label={name} value={value} data-testid={`drawing-${compact ? 'property' : 'style'}-${field.id}`}
+      <span>{name}</span><select aria-label={name} value={value} disabled={!controls.canStyle} data-testid={`drawing-${compact ? 'property' : 'style'}-${field.id}`}
         onChange={event => styleChange(field.style, event.target.value)}>
         {shared.type === 'mixed' && <option value="" disabled>{tr('toolkit.toolbar.styleFields.mixed')}</option>}
         {field.style.values.filter(value => !value.endsWith('-legacy')).map(value => <option key={value} value={value}>{labelValue(value)}</option>)}
@@ -1486,13 +1488,15 @@ export function DrawingChrome() {
     : selectionSummary.count === 1 ? `${shapeName(selectionSummary.type)}${cadSelection && settings ? ` · ${Number(cadSelection.w?.toFixed(settings.precision) ?? 0)} × ${Number(cadSelection.h?.toFixed(settings.precision) ?? 0)} ${settings.unit}` : ''}`
     : `${selectionSummary.count} ${words.ui.objectsSelected}${selectionSummary.type ? ` · ${shapeName(selectionSummary.type)}` : ''}`;
   const inspectingSelection = controls.tool === 'select' && state.selected.length > 0;
+  const inspectedVector = inspectingSelection && state.single && CAD_APPEARANCE_TYPES.has(state.single.type) ? state.single : null;
+  const inspectingPage = controls.tool === 'select' && !inspectingSelection;
   const inspectorTarget = inspectingSelection ? selectionText
     : controls.tool === 'select' ? pages.find(page => page.id === state.page)?.name ?? label('pageNavigator')
     : toolLabel(drawingToolAlias(controls.tool));
   const inspectorStyles = [
-    { name: label('appearance'), ids: ['fill', 'dash', 'size'], opacity: true },
-    { name: workbenchLabel('text'), ids: ['font', 'textAlign', 'horizontalAlign', 'verticalAlign'] },
-    { name: label('geometry'), ids: ['geo', 'spline', 'arrowheadStart', 'arrowheadEnd'] },
+    { id: 'appearance', name: label(inspectingPage ? 'nextObject' : 'appearance'), ids: ['fill', 'dash', 'size'] },
+    { id: 'text', name: workbenchLabel('text'), ids: ['font', 'textAlign', 'horizontalAlign', 'verticalAlign'] },
+    { id: 'geometry', name: label('geometry'), ids: ['geo', 'spline', 'arrowheadStart', 'arrowheadEnd'] },
   ];
   const propertyLink = (icon: string, name: string, open: () => void) =>
     <button type="button" onClick={open}><Icon name={icon}/><span>{name}</span><Icon name="chevron"/></button>;
@@ -1684,6 +1688,7 @@ export function DrawingChrome() {
           <div className="drawing-inspector-target" data-testid="drawing-inspector-target">
             <Icon name={inspectingSelection ? 'select' : controls.tool === 'select' ? 'document' : controls.tool}/>
             <strong>{inspectorTarget}</strong>
+            {inspectingPage && pageBounds && settings && <span>{Number(canvasLengthToUnit(pageBounds.w, settings).toFixed(settings.precision))} × {Number(canvasLengthToUnit(pageBounds.h, settings).toFixed(settings.precision))} {settings.unit}</span>}
           </div>
           {(controls.readOnly || controls.selectionLocked) && <p className="drawing-help">{label(controls.readOnly ? 'readOnly' : 'locked')}</p>}
           <FormScaleControl/>
@@ -1702,25 +1707,30 @@ export function DrawingChrome() {
           </fieldset>}
           <div className="drawing-inspector-links">
             {inspectingSelection && !protectedForm && propertyLink('transform', arrangeTaskLabel('transform'), openTransform)}
-            {inspectingSelection && !protectedForm && <>
-              {selectionSummary.fill && propertyLink('paint', words.ui.fill, () => focusCad('paint'))}
-              {selectionSummary.outline && propertyLink('outline', words.ui.outline, () => focusCad('outline'))}
-            </>}
-            {textProperties && propertyLink('text', workbenchLabel('text'), () => setPanel('text'))}
             {controls.tool === 'cad-freehand' && propertyLink('pen', penLabel('title'), () => setPanel('pen'))}
             {!inspectingSelection && controls.tool === 'select' && propertyLink('page-setup', label('pageSetup'), () => focusCad('pageSetup'))}
           </div>
           {inspectorStyles.map(group => {
-            const fields = styleFields.filter(field => group.ids.includes(field.id)).map(field => renderStyleSelect(field)).filter(Boolean);
-            if (!fields.length && !(group.opacity && state.opacity)) return null;
-            return <fieldset key={group.name} className="drawing-style-fields drawing-inspector-fields" disabled={!controls.canStyle}>
+            const appearance = group.id === 'appearance';
+            const fields = inspectedVector ? [] : styleFields.filter(field => group.ids.includes(field.id)).map(field => renderStyleSelect(field)).filter(Boolean);
+            const paintLinks = appearance && inspectingSelection && !protectedForm && !inspectedVector && (selectionSummary.fill || selectionSummary.outline);
+            const textLink = group.id === 'text' && textProperties;
+            if (!fields.length && !(appearance && (inspectedVector || state.opacity)) && !paintLinks && !textLink) return null;
+            return <fieldset key={group.id} className="drawing-style-fields drawing-inspector-fields">
               <legend>{group.name}</legend>
+              {appearance && inspectedVector && panel === 'properties' && <DrawingSelectionPaint shape={inspectedVector}
+                settings={settings} disabled={!controls.canEditSelection} onOpen={focusCad} onError={() => setNotice(label('changedFailed'))}/>}
               {fields}
-              {group.opacity && state.opacity && <label><span>{label('opacity')}</span><select aria-label={label('opacity')} value={state.opacity.type === 'shared' ? state.opacity.value : ''}
+              {appearance && state.opacity && <label><span>{label('opacity')}</span><select aria-label={label('opacity')} disabled={!controls.canStyle} value={state.opacity.type === 'shared' ? state.opacity.value : ''}
                 onChange={event => { if (!captureToolkitControls(editor).canStyle) return; const value = Number(event.target.value); drawingTransaction(editor, () => { if (editor.isIn('select')) editor.setOpacityForSelectedShapes(value); editor.setOpacityForNextShapes(value); }); }}>
                 {state.opacity.type === 'mixed' && <option value="" disabled>{tr('toolkit.toolbar.styleFields.mixed')}</option>}
                 {[1, 0.75, 0.5, 0.25, 0.1].map(value => <option key={value} value={value}>{value * 100}%</option>)}
               </select></label>}
+              {(paintLinks || textLink) && <div className="drawing-inspector-links">
+                {paintLinks && selectionSummary.fill && propertyLink('paint', words.ui.fill, () => focusCad('paint'))}
+                {paintLinks && selectionSummary.outline && propertyLink('outline', words.ui.outline, () => focusCad('outline'))}
+                {textLink && propertyLink('text', workbenchLabel('text'), () => setPanel('text'))}
+              </div>}
             </fieldset>;
           })}
           <DrawingAppearancePanel focusRequest={appearanceFocusRequest}/>
