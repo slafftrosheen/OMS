@@ -244,6 +244,31 @@ describe('Pick rotation pivot with real editor and DOM events', () => {
     });
   });
 
+  it('rotates native artwork and a clipped path intact around one custom pivot in one undo step', async () => {
+    await harness(async ({ editor, add, enable, setPivot, pointer, screen, corner, rotation, snapshot, act, nodeAt, VECTOR_DEFAULT_PAINT }) => {
+      const a = await add('native-rectangle', { type: 'geo', x: 100, y: 100, props: { w: 100, h: 80 } });
+      const b = await add('native-image', { type: 'image', x: 250, y: 120, props: { w: 70, h: 90 } });
+      const clip = { closed: true, nodes: [{ x: 0, y: 0 }, { x: 80, y: 0 }, { x: 25, y: 60 }].map(nodeAt) };
+      const c = await add('clipped-path', { meta: { omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, clips: [{ fillRule: 'evenodd', contours: [clip] }] } } });
+      await act(async () => editor.select(a, b, c)); await enable();
+      const center = { x: 40, y: 30 };
+      await setPivot(center);
+      const before = snapshot();
+      await pointer(corner(), 'pointerdown', screen({ x: 90, y: 90 }));
+      await pointer(document.body, 'pointermove', screen({ x: 100, y: -20 }));
+      assert.equal(rotation.drawingRotationPreview(editor).get()?.error, null);
+      assert.deepEqual(snapshot(), before);
+      await pointer(document.body, 'pointerup', screen({ x: 100, y: -20 }));
+      for (const id of [a, b, c]) {
+        const original = before.store[id], result = editor.getShape(id);
+        assert.equal(result.type, original.type); assert.deepEqual(result.props, original.props); assert.deepEqual(result.meta, original.meta);
+        nearPoint(result, { x: center.x + original.y - center.y, y: center.y - original.x + center.x });
+        near(result.rotation, 3 * Math.PI / 2);
+      }
+      await act(async () => editor.undo()); assert.deepEqual(snapshot(), before);
+    });
+  });
+
   it('rotates nested groups and compound-hole control points while preserving local curves and metadata', async () => {
     await harness(async ({ editor, tldraw, nodeAt, VECTOR_DEFAULT_PAINT, enable, setPivot, rotation, points, snapshot, act }) => {
       const outer = tldraw.createShapeId('outer'), group = tldraw.createShapeId('inner'), a = tldraw.createShapeId('compound'), b = tldraw.createShapeId('sibling');
@@ -360,7 +385,7 @@ describe('Pick rotation pivot with real editor and DOM events', () => {
       await act(async () => editor.select(a)); await enable(); await setPivot({ x: -30, y: 20 });
       await act(async () => editor.select(b)); assert.equal(pivot.readDrawingRotationPivot(editor).custom, false);
       await act(async () => editor.select(a)); assert.equal(pivot.readDrawingRotationPivot(editor).custom, false);
-      await setPivot({ x: -30, y: 20 });
+      await enable(); await setPivot({ x: -30, y: 20 });
       await act(async () => { const id = tldraw.PageRecordType.createId('other'); editor.createPage({ id, name: 'Other' }); editor.setCurrentPage(id); });
       assert.equal(pivot.readDrawingRotationPivot(editor), null);
     });

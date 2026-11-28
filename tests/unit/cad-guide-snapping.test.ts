@@ -17,7 +17,8 @@ const guide = (id = 'guide:x', axis: 'x' | 'y' = 'x', position = 100): DrawingGu
 function setup(...guides: DrawingGuide[]) {
   const f = fixture(); f.state.snap = true;
   f.editor.updatePage({ meta: { retained: 'metadata', omsGuides: { version: 1, visible: true, locked: false, guides },
-    omsCadSnap: { ...DEFAULT_CAD_SNAP_SETTINGS, endpoints: false, centers: false, quadrants: false, guidelines: true } } });
+    omsCadSnap: { ...DEFAULT_CAD_SNAP_SETTINGS, endpoints: false, midpoints: false, centers: false, quadrants: false,
+      intersections: false, perpendicular: false, tangent: false, nearest: false, page: false, grid: false, guidelines: true } } });
   let indicators: any[] = [];
   f.editor.snaps = { getIndicators: () => indicators, setIndicators: (value: any[]) => indicators = value, clearIndicators: () => indicators = [] };
   f.editor.getDocumentSettings = () => ({ gridSize: 10 });

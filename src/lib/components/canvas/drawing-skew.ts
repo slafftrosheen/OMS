@@ -1,10 +1,12 @@
-import { createShapeId, getIndexBetween, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
+import { Box, computed, createShapeId, getIndexBetween, type Editor, type Signal, type TLLineShape, type TLShape, type TLShapeId } from '@tldraw/tldraw';
+import { getCadShapePageBounds } from './cad-bounds';
+import { canRotateDrawingShape } from './drawing-radial';
 import { arrangementRoots } from './drawing-arrange';
 import { drawingTransaction } from './drawing-commands';
 import { TRANSFORM_ANCHORS, transformAnchorPoint, type TransformAnchor } from './drawing-transform';
 import { assertCadEditable, cadRevision, CadOperationError } from './cad-plans';
 import { curveBounds, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
-import { validCadPoints, type CadPoint } from './cad-settings';
+import { validCadPoint, validCadPoints, type CadPoint } from './cad-settings';
 import { multiplyMatrix, transformAppearance, type VectorMatrix } from './cad-appearance';
 import { validVectorPaint } from './cad-paint';
 import { paintMetadata } from './cad-vector';
@@ -58,10 +60,18 @@ function localContours(shape: TLShape): CadContour[] {
     if (!validCadPoints(props.points, props.closed)) throw new CadOperationError('bounds');
     return [{ closed: props.closed, nodes: props.points.map(nodeAt) }];
   }
+  if (shape.type === 'line' && shape.props.spline === 'line') {
+    const nodes = sortedLinePoints(shape).map(([, point]) => nodeAt(point));
+    return [{ closed: false, nodes }];
+  }
   throw new CadOperationError('curves');
 }
 
-function selection(editor: Editor) {
+function sortedLinePoints(shape: TLLineShape) {
+  return Object.entries(shape.props.points).sort(([, a], [, b]) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0);
+}
+
+function selectionRecords(editor: Editor, operation: 'rotate' | 'skew') {
   const roots = arrangementRoots(editor);
   if (!roots.length) throw new CadOperationError('selection');
   try { assertCadEditable(editor, roots); } catch { throw new CadOperationError('protected'); }
@@ -71,12 +81,11 @@ function selection(editor: Editor) {
   if (shapes.some(shape => !shape || !page.has(shape.id))) throw new CadOperationError('selection');
   const records = shapes as TLShape[];
   for (const shape of records) {
-    if (!['group', 'cad-path', 'cad-bezier'].includes(shape.type)) throw new CadOperationError('curves');
     if (editor.getShapeMask(shape.id) || editor.getBindingsInvolvingShape(shape.id).length)
       throw new CadOperationError('unsupported');
     const paint = shape.meta.omsVectorPaint;
-    if (paint && (!validVectorPaint(paint) || paint.clips?.length || paint.raster) || shape.meta.omsMaterialTexture)
-      throw new CadOperationError('appearance');
+    if (paint != null && (!validVectorPaint(paint) || operation === 'skew' && (paint.clips?.length || paint.raster)) ||
+        operation === 'skew' && shape.meta.omsMaterialTexture) throw new CadOperationError('appearance');
     const seen = new Set<string>([shape.id]);
     let parent = editor.getShape(shape.parentId as TLShapeId);
     while (parent) {
@@ -86,6 +95,42 @@ function selection(editor: Editor) {
       parent = editor.getShape(parent.parentId as TLShapeId);
     }
   }
+  return { roots, records };
+}
+
+interface PickSelection { bounds?: SkewBounds; error?: string }
+const pickSelections = new WeakMap<Editor, Signal<PickSelection>>();
+
+/** A rigid rotation changes the shape pose. Only skew needs editable vertices. */
+export function readDrawingPickSelection(editor: Editor): PickSelection {
+  let value = pickSelections.get(editor);
+  if (!value) {
+    value = computed<PickSelection>('Pick rotation eligibility and bounds', () => {
+      try {
+        const { records } = selectionRecords(editor, 'rotate');
+        const boxes: Box[] = [];
+        for (const shape of records) {
+          if (shape.type === 'group') continue;
+          // The toolbar can switch a CAD path directly from node editing back to Pick.
+          if (shape.type !== 'cad-path' && shape.type !== 'cad-bezier' && !canRotateDrawingShape(editor, shape))
+            throw new CadOperationError('unsupported');
+          const bounds = getCadShapePageBounds(editor, shape);
+          if (!bounds || !validCadPoint(bounds) || !validCadPoint({ x: bounds.maxX, y: bounds.maxY })) throw new CadOperationError('bounds');
+          boxes.push(bounds);
+        }
+        if (!boxes.length) throw new CadOperationError('selection');
+        return { bounds: Box.Common(boxes) };
+      } catch (error) {
+        return { error: error instanceof CadOperationError ? error.code : 'failed' };
+      }
+    });
+    pickSelections.set(editor, value);
+  }
+  return value.get();
+}
+
+function selection(editor: Editor) {
+  const { roots, records } = selectionRecords(editor, 'skew');
   const leaves = records.filter(shape => shape.type !== 'group').map(shape => {
     const contours = localContours(shape);
     const pageContours = mapContours(contours, point => editor.getShapePageTransform(shape).applyToPoint(point));
@@ -151,7 +196,11 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
       const a = pageContours[ci].nodes[ni], b = result[ci].nodes[ni];
       if (['x', 'y', 'inX', 'inY', 'outX', 'outY'].some(key => Math.abs(a[key as 'x'] - b[key as 'x']) > 1e-8)) changed = true;
     }
-    const props = { ...shape.props, ...(shape.type === 'cad-path'
+    const props = { ...shape.props, ...(shape.type === 'line' ? {
+      points: Object.fromEntries(sortedLinePoints(shape).map(([key, point], index) => [
+        key, { ...point, x: next[0].nodes[index].x, y: next[0].nodes[index].y },
+      ])),
+    } : shape.type === 'cad-path'
       ? { points: next[0].nodes.map(({ x, y }) => ({ x, y })) }
       : { contours: next }) };
     if (shape.type === 'cad-path' && !validCadPoints((props as any).points, (props as any).closed))

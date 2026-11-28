@@ -106,6 +106,23 @@ describe('Exact curve skew geometry', () => {
     samePoint(plan.items[0].result[0].nodes[0], { x: 75, y: 0 });
     samePoint(plan.items[1].result[0].nodes[0], { x: 175, y: 100 });
   });
+  it('shears native straight-line vertices in index order while preserving their keys and style', () => {
+    const points = {
+      end: { id: 'end', index: 'a3', x: 100, y: 50 },
+      start: { id: 'start', index: 'a1', x: 0, y: 0 },
+      middle: { id: 'middle', index: 'a2', x: 20, y: 30 },
+    };
+    const original = path('native-line', { type: 'line', props: { points, spline: 'line', color: 'blue', dash: 'dashed' } });
+    const c = canvas([original]), plan = prepareSkewPlan(c.editor, options({ anchor: 'bottom' }));
+    assert.equal(applySkewPlan(c.editor, plan), true);
+    const result = c.get('native-line');
+    assert.equal(result.type, 'line'); assert.equal(result.props.dash, 'dashed'); assert.equal(result.props.color, 'blue');
+    for (const [key, point] of Object.entries(points)) {
+      assert.equal(result.props.points[key].id, point.id);
+      samePoint(result.props.points[key], { x: point.x + 50 - point.y, y: point.y });
+    }
+    c.editor.undo(); assert.deepEqual(c.get('native-line'), original);
+  });
   it('maps original Bézier control points exactly, without flattening', () => {
     const curve: CadContour = { closed: false, nodes: [{ ...nodeAt({ x: -30, y: 20 }), outX: 140, outY: -80 }, { ...nodeAt({ x: 200, y: 90 }), inX: -55, inY: 110 }] };
     const c = canvas([bezier('a', [curve])]), plan = prepareSkewPlan(c.editor, options({ axis: 'vertical', angle: 30 }));

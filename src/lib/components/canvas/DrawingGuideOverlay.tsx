@@ -11,7 +11,7 @@ import {
 import { readCadSettings, unitLengthToCanvas, type CadPoint } from './cad-settings';
 import { requestDrawingUi } from './drawing-ui-requests';
 import { useGuideText } from './guide-copy';
-import { drawingPickGuideSnap } from './drawing-pick-guide-snap';
+import { drawingPickGrabIndicator, drawingPickGuideSnap } from './drawing-pick-guide-snap';
 import { useSnapText } from './snap-copy';
 
 /** Geometric Pick snapping can override the native bounding-box displacement.
@@ -19,7 +19,7 @@ import { useSnapText } from './snap-copy';
  * lines alongside a marker at the actual snapped node. */
 export function DrawingSnapIndicator(props: TLSnapIndicatorProps) {
   const editor = useEditor();
-  const geometric = useValue('Geometric Pick snap feedback', () => !!drawingPickGuideSnap(editor).get()?.object, [editor]);
+  const geometric = useValue('Geometric Pick snap feedback', () => !!drawingPickGuideSnap(editor).get()?.feature, [editor]);
   return geometric ? null : <DefaultSnapIndicator {...props} />;
 }
 function guardGuideControlKey(event: React.KeyboardEvent<SVGSVGElement>) {
@@ -63,7 +63,7 @@ export function DrawingGuideOverlay() {
     pageId: editor.getCurrentPageId(), guides: readDrawingGuides(editor), bounds: editor.getViewportPageBounds(),
     zoom: editor.getZoomLevel(), settings: readCadSettings(editor), selected: selectedDrawingGuide(editor).get(),
     preview: drawingGuideDrag(editor).get(), canEdit: canDragDrawingGuide(editor), pickSnap: drawingPickGuideSnap(editor).get(),
-    revision: drawingGuidesRevision(editor),
+    grab: drawingPickGrabIndicator(editor).get(), revision: drawingGuidesRevision(editor),
   }), [editor]);
   useEffect(() => () => cancelDrawingGuideDrag(editor, null), [editor]);
   useEffect(() => { if (!state.canEdit) cancelDrawingGuideDrag(editor, 'stale'); }, [editor, state.canEdit, state.pageId]);
@@ -101,6 +101,8 @@ export function DrawingGuideOverlay() {
         data-testid="drawing-pick-page-snap" data-page-snap-target={state.pickSnap.page.target} />}
       {[
         { id: 'drawing-guide-object-snap', snap: state.preview?.valid && !state.preview.outside ? state.preview.snap : undefined },
+        { id: 'drawing-pick-grab-point', snap: state.grab },
+        { id: 'drawing-pick-grid-snap', snap: state.pickSnap?.feature?.kind === 'grid' ? state.pickSnap.feature : undefined },
         { id: 'drawing-pick-object-snap', snap: state.pickSnap?.object },
       ].map(({ id, snap }) => snap && <g key={id} data-testid={id} data-snap-kind={snap.kind}>
         <circle cx={snap.point.x} cy={snap.point.y} r={4 * scale} className="drawing-guide-target" strokeWidth={1.5 * scale} />

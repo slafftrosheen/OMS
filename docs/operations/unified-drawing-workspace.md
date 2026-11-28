@@ -8,7 +8,19 @@ The layout follows CorelDRAW's separate menu, standard toolbar and property bar,
 
 Rectangle, Ellipse/circles and polygon shapes have separate toolbox positions. The small arrow opens the alternatives for a tool group. **F12** opens **Outline Pen**. The paint button opens fill controls, including gradient and material sections; **Ctrl/⌘+Shift+Q** opens **Convert outline to object**. The toolbox scrolls on short screens; flyouts are positioned outside that scrolling area.
 
-The labelled vertical rail beside the colour palette opens **Properties**, **Text**, **Arrange**, **Measure**, **Objects** or **CAD**. The active docker has one title and close control; its rail stays available when closed. On narrow embedded canvases, the docker overlays the drawing instead of reducing the viewport to a sliver. Position/size controls remain horizontally scrollable when space is limited. These changes apply to both drawing hosts without changing embedded order-form styling or document data.
+The rail beside the colour palette groups ten dockers by object editing, precision and production. Click a tab or use the named selector at the top to switch panels. Collapse the panel from its title and click a tab to reopen it. **Properties** follows the selected object or drawing tool. On a narrow screen the docker overlays the drawing. On the left, holding a grouped toolbox icon opens its flyout. Slide onto a tool and release to select it.
+
+### Using Pick
+
+| Mouse action | Result |
+| --- | --- |
+| Click artwork, then click the selection again | Switch between sizing and rotation. Another single click restores sizing. A text double-click opens editing. |
+| Drag an outer square | A corner scales proportionally. A side changes one dimension. Hold Shift to size from the center or Alt to resize a corner freely. |
+| Drag the center X or a geometric corner, node or midpoint | Move the selection using the grabbed point as the snap source. |
+| Drag a curved arrow or the center bullseye in rotation mode | Rotate the selection or reposition its pivot. Double-click the bullseye to reset it. On shearable artwork, side arrows skew. |
+| Alt-click overlapping artwork | Cycle through the stack. Add Shift to extend the selection or Ctrl to target a group member. Ctrl-click alone selects a member of a group. |
+
+Snapping starts enabled for new users. All object, construction, guide, page and grid targets start enabled on pages with no saved choices. Use the **Snap** docker to change individual targets.
 
 The property bar follows the active tool and selection:
 

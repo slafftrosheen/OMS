@@ -187,6 +187,24 @@
       roundTrip: () => { const snapshot = JSON.parse(JSON.stringify(getSnapshot(editor.store))); loadSnapshot(editor.store, snapshot); },
       // Order drawings carry production pockets to the right of the form; stay clear of every shape.
       emptyArea: () => { const bounds = editor.getCurrentPageBounds(); editor.setCamera({ x: -Math.max(2400, (bounds?.maxX ?? 0) + 240), y: 0, z: 1 }); },
+        pickStack: () => {
+          const { x, y } = editor.getViewportPageBounds().center;
+          const ids = ['shape:pick-back', 'shape:pick-middle', 'shape:pick-front'];
+          for (const id of ids) editor.createShape({ id, type: 'geo', x, y,
+            props: { geo: 'rectangle', w: 140, h: 100, fill: id === ids[2] ? 'none' : 'solid' } });
+          editor.selectNone();
+          return editor.pageToScreen({ x: x + 30, y: y + 26 });
+        },
+        pickMoveSample: () => {
+          const center = editor.getViewportPageBounds().center;
+          const x = Math.round(center.x) - 138, y = Math.round(center.y) - 70;
+          const points = [{ x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 60 }, { x: 0, y: 60 }];
+          editor.createShapes([
+            { id: 'shape:pick-source', type: 'cad-path', x, y, props: { closed: true, points } },
+            { id: 'shape:pick-target', type: 'cad-path', x: x + 187, y: y + 83, props: { closed: true, points } },
+          ]);
+          editor.select('shape:pick-source');
+        },
         pathRepeatSample: () => {
           if (!readCadSettings(editor)) {
             const page = editor.getCurrentPage();

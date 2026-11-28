@@ -15,7 +15,9 @@ import { nearestDrawingPageSnap } from '../../src/lib/components/canvas/drawing-
 
 function setup(...targets: CadSnapKind[]) {
   const f = fixture(); f.state.snap = true;
-  f.editor.updatePage({ meta: { keep: true, omsCadSnap: { endpoints: false, midpoints: false, centers: false, quadrants: false, intersections: false, nearest: false, grid: false, ...Object.fromEntries(targets.map(key => [key, true])) } } });
+  f.editor.updatePage({ meta: { keep: true, omsCadSnap: { endpoints: false, midpoints: false, centers: false, quadrants: false,
+    intersections: false, perpendicular: false, tangent: false, nearest: false, grid: false, page: false,
+    ...Object.fromEntries(targets.map(key => [key, true])) } } });
   let indicators: any[] = [];
   f.editor.snaps = { getIndicators: () => indicators, setIndicators: (next: any[]) => indicators = next, clearIndicators: () => indicators = [] };
   f.editor.getDocumentSettings = () => ({ gridSize: 10 });
@@ -184,14 +186,24 @@ describe('selectable CAD snap targets', () => {
 });
 
 describe('saved snap settings', () => {
+  it('enables every target on an untouched page and retains explicit opt-outs on an older page', () => {
+    const f = fixture();
+    const { tolerance, gridSpacing, ...targets } = readCadSnapSettings(f.editor);
+    assert.ok(Object.values(targets).every(value => value === true));
+    assert.equal(tolerance, 8);
+    assert.equal(gridSpacing, 10);
+    f.editor.updatePage({ meta: { omsCadSnap: { grid: false, midpoints: false } } });
+    assert.deepEqual(readCadSnapSettings(f.editor), { ...DEFAULT_CAD_SNAP_SETTINGS, grid: false, midpoints: false });
+    assert.deepEqual(f.editor.getCurrentPage().meta.omsCadSnap, { grid: false, midpoints: false });
+  });
   it('sanitizes saved values, rejects invalid writes and protects readonly drawings', () => {
     const f = fixture(); assert.deepEqual(readCadSnapSettings(f.editor), DEFAULT_CAD_SNAP_SETTINGS);
     f.editor.updatePage({ meta: { keep: true, omsCadSnap: { endpoints: 'no', tolerance: Infinity } } });
     assert.deepEqual(readCadSnapSettings(f.editor), DEFAULT_CAD_SNAP_SETTINGS);
     for (const patch of [{ tolerance: 31 }, { tolerance: NaN }, { gridSpacing: 0 }, { nearest: undefined }, { other: true }]) assert.equal(writeCadSnapSettings(f.editor, patch as any), false);
-    f.state.isReadonly = true; assert.equal(writeCadSnapSettings(f.editor, { midpoints: true }), false); assert.equal(f.marks.length, 0);
-    f.state.isReadonly = false; assert.equal(writeCadSnapSettings(f.editor, { midpoints: true }), true); assert.equal(f.editor.getCurrentPage().meta.keep, true);
-    const count = f.marks.length; assert.equal(writeCadSnapSettings(f.editor, { midpoints: true }), true); assert.equal(f.marks.length, count);
+    f.state.isReadonly = true; assert.equal(writeCadSnapSettings(f.editor, { midpoints: false }), false); assert.equal(f.marks.length, 0);
+    f.state.isReadonly = false; assert.equal(writeCadSnapSettings(f.editor, { midpoints: false }), true); assert.equal(f.editor.getCurrentPage().meta.keep, true);
+    const count = f.marks.length; assert.equal(writeCadSnapSettings(f.editor, { midpoints: false }), true); assert.equal(f.marks.length, count);
   });
   it('undoes target choices and the real document grid together, without touching artwork', () => {
     const store = createTLStore({ shapeUtils: defaultShapeUtils });

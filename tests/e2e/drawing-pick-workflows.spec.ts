@@ -22,6 +22,56 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} Pick selects hollow artwork and cycles the stack under the pointer`, async ({ page }) => {
+    await load(page, mode);
+    const point = await page.evaluate(() => {
+      const fixture = (window as any).__drawingFixture;
+      fixture.emptyArea();
+      return fixture.pickStack();
+    });
+    const selected = async () => (await scene(page)).selected.sort();
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(selected).toEqual(['shape:pick-front']);
+    await page.keyboard.down('Alt');
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(selected).toEqual(['shape:pick-middle']);
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(selected).toEqual(['shape:pick-back']);
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(selected).toEqual(['shape:pick-front']);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(selected).toEqual(['shape:pick-front', 'shape:pick-middle']);
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('Alt');
+  });
+
+  test(`${mode} dragging a geometry corner moves the whole object while the outer square scales it`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => { const fixture = (window as any).__drawingFixture; fixture.emptyArea(); fixture.pickMoveSample(); });
+    const source = () => page.evaluate(() => (window as any).__drawingFixture.bounds('shape:pick-source'));
+    const target = await page.evaluate(() => (window as any).__drawingFixture.bounds('shape:pick-target'));
+    const before = await source(), corner = await screenPoint(page, before), goal = await screenPoint(page, target);
+    await expect(page.locator('[data-drawing-pick-size]')).toHaveCount(8);
+    await page.mouse.move(corner.x, corner.y); await page.mouse.down();
+    await page.mouse.move(goal.x + 2, goal.y + 2, { steps: 8 });
+    await page.waitForTimeout(200);
+    await page.mouse.move(goal.x - 1, goal.y - 1);
+    await page.mouse.up();
+    await expect.poll(source).toEqual({ x: target.x, y: target.y, w: before.w, h: before.h });
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(source).toEqual(before);
+
+    const square = await center(page.locator('[data-drawing-pick-size="bottom_right"]'));
+    await page.mouse.move(square.x, square.y); await page.mouse.down();
+    await page.mouse.move(square.x + 60, square.y + 10, { steps: 8 }); await page.mouse.up();
+    const scaled = await source();
+    expect(scaled.w).toBeGreaterThan(before.w);
+    expect(scaled.w / scaled.h).toBeCloseTo(before.w / before.h, 5);
+    expect(scaled.x).toBeCloseTo(before.x, 5); expect(scaled.y).toBeCloseTo(before.y, 5);
+    await page.getByTestId('drawing-undo').click(); await expect.poll(source).toEqual(before);
+  });
+
   test(`${mode} ordinary repeated Pick clicks switch handles without editing artwork`, async ({ page }) => {
     await load(page, mode);
     const before = await artwork(page);

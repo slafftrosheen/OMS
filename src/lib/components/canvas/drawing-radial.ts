@@ -8,7 +8,12 @@ import { canWriteCadSnapSettings } from './cad-snap-settings';
 import { hasCanvasDraft } from './canvas-document';
 import { drawingPointerGestureOwner } from './drawing-pointer-gesture';
 
-const TYPES = new Set(['group', 'geo', 'draw', 'highlight', 'line', 'text', 'image', 'cad-path', 'cad-bezier', 'cad-ellipse', 'cad-arc', 'cad-dimension']);
+const TYPES = new Set(['group', 'geo', 'draw', 'highlight', 'line', 'arrow', 'note', 'text', 'image', 'cad-path', 'cad-bezier', 'cad-ellipse', 'cad-arc', 'cad-dimension']);
+export function canRotateDrawingShape(editor: Editor, shape: TLShape): boolean {
+  // Lines, unbound arrows and arcs normally show endpoint handles in tldraw.
+  // Their stored pose can still rotate as a unit in the Pick tool.
+  return TYPES.has(shape.type) && (['group', 'cad-arc', 'line', 'arrow'].includes(shape.type) || !editor.getShapeUtil(shape).hideRotateHandle(shape));
+}
 const TAU = Math.PI * 2;
 export interface RadialOptions {
   center: CadPoint;
@@ -49,7 +54,7 @@ function selection(editor: Editor, expected: readonly TLShapeId[]) {
   // Moving bound objects or cropped children can change visible geometry independently
   // of their rigid transform. Keep this operation explicit and predictable.
   if (shapes.some(s => editor.getShapeMask(s!.id) || editor.getBindingsInvolvingShape(s!.id).length ||
-    s!.type !== 'group' && s!.type !== 'cad-arc' && editor.getShapeUtil(s!).hideRotateHandle(s!))) throw new CadOperationError('radialUnsupported');
+    !canRotateDrawingShape(editor, s!))) throw new CadOperationError('radialUnsupported');
   return { roots, shapes: shapes as TLShape[] };
 }
 function placement(point: CadPoint, options: RadialOptions, motifCenter: CadPoint, step: number) {

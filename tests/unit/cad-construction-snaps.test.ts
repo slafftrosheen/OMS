@@ -15,7 +15,8 @@ const close = (a: number, b: number, tolerance = 1e-8) => assert.ok(Math.abs(a -
 function pointClose(a: CadPoint | null | undefined, b: CadPoint) { assert.ok(a); close(a.x, b.x); close(a.y, b.y); }
 function setup() {
   const f = fixture(); f.state.snap = true;
-  f.editor.updatePage({ meta: { omsCadSnap: { ...DEFAULT_CAD_SNAP_SETTINGS, endpoints: false, centers: false, quadrants: false, perpendicular: true, tangent: true } } });
+  f.editor.updatePage({ meta: { omsCadSnap: { ...DEFAULT_CAD_SNAP_SETTINGS, endpoints: false, midpoints: false, centers: false,
+    quadrants: false, intersections: false, nearest: false, page: false, grid: false, perpendicular: true, tangent: true } } });
   let indicators: any[] = [];
   f.editor.snaps = { getIndicators: () => indicators, setIndicators: (next: any[]) => indicators = next, clearIndicators: () => indicators = [] };
   return f;
@@ -113,8 +114,10 @@ describe('construction snaps in CAD tools', () => {
       else close(result.props.w / 2, Math.hypot(query.x - 200, query.y));
     }
   });
-  it('retains Shift priority, handles readonly interruption, and leaves old drawings opted out', () => {
-    assert.equal(readCadSnapSettings(fixture().editor).tangent, false); assert.equal(readCadSnapSettings(fixture().editor).perpendicular, false);
+  it('retains Shift priority, handles readonly interruption, and honors saved construction opt-outs', () => {
+    const existing = fixture();
+    existing.editor.updatePage({ meta: { omsCadSnap: { perpendicular: false, tangent: false } } });
+    assert.equal(readCadSnapSettings(existing.editor).tangent, false); assert.equal(readCadSnapSettings(existing.editor).perpendicular, false);
     const f = setup(); line(f); const tool = new CadPolylineTool(f.editor, undefined as any); tool.onEnter();
     click(tool, f, { x: 40, y: 60 }); f.editor.inputs.shiftKey = true; click(tool, f, { x: 42, y: 2 });
     const end = polylineSession(f.editor).state.get()!.points[1]; close(end.x, 40); assert.ok(Math.abs(end.y) > 0.01);

@@ -1,8 +1,9 @@
 import { atom, react, Vec, type Editor, type TLEventInfo, type TLPointerEventInfo, type TLShapeId } from '@tldraw/tldraw';
 import { isCadNodeEditing } from './cad-node-selection';
 import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
-import { isDrawingSkewMode, setDrawingSkewMode } from './drawing-pick-skew';
-import { readSkewSelection } from './drawing-skew';
+import { isDrawingSkewMode, readDrawingPickSelection, setDrawingSkewMode } from './drawing-pick-skew';
+import { installDrawingPickResize } from './drawing-pick-resize';
+import { firstDrawingPickHit } from './drawing-pick-hit';
 
 interface SelectionState { ids: TLShapeId[]; focused: TLShapeId | null }
 type DocumentStamp = { page: ReturnType<Editor['getCurrentPage']>; shapes: ReturnType<Editor['getCurrentPageShapesSorted']> };
@@ -55,7 +56,7 @@ function viewportStamp(editor: Editor): string {
   return JSON.stringify([camera.x, camera.y, camera.z, bounds.x, bounds.y, bounds.w, bounds.h]);
 }
 function hitArtwork(editor: Editor) {
-  return editor.getShapeAtPoint(editor.inputs.currentPagePoint, {
+  return firstDrawingPickHit(editor, editor.inputs.currentPagePoint) ?? editor.getShapeAtPoint(editor.inputs.currentPagePoint, {
     hitInside: false, margin: editor.options.hitTestMargin / editor.getZoomLevel(), renderingOnly: true,
   }) ?? editor.getSelectedShapeAtPoint(editor.inputs.currentPagePoint);
 }
@@ -75,6 +76,7 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
   installations.get(editor)?.();
   const container = editor.getContainer(), doc = container.ownerDocument, win = doc.defaultView;
   if (!win) return () => {};
+  const stopResize = installDrawingPickResize(editor);
   const epoch = atom('Pick repeat click lifecycle', 0);
   let press: Press | null = null, pending: Pending | null = null, timer = 0, disposed = false;
   const notify = () => epoch.update(value => value + 1);
@@ -82,23 +84,23 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
   const reset = () => { clearTimer(); press = null; pending = null; notify(); };
   const fresh = (before: Snapshot, checkSelection = true) =>
     !disposed && !editor.getInstanceState().isReadonly && !editor.getIsMenuOpen() && !isCadNodeEditing(editor) &&
-    !isDrawingPointerGestureActive(editor) && before.mode === isDrawingSkewMode(editor) &&
+    !isDrawingPointerGestureActive(editor) &&
     before.document.page === editor.getCurrentPage() && before.document.shapes === editor.getCurrentPageShapesSorted() && before.viewport === viewportStamp(editor) &&
-    (!checkSelection || sameSelection(before.selection, selectionState(editor)));
+    (!checkSelection || before.mode === isDrawingSkewMode(editor) && sameSelection(before.selection, selectionState(editor)));
   const targetAllowed = (target: EventTarget | null): target is Element => target instanceof Element &&
-    container.contains(target) && !!target.closest('.tl-canvas') && !target.closest(ignored);
+    container.contains(target) && !!target.closest('.tl-canvas') && (!!target.closest('[data-drawing-pick-center]') || !target.closest(ignored));
 
   const down = (event: PointerEvent) => {
     const previous = pending && fresh(pending.before) ? pending : null;
     reset();
     if (!targetAllowed(event.target) || event.button !== 0 || event.isPrimary === false || modified(event) ||
         !editor.isIn('select.idle') || editor.getIsMenuOpen() || editor.getInstanceState().isReadonly ||
-        isCadNodeEditing(editor) || isDrawingPointerGestureActive(editor) || readSkewSelection(editor).error) return;
+        isCadNodeEditing(editor) || isDrawingPointerGestureActive(editor) || readDrawingPickSelection(editor).error) return;
     const point = editor.screenToPage({ x: event.clientX, y: event.clientY });
-    const hit = editor.getShapeAtPoint(point, {
+    const hit = firstDrawingPickHit(editor, point) ?? editor.getShapeAtPoint(point, {
       hitInside: false, margin: editor.options.hitTestMargin / editor.getZoomLevel(), renderingOnly: true,
     }) ?? editor.getSelectedShapeAtPoint(point);
-    if (!hit || !editor.getSelectedShapeIds().includes(hit.id) && !editor.isAncestorSelected(hit)) return;
+    if (!event.target.closest('[data-drawing-pick-center]') && (!hit || !editor.getSelectedShapeIds().includes(hit.id) && !editor.isAncestorSelected(hit))) return;
     press = { pointerId: event.pointerId, point: { x: event.clientX, y: event.clientY }, released: false, previous,
       limit: editor.getInstanceState().isCoarsePointer ? editor.options.coarseDragDistanceSquared : editor.options.dragDistanceSquared,
       before: { document: documentStamp(editor), viewport: viewportStamp(editor), selection: selectionState(editor), mode: isDrawingSkewMode(editor) } };
@@ -127,7 +129,7 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
     timer = 0;
     const value = pending;
     pending = null; notify();
-    if (!value || !fresh(value.before) || !editor.isIn('select.idle') || readSkewSelection(editor).error) return;
+    if (!value || !fresh(value.before) || !editor.isIn('select.idle') || readDrawingPickSelection(editor).error) return;
     setDrawingSkewMode(editor, !value.before.mode);
   };
 
@@ -168,12 +170,18 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
       press.nativeDown = info; press.nativeTime = win.performance.now();
     } else if (info.name === 'pointer_up') {
       const current = press;
-      if (!current.nativeDown || !current.released || !current.historyMark || modified(info) || !editor.isIn('select.idle') || !fresh(current.before, false) ||
+      const editing = editor.getEditingShape(), pickedLabel = editor.isIn('select.editing_shape') && editing &&
+        (editing.type === 'text' || editing.type === 'geo') && current.before.selection.ids.length === 1 && current.before.selection.ids[0] === editing.id;
+      if (!current.nativeDown || !current.released || !current.historyMark || modified(info) || !(editor.isIn('select.idle') || pickedLabel) || !fresh(current.before, false) ||
           !sameDocumentRecords(current.releaseDocument, editor.store.getStoreSnapshot('document').store)) { reset(); return; }
       const nativeSelection = selectionState(editor);
       press = null;
+      // The native Pick release can begin editing a previously selected label.
+      // Only a genuine double click should hand the gesture to text editing.
+      if (pickedLabel) { editor.setEditingShape(null); editor.setCurrentTool('select.idle'); }
       editor.bailToMark(current.historyMark);
       editor.run(() => restoreSelection(editor, current.before.selection), { history: 'ignore' });
+      if (current.before.mode && !isDrawingSkewMode(editor)) setDrawingSkewMode(editor, true);
       pending = { before: current.before, nativeSelection, deadline: current.nativeTime! + editor.options.doubleClickDurationMs };
       notify();
       timer = win.setTimeout(commit, Math.max(0, pending.deadline - win.performance.now()) + 1);
@@ -199,11 +207,11 @@ export function installDrawingPickClickToggle(editor: Editor): () => void {
     const before = press?.before ?? pending?.before;
     if (!before) return;
     if (!fresh(before) || pending && !editor.isIn('select.idle') || press &&
-        !editor.isInAny('select.idle', 'select.pointing_shape', 'select.pointing_selection')) reset();
+        !editor.isInAny('select.idle', 'select.pointing_shape', 'select.pointing_selection') && !(press.released && editor.isIn('select.editing_shape'))) reset();
   });
   const cleanup = () => {
     if (disposed) return;
-    disposed = true; stop(); reset(); editor.off('event', native);
+    disposed = true; stop(); stopResize(); reset(); editor.off('event', native);
     doc.removeEventListener('pointerdown', down, true);
     doc.removeEventListener('pointermove', move, true);
     doc.removeEventListener('pointerup', up, true);

@@ -3,7 +3,8 @@ import { isCadNodeEditing, setCadNodeEditing } from './cad-node-selection';
 import { cadRevision, CadOperationError } from './cad-plans';
 import type { CadPoint } from './cad-settings';
 import { claimDrawingPointerGesture, isDrawingPointerGestureActive } from './drawing-pointer-gesture';
-import { applySkewPlan, MAX_SKEW_ANGLE, prepareSkewPlan, readSkewSelection, type SkewBounds, type SkewOptions, type SkewPlan } from './drawing-skew';
+import { applySkewPlan, MAX_SKEW_ANGLE, prepareSkewPlan, readDrawingPickSelection, readSkewSelection, type SkewBounds, type SkewOptions, type SkewPlan } from './drawing-skew';
+export { readDrawingPickSelection } from './drawing-skew';
 
 export type DrawingSkewEdge = 'top' | 'right' | 'bottom' | 'left';
 export const DRAWING_SKEW_EDGES: DrawingSkewEdge[] = ['top', 'right', 'bottom', 'left'];
@@ -29,6 +30,7 @@ interface NativeRotationSession {
 function makeState() {
   return {
     mode: atom('Pick rotate/skew mode', false),
+    selection: '',
     gesture: atom<DrawingSkewGesture | null>('Pick skew gesture', null),
     notice: atom<string | null>('Pick skew notice', null),
     session: null as Session | null,
@@ -45,8 +47,10 @@ export function drawingSkewGesture(editor: Editor) { return state(editor).gestur
 export function drawingSkewNotice(editor: Editor) { return state(editor).notice; }
 export function isDrawingSkewDragging(editor: Editor): boolean { return drawingSkewGesture(editor).get() !== null; }
 export function isDrawingSkewMode(editor: Editor): boolean {
-  return state(editor).mode.get() && editor.getCurrentToolId() === 'select' && !isCadNodeEditing(editor);
+  const value = state(editor);
+  return value.mode.get() && value.selection === selectionKey(editor) && editor.getCurrentToolId() === 'select' && !isCadNodeEditing(editor);
 }
+const selectionKey = (editor: Editor) => JSON.stringify([editor.getCurrentPageId(), [...editor.getSelectedShapeIds()].sort()]);
 
 /** The drag uses physical page axes, even for a rotated group. Subtracting the
  * actual press position prevents jumps when the edge's generous target is hit. */
@@ -88,7 +92,7 @@ export function cancelDrawingSkew(editor: Editor, notice: string | null = 'cance
  * back wholesale, including a lock received while rotating. Keep each latest
  * native transform so a guarded rollback can retain unrelated external edits. */
 export function beginDrawingSkewRotation(editor: Editor): boolean {
-  if (!isDrawingSkewMode(editor) || !editor.isIn('select.idle') || isDrawingPointerGestureActive(editor) || readSkewSelection(editor).error) return false;
+  if (!isDrawingSkewMode(editor) || !editor.isIn('select.idle') || isDrawingPointerGestureActive(editor) || readDrawingPickSelection(editor).error) return false;
   const before = new Map(editor.getSelectedShapes().map(shape => [shape.id, shape]));
   state(editor).rotation = { before, last: new Map(before) };
   return true;
@@ -119,9 +123,10 @@ export function setDrawingSkewMode(editor: Editor, enabled: boolean): boolean {
   const value = state(editor);
   if (!enabled) { value.mode.set(false); cancelDrawingSkew(editor, null); cancelDrawingSkewRotation(editor); value.notice.set(null); return true; }
   if (isDrawingPointerGestureActive(editor)) return false;
-  const selection = readSkewSelection(editor);
+  const selection = readDrawingPickSelection(editor);
   if (selection.error) { value.notice.set(selection.error); return false; }
   editor.complete(); editor.setCurrentTool('select'); setCadNodeEditing(editor, false);
+  value.selection = selectionKey(editor);
   value.notice.set(null); value.mode.set(true);
   return true;
 }
@@ -196,8 +201,8 @@ export function installDrawingSkewMode(editor: Editor): () => void {
   const stop = react('guard Pick skew mode', () => {
     if (!value.mode.get()) return;
     value.gesture.get();
-    const selection = readSkewSelection(editor);
-    if (editor.getCurrentToolId() !== 'select' || isCadNodeEditing(editor) || selection.error) {
+    const selection = readDrawingPickSelection(editor);
+    if (!isDrawingSkewMode(editor) || selection.error) {
       value.mode.set(false); cancelDrawingSkew(editor, selection.error ?? 'canceled'); cancelDrawingSkewRotation(editor); return;
     }
     if (value.session) validSession(editor);

@@ -1,7 +1,6 @@
 import { atom, react, type Editor } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
-import { readSkewSelection } from './drawing-skew';
-import { isDrawingSkewMode } from './drawing-pick-skew';
+import { isDrawingSkewMode, readDrawingPickSelection } from './drawing-pick-skew';
 import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
 
 type SavedPivot = { selection: string; point: CadPoint };
@@ -18,7 +17,7 @@ function selectionKey(editor: Editor): string {
 /** A custom center is view state for this selection, in page coordinates. It
  * remains fixed during rotations/Undo, and never enters saved artwork. */
 export function readDrawingRotationPivot(editor: Editor): { point: CadPoint; custom: boolean } | null {
-  if (readSkewSelection(editor).error) return null;
+  if (readDrawingPickSelection(editor).error) return null;
   const saved = pivotState(editor).get();
   if (saved?.selection === selectionKey(editor)) return { point: { ...saved.point }, custom: true };
   const bounds = editor.getSelectionRotatedPageBounds();
@@ -31,7 +30,7 @@ export function readDrawingRotationPivot(editor: Editor): { point: CadPoint; cus
 
 export function setDrawingRotationPivot(editor: Editor, point: CadPoint | null): boolean {
   if (!isDrawingSkewMode(editor) || !editor.isIn('select.idle') || editor.getIsMenuOpen() ||
-      isDrawingPointerGestureActive(editor) || readSkewSelection(editor).error || point && !validCadPoint(point)) return false;
+      isDrawingPointerGestureActive(editor) || readDrawingPickSelection(editor).error || point && !validCadPoint(point)) return false;
   pivotState(editor).set(point ? { selection: selectionKey(editor), point: { x: point.x, y: point.y } } : null);
   return true;
 }

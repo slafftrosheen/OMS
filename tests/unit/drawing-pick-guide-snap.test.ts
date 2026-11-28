@@ -55,6 +55,11 @@ async function harness(run: (h: any) => Promise<void>) {
     shapeUtils, bindingUtils: tl.defaultBindingUtils, tools: [...tl.defaultTools, ...tl.defaultShapeTools], getContainer: () => container, initialState: 'select' });
   editor.updateViewportScreenBounds(new tl.Box(rect.x, rect.y, rect.width, rect.height)); editor.updateInstanceState({ isFocused: true });
   editor.user.updateUserPreferences({ isSnapMode: true });
+  // Each case opts in to the extra target classes it exercises. An unrelated
+  // grid/edge cannot mask a failure to acquire an expected guide or node.
+  editor.updatePage({ id: editor.getCurrentPageId(), meta: { omsCadSnap: {
+    grid: false, page: false, midpoints: false, intersections: false, perpendicular: false, tangent: false, nearest: false,
+  } } });
   const dispose = snapping.installDrawingPickGuideSnapping(editor);
   const tick = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
   const pointer = async (name: string, page: { x: number; y: number }, extra = {}) => {
@@ -88,6 +93,80 @@ async function harness(run: (h: any) => Promise<void>) {
 }
 
 describe('ordinary Pick guideline snapping through native public hooks', () => {
+  it('shows the hovered geometric source and aligns a grabbed midpoint with the target center', async () => {
+    await harness(async ({ editor, snaps, snapping, add, ready, pointer, down, move, up, snapshot }) => {
+      const source = add(), target = add('shape:target', 600, 400);
+      assert.equal(snaps.writeCadSnapSettings(editor, { midpoints: true, intersections: true }), true);
+      ready(source); const before = snapshot();
+      await pointer('pointer_move', { x: 141, y: 101 }, { target: 'shape', shape: editor.getShape(source) });
+      assert.deepEqual(snapping.drawingPickGrabIndicator(editor).get(), { kind: 'midpoints', point: { x: 140, y: 100 } });
+      await down({ x: 141, y: 101 }); await move({ x: 643, y: 420 });
+      const hit = snapping.drawingPickGuideSnap(editor).get();
+      assert.equal(hit?.feature?.kind, 'centers');
+      near(editor.getShape(source).x + 40, editor.getShape(target).x + 40);
+      near(editor.getShape(source).y, editor.getShape(target).y + 20);
+      await up({ x: 643, y: 420 });
+      assert.equal(snapping.drawingPickGrabIndicator(editor).get(), null);
+      editor.undo(); assert.deepEqual(snapshot(), before);
+    });
+  });
+
+  for (const target of ['guidelines', 'page', 'grid'] as const) {
+    it(`uses the internal node held by the mouse as the ${target} snap origin`, async () => {
+      await harness(async ({ editor, cad, snaps, snapping, addGuide, ready, down, move, up, snapshot }) => {
+        editor.createShape({ id: 'shape:art', type: 'cad-path', x: 100, y: 100, props: {
+          closed: false, points: [{ x: 0, y: 0 }, { x: 23, y: 47 }, { x: 86, y: 92 }],
+        } });
+        const page = editor.getCurrentPage();
+        editor.updatePage({ id: page.id, meta: { ...page.meta, omsCad: cad.DEFAULT_CAD_SETTINGS,
+          omsPageSize: { widthMm: 254, heightMm: 127 } } });
+        const disposeGrid = snaps.installDrawingSnapTargets(editor);
+        try {
+          assert.equal(snaps.writeCadSnapSettings(editor, { objects: false, guidelines: target === 'guidelines',
+            page: target === 'page', grid: target === 'grid', gridSpacing: 50 }), true);
+          if (target === 'guidelines') { addGuide('x', 300); addGuide('y', 400); }
+          const expected = target === 'page' ? { x: 480, y: 240 } : { x: 300, y: 400 };
+          const pointer = { x: expected.x + 3, y: expected.y + 2 };
+          ready('shape:art'); const before = snapshot();
+          await down({ x: 124, y: 148 }); await move(pointer); await up(pointer);
+          near(editor.getShape('shape:art').x + 23, expected.x);
+          near(editor.getShape('shape:art').y + 47, expected.y);
+          assert.equal(snapping.drawingPickGuideSnap(editor).get(), null);
+          editor.undo(); assert.deepEqual(snapshot(), before);
+        } finally { disposeGrid(); }
+      });
+    });
+  }
+
+  it('moves two selected shapes by their shared center onto a corner without changing their spacing', async () => {
+    await harness(async ({ editor, snapping, add, ready, down, move, up }) => {
+      const left = add('shape:left', 100, 100), right = add('shape:right', 300, 100);
+      add('shape:target', 653, 497); ready(left, right);
+      await down({ x: 240, y: 120 });
+      assert.equal(snapping.drawingPickGrabIndicator(editor).get()?.kind, 'centers');
+      await move({ x: 655, y: 498 }); await up({ x: 655, y: 498 });
+      near(editor.getShape(left).x, 513); near(editor.getShape(right).x, 713);
+      near(editor.getShape(left).y, 477); near(editor.getShape(right).y, 477);
+    });
+  });
+
+  it('snaps an internal node across a grid line while the native selection origin stays in its original cell', async () => {
+    await harness(async ({ editor, snaps, ready, down, move, up, snapshot }) => {
+      editor.createShape({ id: 'shape:grid', type: 'cad-path', x: 100, y: 100, props: {
+        closed: false, points: [{ x: 0, y: 0 }, { x: 23, y: 47 }, { x: 86, y: 92 }],
+      } });
+      const stop = snaps.installDrawingSnapTargets(editor);
+      try {
+        assert.equal(snaps.writeCadSnapSettings(editor, { objects: false, grid: true, gridSpacing: 50 }), true);
+        ready('shape:grid'); const before = snapshot();
+        await down({ x: 124, y: 148 }); await move({ x: 103, y: 152 });
+        near(editor.getShape('shape:grid').x, 77); near(editor.getShape('shape:grid').y, 103);
+        await up({ x: 103, y: 152 });
+        editor.undo(); assert.deepEqual(snapshot(), before);
+      } finally { stop(); }
+    });
+  });
+
   it('rechecks a stationary geometric snap when Shift locks an otherwise unchanged pointer axis', async () => {
     await harness(async ({ editor, snapping, ready, down, move, up, key }) => {
       editor.createShapes([
@@ -201,6 +280,36 @@ describe('ordinary Pick guideline snapping through native public hooks', () => {
         await up({ x: 426, y: 152 });
         editor.undo(); assert.deepEqual(snapshot(), before);
       } finally { disposeGrid(); }
+    });
+  });
+
+  for (const angled of [false, true]) it(`acquires a ${angled ? 'diagonal' : 'vertical'} guide from the raw bounds on a 10 mm grid`, async () => {
+    await harness(async ({ editor, guides, snaps, snapping, add, addGuide, ready, down, move, up, snapshot }) => {
+      const grid = 10 * 96 / 25.4, guideX = 8 * grid;
+      const id = add('shape:grid-guides', 0, 0, 160, 60);
+      const raw = { x: guideX - 160, y: angled ? 21 : 50 };
+      const native = { x: Math.round(raw.x / grid) * grid, y: Math.round(raw.y / grid) * grid };
+      const pointer = { x: 30 + raw.x, y: 18 + raw.y };
+      const stop = snaps.installDrawingSnapTargets(editor);
+      try {
+        assert.equal(snaps.writeCadSnapSettings(editor, { objects: false, grid: true, gridSpacing: grid }), true);
+        if (angled) {
+          const plan = guides.prepareDrawingGuideChange(editor, { kind: 'add', id: 'guide:diagonal', axis: 'angle',
+            pivot: { x: raw.x + 80, y: raw.y + 30 }, angle: 45 });
+          assert.equal(guides.applyDrawingGuideChange(editor, plan), true);
+        } else addGuide('x', guideX);
+        ready(id); const before = snapshot();
+        await down({ x: 30, y: 18 }); await move(pointer);
+        assert.equal(snapping.drawingPickGuideSnap(editor).get()?.guides[0]?.anchor, angled ? 'center' : 'end');
+        await up(pointer);
+        if (angled) {
+          const offset = (raw.x + raw.y - native.x - native.y) / 2;
+          near(editor.getShape(id).x, native.x + offset); near(editor.getShape(id).y, native.y + offset);
+        } else {
+          near(editor.getShape(id).x + 160, guideX); near(editor.getShape(id).y, native.y);
+        }
+        editor.undo(); assert.deepEqual(snapshot(), before);
+      } finally { stop(); }
     });
   });
 
@@ -547,3 +656,4 @@ describe('ordinary Pick guideline snapping through native public hooks', () => {
     });
   });
 });
+

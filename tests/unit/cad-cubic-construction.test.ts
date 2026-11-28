@@ -17,7 +17,8 @@ function pointNear(a:CadPoint|undefined,b:CadPoint,e=1e-8){assert.ok(a);near(a.x
 const scale = (p:CadPoint,n:number) => ({x:p.x*n,y:p.y*n});
 function setup(points=parabola.map(p=>scale(p,100)),angle=0,origin={x:0,y:0}) {
   const shapes = new Map<string,any>(),state={zoom:1,snap:true,isReadonly:false,tool:'select'};
-  const opts={...DEFAULT_CAD_SNAP_SETTINGS,endpoints:false,centers:false,quadrants:false,perpendicular:false,tangent:true};
+  const opts={...DEFAULT_CAD_SNAP_SETTINGS,endpoints:false,midpoints:false,centers:false,quadrants:false,
+    intersections:false,nearest:false,page:false,grid:false,perpendicular:false,tangent:true};
   const matrix={rotation:()=>angle,applyToPoint:(p:CadPoint)=>({x:origin.x+p.x*Math.cos(angle)-p.y*Math.sin(angle),y:origin.y+p.x*Math.sin(angle)+p.y*Math.cos(angle)})};
   const make=(id:string,list:CadPoint[])=>({id,type:'cad-bezier',x:0,y:0,rotation:0,opacity:1,parentId:'page:one',meta:{},
     props:{contours:[{closed:false,nodes:[{...nodeAt(list[0]),outX:list[1].x-list[0].x,outY:list[1].y-list[0].y},
@@ -135,8 +136,8 @@ describe('cubic construction snap integration',()=>{
     const hit=findCadSnap(f.editor,{x:50,y:75},null,{x:0,y:25});
     assert.equal(hit?.kind,'tangent');pointNear(hit?.point,{x:50,y:75});
   });
-  it('keeps opt-in defaults unchanged and does not alter artwork while inspecting targets',()=>{
-    assert.equal(DEFAULT_CAD_SNAP_SETTINGS.perpendicular,false);assert.equal(DEFAULT_CAD_SNAP_SETTINGS.tangent,false);
+  it('enables construction targets by default and leaves artwork intact while inspecting targets',()=>{
+    assert.equal(DEFAULT_CAD_SNAP_SETTINGS.perpendicular,true);assert.equal(DEFAULT_CAD_SNAP_SETTINGS.tangent,true);
     const f=setup(),before=structuredClone([...f.shapes]);
     findCadSnap(f.editor,{x:50,y:25},null,{x:0,y:-25});assert.deepEqual([...f.shapes],before);
   });

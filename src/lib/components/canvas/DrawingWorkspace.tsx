@@ -21,6 +21,8 @@ import {useParametricShapeText} from './parametric-shape-copy';
 import {useRectangleShapeText} from './rectangle-shape-copy';
 import {DrawingObjectsPanel} from './DrawingObjectsPanel';
 import {DrawingPanelSession} from './DrawingPanelSession';
+import { DrawingDockerTabs, DrawingDockerTitle, drawingDockerModes } from './DrawingDockers';
+import { installDrawingToolboxHold } from './drawing-toolbox-hold';
 import {DrawingTransformPanel} from './DrawingTransformPanel';
 import {DrawingGuidesPanel} from './DrawingGuidesPanel';
 import {DrawingGuideAlignment} from './DrawingGuideAlignment';
@@ -28,8 +30,7 @@ import {useGuideText} from './guide-copy';
 import {applyDrawingGuideChange, prepareDrawingGuideChange, readDrawingGuides, drawingGuidesAreValid, drawingGuidesBusy} from './drawing-guides';
 import {beginDrawingGuideDrag, drawingGuideNotice} from './drawing-guide-drag';
 import {isDrawingPointerGestureActive} from './drawing-pointer-gesture';
-import {isDrawingSkewMode, setDrawingSkewMode, drawingSkewGesture, drawingSkewNotice} from './drawing-pick-skew';
-import {readSkewSelection} from './drawing-skew';
+import {isDrawingSkewMode, setDrawingSkewMode, drawingSkewGesture, drawingSkewNotice, readDrawingPickSelection} from './drawing-pick-skew';
 import {usePickSkewText} from './pick-skew-copy';
 import {drawingRotationNotice, drawingRotationPreview} from './drawing-pick-rotation';
 import {useRotationPivotText} from './rotation-pivot-copy';
@@ -469,6 +470,7 @@ export function DrawingChrome() {
   const context = useContext(Context);
   const editor = useEditor();
   useEffect(() => () => setCadSnapSuppressed(editor, false), [editor]);
+  const dockerContentId = useId();
   const { label, tr } = useDrawingText();
   const productionLabel = useProductionToolsText();
   const { label: cadLabel } = useCadText();
@@ -510,40 +512,6 @@ export function DrawingChrome() {
     const timer = setTimeout(() => setHud(current => current?.serial === hud.serial ? null : current), 1300);
     return () => clearTimeout(timer);
   }, [hud]);
-  // Desktop click rhythm: a second single click on the selected object shows the
-  // rotate/skew handles; a double-click edits its text. The canvas engine would
-  // start label editing on that second click, so hand it back to Pick here.
-  useEffect(() => {
-    let press: { selected: string[]; at: number } | null = null;
-    let lastUp = 0;
-    const listener = (info: { type: string; name: string }) => {
-      if (info.type !== 'pointer') return;
-      if (info.name === 'pointer_down') { press = { selected: [...editor.getSelectedShapeIds()], at: performance.now() }; return; }
-      if (info.name !== 'pointer_up' || !press) return;
-      const now = performance.now(), doubleClick = now - lastUp < editor.options.doubleClickDurationMs;
-      const before = press; lastUp = now; press = null;
-      if (doubleClick || before.selected.length !== 1) return;
-      const upAt = now;
-      // Wait out the double-click window: a second click edits text as usual,
-      // and typing straight away keeps the editor open.
-      const textAt = (id: string) => JSON.stringify((editor.getShape(id as TLShapeId)?.props as { text?: unknown; richText?: unknown } | undefined)?.text ?? null);
-      const startText = textAt(before.selected[0]);
-      setTimeout(() => {
-        if (lastUp !== upAt) return;
-        const editing = editor.getEditingShapeId();
-        if (!editing || editing !== before.selected[0] || textAt(editing) !== startText) return;
-        const shape = editor.getShape(editing);
-        if (!shape || (shape.type !== 'geo' && shape.type !== 'text')) return;
-        editor.setEditingShape(null);
-        editor.setCurrentTool('select');
-        editor.select(editing);
-        editor.getContainer().focus();
-        if (!readSkewSelection(editor).error) setDrawingSkewMode(editor, !isDrawingSkewMode(editor));
-      }, editor.options.doubleClickDurationMs + 20);
-    };
-    editor.on('event', listener as any);
-    return () => { editor.off('event', listener as any); };
-  }, [editor]);
   // Motion: docker content slides in when you switch dockers; the property bar
   // cross-fades when its context changes; pressed tools give a small spring.
   const motionPanel = context?.panel ?? null;
@@ -576,6 +544,15 @@ export function DrawingChrome() {
   const [groupTools, setGroupTools] = useState<Partial<Record<string, DrawingToolId>>>({});
   const [flyoutPosition, setFlyoutPosition] = useState({ left: 0, top: 0, maxHeight: 0 });
   const flyoutTrigger = useRef<HTMLButtonElement | null>(null);
+  const openHeldGroup = useRef<(id: string, button: HTMLButtonElement) => void>(() => {});
+  openHeldGroup.current = (id, button) => {
+    const group = toolGroups.find(entry => entry.id === id);
+    if (group && toolGroup !== id) toggleToolGroup(group, button);
+  };
+  const toolboxHost = context?.hosts.tools;
+  useEffect(() => {
+    if (toolboxHost) return installDrawingToolboxHold(toolboxHost, (id, button) => openHeldGroup.current(id, button), () => setToolGroup(null));
+  }, [toolboxHost]);
   const [saveFormat,setSaveFormat]=useState<'svg'|'png'>('png');
   const [lastPanel, setLastPanel] = useState<Exclude<Panel, null>>('properties');
   const [fontFocusRequest, setFontFocusRequest] = useState(0);
@@ -616,7 +593,7 @@ export function DrawingChrome() {
   const guides = useValue('Guidelines toolbar state', () => ({ ...readDrawingGuides(editor), valid: drawingGuidesAreValid(editor) }), [editor]);
   const guideNotice = useValue('Guideline editing message', () => drawingGuideNotice(editor).get(), [editor]);
   const skewMode = useValue('Pick rotate skew state', () => isDrawingSkewMode(editor), [editor]);
-  const skewSelection = useValue('Pick skew eligibility', () => readSkewSelection(editor), [editor]);
+  const skewSelection = useValue('Pick transform eligibility', () => readDrawingPickSelection(editor), [editor]);
   const skewGesture = useValue('Pick skew preview', () => drawingSkewGesture(editor).get(), [editor]);
   const skewNotice = useValue('Pick skew message', () => drawingSkewNotice(editor).get(), [editor]);
   const rotationPreview = useValue('Custom rotation status', () => drawingRotationPreview(editor).get(), [editor]);
@@ -820,7 +797,7 @@ export function DrawingChrome() {
   function togglePickSkew() {
     setToolGroup(null); closeMenus(); drawingGuideNotice(editor).set(null);
     if (setDrawingSkewMode(editor, !isDrawingSkewMode(editor))) { setNotice(''); editor.focus(); }
-    else setNotice(skewErrorText(readSkewSelection(editor).error ?? 'failed'));
+    else setNotice(skewErrorText(readDrawingPickSelection(editor).error ?? 'failed'));
   }
   function reverseObjectOrder() {
     const plan = prepareDrawingObjectOrder(editor, { kind: 'reverse' });
@@ -1218,8 +1195,11 @@ export function DrawingChrome() {
     disabled={protectedForm || (field === 'w' || field === 'h' ? !canResize : field === 'rotation' ? !canRotate : !controls.canEditSelection)} /> : <NumberField key={field} field={field} label={label(fieldNames[field])}
     value={field === 'x' ? position?.x : field === 'y' ? position?.y : field === 'w' ? bounds?.w : field === 'h' ? bounds?.h : state.single ? editor.getShapePageTransform(state.single).rotation() * 180 / Math.PI : undefined}
     disabled={field === 'w' || field === 'h' ? !canResize : field === 'rotation' ? !canRotate : !controls.canEditSelection} />;
-  const panelModes = ['properties', 'text', 'pen', 'arrange', 'measure', 'guides', 'snap', 'objects', 'cad', 'clipart'] as const;
   const panelLabel = (mode: Exclude<Panel, null>) => mode === 'clipart' ? productionLabel('clipart') : mode === 'pen' ? penLabel('title') : mode === 'guides' ? guideLabel('title') : mode === 'snap' ? snapLabel('title') : mode === 'cad' ? cadLabel('cad') : mode === 'properties' || mode === 'objects' ? label(mode) : workbenchLabel(mode);
+  function switchDocker(mode: Panel) {
+    setToolGroup(null);
+    setPanel(mode);
+  }
   const groupLabel = (group: typeof toolGroups[number]) => {
     if (words.groups[group.id]) return words.groups[group.id];
     if (group.id === 'nodes') return productionLabel('editShapeTools');
@@ -1493,6 +1473,17 @@ export function DrawingChrome() {
   const selectionText = !selectionSummary.count ? words.ui.noSelection
     : selectionSummary.count === 1 ? `${shapeName(selectionSummary.type)}${cadSelection && settings ? ` · ${Number(cadSelection.w?.toFixed(settings.precision) ?? 0)} × ${Number(cadSelection.h?.toFixed(settings.precision) ?? 0)} ${settings.unit}` : ''}`
     : `${selectionSummary.count} ${words.ui.objectsSelected}${selectionSummary.type ? ` · ${shapeName(selectionSummary.type)}` : ''}`;
+  const inspectingSelection = controls.tool === 'select' && state.selected.length > 0;
+  const inspectorTarget = inspectingSelection ? selectionText
+    : controls.tool === 'select' ? pages.find(page => page.id === state.page)?.name ?? label('pageNavigator')
+    : toolLabel(drawingToolAlias(controls.tool));
+  const inspectorStyles = [
+    { name: label('appearance'), ids: ['fill', 'dash', 'size'], opacity: true },
+    { name: workbenchLabel('text'), ids: ['font', 'textAlign', 'horizontalAlign', 'verticalAlign'] },
+    { name: label('geometry'), ids: ['geo', 'spline', 'arrowheadStart', 'arrowheadEnd'] },
+  ];
+  const propertyLink = (icon: string, name: string, open: () => void) =>
+    <button type="button" onClick={open}><Icon name={icon}/><span>{name}</span><Icon name="chevron"/></button>;
   const paintSwatch = (paint: DrawingStatusPaint | null, kind: 'fill' | 'outline') => {
     const name = kind === 'fill' ? words.ui.fill : words.ui.outline;
     const value = !paint ? '—' : paint.kind === 'none' ? (kind === 'fill' ? words.ui.noFill : words.ui.noOutline) : paint.kind === 'mixed' ? words.ui.mixed : paint.hex.toUpperCase();
@@ -1507,7 +1498,7 @@ export function DrawingChrome() {
       <span className="drawing-status-paint-text">{value}{width}</span>
     </button>;
   };
-  const statusText = freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.page ? 'page' : 'guidelines') : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : `${controls.selected} ${label('selected')} · ${state.shapes.length} ${label('items')}`);
+  const statusText = freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : `${controls.selected} ${label('selected')} · ${state.shapes.length} ${label('items')}`);
 
   return <>
     {portal('commands', <>
@@ -1628,7 +1619,7 @@ export function DrawingChrome() {
       {category.groups.map(group => {
         const active = group.tools.find(tool => tool === controls.tool && toolActive(tool)) ?? group.tools.find(toolActive);
         const current = active ?? groupTools[group.id] ?? group.tools[0];
-        return <div className="drawing-tool-group" key={group.id}>
+        return <div className="drawing-tool-group" key={group.id} data-drawing-tool-group={group.tools.length > 1 ? group.id : undefined}>
           <ToolButton icon={current} label={withKey(toolLabel(current), current)} active={toolActive(current)} disabled={!toolEnabled(current)} onClick={() => chooseTool(current)} onDoubleClick={() => toolDoubleClick(current)} testId={current === 'paint' ? 'drawing-paint' : `drawing-tool-${current}`} />
           {group.tools.length > 1 && <button type="button" className="drawing-tool-expand" title={`${workbenchLabel('more')}: ${groupLabel(group)}`} aria-label={`${workbenchLabel('more')}: ${groupLabel(group)}`} aria-expanded={toolGroup === group.id} onClick={event => toggleToolGroup(group, event.currentTarget, event.detail === 0)}
             onKeyDown={event => { if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); event.stopPropagation(); toggleToolGroup(group, event.currentTarget, true); } }} data-testid={`drawing-tools-${group.id}`}>▸</button>}
@@ -1643,17 +1634,15 @@ export function DrawingChrome() {
     {portal('rulerOrigin', settings?.unit ?? 'px')}
     {portal('rulerX', <Ruler settings={settings} onGuides={openGuides} />)}{portal('rulerY', <Ruler vertical settings={settings} onGuides={openGuides} />)}
     {portal('docker', <>
-      <div className="drawing-docker-title"><strong>{panelLabel(activePanel)}</strong>
-        <ToolButton icon="close" label={label('closePanel')} onClick={() => {
-          const current = panel;
+      <DrawingDockerTitle activePanel={activePanel} label={label} panelLabel={panelLabel} onSelect={switchDocker}
+        onClose={() => {
           setPanel(null);
-          if (current) context.root.current?.querySelector<HTMLElement>(`[data-testid="drawing-${current}-toggle"]`)?.focus();
-        }} />
-      </div>
-      <div className="drawing-docker-content" role="region" aria-label={panelLabel(activePanel)}>
+          if (panel) context.root.current?.querySelector<HTMLButtonElement>(`[data-testid="drawing-${panel}-toggle"]`)?.focus();
+        }}/>
+      <div id={dockerContentId} className="drawing-docker-content" role="region" aria-label={panelLabel(activePanel)}>
         {/* Pen preferences persist outside its panel; unmount the test pad on
             deactivation so an in-progress diagnostic stroke releases capture. */}
-        {panelModes.map(mode => <DrawingPanelSession key={`${editor.store.id}:${state.page}:${mode}`} active={activePanel === mode}>
+        {drawingDockerModes.map(mode => <DrawingPanelSession key={`${editor.store.id}:${state.page}:${mode}`} active={activePanel === mode}>
         {mode === 'guides' ? <DrawingGuidesPanel settings={settings} focusRequest={guidesFocusRequest} onDocument={() => focusCad('document')}
           renderAlignment={guide => <DrawingGuideAlignment key={guide?.id ?? 'none'} guide={guide}/>}/>
         : mode === 'pen' ? panel === 'pen' && <DrawingPenPanel onFreehand={() => chooseTool('cad-freehand')} />
@@ -1676,41 +1665,45 @@ export function DrawingChrome() {
           <div hidden={arrangeTask !== 'nest'}>{arrangeTask === 'nest' && <NestPanel settings={settings} disabled={!controls.canEditSelection} onSetup={() => focusCad('document')}/>}</div>
         </> : mode === 'cad' ? <CadPanel settings={settings} focusRequest={cadFocus} multiplePages={multiplePages}
           importQueue={queuedImports?.length ? { entries: queuedImports, finish: finishQueuedImport } : undefined} /> : mode === 'objects' ? <>
-          <DrawingSelectSamePanel focusRequest={selectSameFocusRequest}/>
           <DrawingObjectsPanel focusRequest={objectOrderFocusRequest} layerFocusRequest={layerFocusRequest}/>
+          <DrawingSelectSamePanel focusRequest={selectSameFocusRequest}/>
           <section className="drawing-selection-actions" aria-label={label('selectionActions')}>{menuActions(['fit-selection', 'duplicate', 'delete'])}</section>
         </> : <>
+          <div className="drawing-inspector-target" data-testid="drawing-inspector-target">
+            <Icon name={inspectingSelection ? 'select' : controls.tool === 'select' ? 'document' : controls.tool}/>
+            <strong>{inspectorTarget}</strong>
+          </div>
+          {(controls.readOnly || controls.selectionLocked) && <p className="drawing-help">{label(controls.readOnly ? 'readOnly' : 'locked')}</p>}
           <FormScaleControl/>
+          <div className="drawing-inspector-links">
+            {inspectingSelection && !protectedForm && propertyLink('transform', label('positionAndSize'), openTransform)}
+            {inspectingSelection && !protectedForm && <>
+              {selectionSummary.fill && propertyLink('paint', words.ui.fill, () => focusCad('paint'))}
+              {selectionSummary.outline && propertyLink('outline', words.ui.outline, () => focusCad('outline'))}
+            </>}
+            {textProperties && propertyLink('text', workbenchLabel('text'), () => setPanel('text'))}
+            {controls.tool === 'cad-freehand' && propertyLink('pen', penLabel('title'), () => setPanel('pen'))}
+            {!inspectingSelection && controls.tool === 'select' && propertyLink('page-setup', label('pageSetup'), () => focusCad('pageSetup'))}
+          </div>
+          {inspectorStyles.map(group => {
+            const fields = styleFields.filter(field => group.ids.includes(field.id)).map(field => renderStyleSelect(field)).filter(Boolean);
+            if (!fields.length && !(group.opacity && state.opacity)) return null;
+            return <fieldset key={group.name} className="drawing-style-fields drawing-inspector-fields" disabled={!controls.canStyle}>
+              <legend>{group.name}</legend>
+              {fields}
+              {group.opacity && state.opacity && <label><span>{label('opacity')}</span><select aria-label={label('opacity')} value={state.opacity.type === 'shared' ? state.opacity.value : ''}
+                onChange={event => { if (!captureToolkitControls(editor).canStyle) return; const value = Number(event.target.value); drawingTransaction(editor, () => { if (editor.isIn('select')) editor.setOpacityForSelectedShapes(value); editor.setOpacityForNextShapes(value); }); }}>
+                {state.opacity.type === 'mixed' && <option value="" disabled>{tr('toolkit.toolbar.styleFields.mixed')}</option>}
+                {[1, 0.75, 0.5, 0.25, 0.1].map(value => <option key={value} value={value}>{value * 100}%</option>)}
+              </select></label>}
+            </fieldset>;
+          })}
           <DrawingAppearancePanel focusRequest={appearanceFocusRequest}/>
-          <p className="drawing-help">{label(controls.readOnly ? 'readOnly' : controls.selectionLocked ? 'locked' : controls.selected && controls.tool === 'select' ? 'selectionStyle' : 'nextObject')}</p>
-          <fieldset className="drawing-style-fields" disabled={!controls.canStyle}>
-            {styleFields.map(field => renderStyleSelect(field))}
-            {state.opacity && <label><span>{label('opacity')}</span><select aria-label={label('opacity')} value={state.opacity.type === 'shared' ? state.opacity.value : ''}
-              onChange={event => { if (!captureToolkitControls(editor).canStyle) return; const value = Number(event.target.value); drawingTransaction(editor, () => { if (editor.isIn('select')) editor.setOpacityForSelectedShapes(value); editor.setOpacityForNextShapes(value); }); }}>
-              {state.opacity.type === 'mixed' && <option value="" disabled>{tr('toolkit.toolbar.styleFields.mixed')}</option>}
-              {[1, 0.75, 0.5, 0.25, 0.1].map(value => <option key={value} value={value}>{value * 100}%</option>)}
-            </select></label>}
-          </fieldset>
-          {!styles?.size && <p className="drawing-help">{label('noStyles')}</p>}
-          <p className="drawing-help">{arrangeTaskLabel('paletteHint')}</p>
-          <details className="drawing-shortcuts"><summary>{tr('toolkit.toolbar.selection')}</summary><div className="drawing-arrange">{menuActions(['group', 'ungroup', 'rotate-left', 'rotate-right', 'flip-horizontal', 'flip-vertical'])}</div></details>
-
         </>}
         </DrawingPanelSession>)}
       </div>
     </>)}
-    {portal('dockerTabs', <div className="drawing-docker-tabs" role="toolbar" aria-label={label('panels')} aria-orientation="vertical" onKeyDown={event => {
-      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-      const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
-      const index = buttons.indexOf(event.target as HTMLButtonElement);
-      if (index < 0) return;
-      event.preventDefault(); event.stopPropagation();
-      buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-    }}>
-      {panelModes.map(mode => <button key={mode} type="button" className="drawing-docker-tab" data-testid={`drawing-${mode}-toggle`} title={panelLabel(mode)} aria-label={panelLabel(mode)} aria-pressed={panel === mode} onClick={() => { setToolGroup(null); setPanel(panel === mode ? null : mode); }}>
-        <Icon name={mode === 'measure' ? 'cad-dimension' : mode === 'cad' ? 'cad-polyline' : mode} /><span>{panelLabel(mode)}</span>
-      </button>)}
-    </div>)}
+    {portal('dockerTabs', <DrawingDockerTabs panel={panel} contentId={dockerContentId} label={label} panelLabel={panelLabel} onSelect={switchDocker}/>)}
     {portal('palette', <div className="drawing-swatches" role="toolbar" aria-label={label('palette')} title={words.ui.paletteHint}>
       <button type="button" className="drawing-swatch-none" title={`${words.ui.noColour} — ${words.ui.noColourHint}`} aria-label={`${words.ui.noColour}. ${words.ui.noColourHint}`}
         disabled={!controls.canStyle || controls.tool !== 'select' || !state.selected.length} data-testid="drawing-colour-none"

@@ -1,4 +1,4 @@
-import { atom, react, type Editor, type TLShapeId } from '@tldraw/tldraw';
+import { atom, getUserPreferences, react, type Editor, type TLShapeId } from '@tldraw/tldraw';
 import { drawingGridVisible } from './drawing-grid-state';
 import { drawingTransaction } from './drawing-commands';
 import { hasCanvasDraft } from './canvas-document';
@@ -15,9 +15,10 @@ export interface CadSnapSettings {
   gridSpacing: number;
 }
 export const DEFAULT_CAD_SNAP_SETTINGS: CadSnapSettings = {
-  objects: true, page: false,
-  endpoints: true, midpoints: false, centers: true, quadrants: true,
-  intersections: false, perpendicular: false, tangent: false, guidelines: true, nearest: false, grid: false, tolerance: 8, gridSpacing: 10,
+  objects: true, page: true, grid: true, guidelines: true,
+  endpoints: true, midpoints: true, centers: true, quadrants: true,
+  intersections: true, perpendicular: true, tangent: true, nearest: true,
+  tolerance: 8, gridSpacing: 10,
 };
 const switches = ['objects', 'page', 'endpoints', 'midpoints', 'centers', 'quadrants', 'intersections', 'perpendicular', 'tangent', 'guidelines', 'nearest', 'grid'] as const;
 const bypasses = new WeakMap<Editor, ReturnType<typeof atom<boolean>>>();
@@ -48,6 +49,9 @@ export function readCadSnapSettings(editor: Editor): CadSnapSettings {
 
 /** Connect the per-page targets to native Pick, Resize and handle snapping. */
 export function installDrawingSnapTargets(editor: Editor): () => void {
+  // Both workspaces use tldraw's default user. Its manager resolves an unset
+  // preference to false; the raw preference preserves an explicit opt-out.
+  if (getUserPreferences().isSnapMode == null) editor.user.updateUserPreferences({ isSnapMode: true });
   const snaps = editor.snaps, handles = snaps.handles;
   const originalShapes = snaps.getSnappableShapes, originalHandle = handles.snapHandle;
   const empty = new Set<TLShapeId>();

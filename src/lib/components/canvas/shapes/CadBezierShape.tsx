@@ -178,6 +178,7 @@ class CurveGeometry extends Group2d {
     private filled: boolean,
     private loadClips: () => CurveClip[],
     private strokeHit: () => StrokePick | null,
+    private closedContours: boolean[],
   ) {
     super({ children });
     this.isFilled = filled;
@@ -189,10 +190,11 @@ class CurveGeometry extends Group2d {
   override getVertices() {
     return this.getBounds().corners;
   }
-  private contains(point: Vec) {
+  private contains(point: Vec, closedOnly = false) {
     let winding = 0;
-    for (const child of this.children) {
-      const vertices = child.vertices;
+    for (let index = 0; index < this.children.length; index++) {
+      if (closedOnly && !this.closedContours[index]) continue;
+      const vertices = this.children[index].vertices;
       for (let i = 0; i < vertices.length; i++) {
         const a = vertices[i],
           b = vertices[(i + 1) % vertices.length];
@@ -208,6 +210,12 @@ class CurveGeometry extends Group2d {
   }
   private inClips(point: Vec) {
     return inCurveClips(point, this.loadClips());
+  }
+  // The Pick tool can grab a closed, unfilled contour from its interior.
+  // Node editing and the other drawing tools keep their stroke hit tests.
+  hitTestPickInterior(point: Vec) {
+    const stroke = this.strokeHit();
+    return !!stroke?.visible && stroke.inClips(point) && this.contains(point, true);
   }
   override hitTestPoint(point: Vec, margin = 0, hitInside = false) {
     if (this.strokeHit()) return super.hitTestPoint(point, margin, false);
@@ -289,6 +297,7 @@ export class CadBezierShapeUtil extends ShapeUtil<CadBezierShape> {
       paint.fill !== "none" || !!paint.raster || !!paint.gradient,
       loadClips,
       strokeHit,
+      shapeContours.map(contour => contour.closed),
     );
   }
   private path(shape: CadBezierShape, live = false) {

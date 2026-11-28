@@ -19,3 +19,10 @@
 .drawing-rotation-pivot-ring { fill: var(--color-background, white); stroke: currentColor; stroke-width: 1.5; }
 .drawing-rotation-pivot.is-custom .drawing-rotation-pivot-ring { stroke-width: 2.5; }
 .drawing-rotation-pivot-cross { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.drawing-pick-size { overflow: visible; pointer-events: none; color: var(--color-text-0, #18202b); }
+.drawing-pick-size-outline { fill: none; stroke: var(--color-selected, #2f66cf); opacity: .55; }
+.drawing-pick-size-handle, .drawing-pick-move-center { pointer-events: all; touch-action: none; }
+.drawing-pick-square { fill: currentColor; stroke: var(--color-background, white); stroke-width: 1; }
+.drawing-pick-size-handle:hover .drawing-pick-square { fill: var(--color-selected, #2f66cf); }
+.drawing-pick-move-center { cursor: move; }
+.drawing-pick-move-center > path { fill: none; stroke: currentColor; stroke-width: 1.5; }

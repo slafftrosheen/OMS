@@ -43,6 +43,57 @@ async function checkOverviewEdge(page: Page, id: string, zoom: number) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} opens a grouped toolbox by holding its icon and releases onto a tool`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    const group = page.locator('[data-drawing-tool-group="shapes"]');
+    const button = group.locator('button.drawing-button');
+    const trigger = await button.boundingBox();
+    if (!trigger) throw new Error('Shape toolbox group missing');
+    await page.mouse.move(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2);
+    await page.mouse.down();
+    const choice = page.getByTestId('drawing-flyout-star');
+    await expect(choice).toBeVisible();
+    await choice.hover();
+    await page.mouse.up();
+    await expect(choice).toHaveCount(0);
+    await expect(group.getByTestId('drawing-tool-star')).toHaveAttribute('aria-pressed', 'true');
+
+    await page.getByTestId('drawing-tool-select').click();
+    await button.hover();
+    await page.mouse.down();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(page.locator('.drawing-tool-flyout')).toHaveCount(0);
+    await expect.poll(async () => (await scene(page)).tool).toBe('select');
+  });
+
+  test(`${mode} follows the selection in Properties and switches nested dockers without losing it`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&text`);
+    await expect(page.locator('.tl-canvas')).toBeVisible();
+    await moveToEmptyDrawingArea(page, mode);
+    await page.getByTestId('drawing-tool-select').click();
+    await page.locator('.drawing-viewport').click({ position: { x: 40, y: 60 } });
+    const properties = page.getByRole('region', { name: 'Properties', exact: true });
+    await expect(properties.getByRole('button', { name: 'Page setup', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Load text example' }).click();
+    await expect(properties.getByTestId('drawing-inspector-target')).toContainText('2');
+    await expect(properties.getByRole('button', { name: 'Page setup', exact: true })).toHaveCount(0);
+    await properties.getByRole('button', { name: 'Text', exact: true }).click();
+    const switcher = page.getByTestId('drawing-docker-switcher');
+    await expect(switcher).toHaveValue('text');
+    await switcher.selectOption('arrange');
+    await expect(page.getByTestId('drawing-arrange-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await page.getByTestId('drawing-docker-collapse').click();
+    const arrangeTab = page.getByTestId('drawing-arrange-toggle');
+    await expect(arrangeTab).toBeFocused();
+    await arrangeTab.press('Enter');
+    await expect(switcher).toHaveValue('arrange');
+    await expect.poll(async () => (await scene(page)).selected.length).toBe(2);
+  });
+
   test(`${mode} keeps imported artwork and drawn outlines visible at overview zoom`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}&text`);

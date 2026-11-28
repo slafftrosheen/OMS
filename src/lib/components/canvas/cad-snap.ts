@@ -89,7 +89,9 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
   const offer = (candidate: CadPoint, kind: CadSnapKind) => {
     if (!validCadPoint(candidate)) return;
     const delta = distance(point, candidate);
-    if (delta <= bestDistance) { best = { point: { x: candidate.x, y: candidate.y }, kind }; bestDistance = delta; }
+    if (delta <= bestDistance && (!best || delta < bestDistance || kind === 'endpoints' && best.kind !== 'endpoints')) {
+      best = { point: { x: candidate.x, y: candidate.y }, kind }; bestDistance = delta;
+    }
   };
   const shapes = !settings.objects ? [] : query.shapes ?? (query.onlyIds
     ? [...query.onlyIds].flatMap(id => { const shape = editor.getShape(id); return shape ? [shape] : []; })
@@ -148,8 +150,26 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         }
       }
     } else if (shape.type === 'cad-path') path(p.points, p.closed);
-    else if (shape.type === 'line' && p.spline === 'line') path(Object.values(p.points).sort((a: any, b: any) => a.index.localeCompare(b.index)) as CadPoint[], false);
-    else if (analytic) {
+    else if (shape.type === 'line') {
+      if (p.spline === 'line') {
+        const points = Object.values(p.points) as Array<CadPoint & { index: string }>;
+        path(points.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0), false);
+      } else {
+        for (const handle of editor.getShapeHandles(shape) ?? []) {
+          if (handle.type === 'vertex' && settings.endpoints) offerLocal(handle, 'endpoints');
+          if (handle.type === 'create' && settings.midpoints) offerLocal(handle, 'midpoints');
+        }
+      }
+      if (settings.centers) offerLocal(editor.getShapeGeometry(shape).bounds.center, 'centers');
+    } else if (shape.type === 'draw' || shape.type === 'highlight') {
+      for (const stroke of p.segments) {
+        const first = stroke.points[0], last = stroke.points.at(-1);
+        if (!first || !last) continue;
+        if (settings.endpoints) { offerLocal(first, 'endpoints'); offerLocal(last, 'endpoints'); }
+        if (stroke.type === 'straight') segment(first, last);
+      }
+      if (settings.centers) offerLocal(editor.getShapeGeometry(shape).bounds.center, 'centers');
+    } else if (analytic) {
       const native = shape.type === 'geo', arc = shape.type === 'cad-arc';
       const width = native ? Math.max(1, p.w) : p.w, height = native ? Math.max(1, p.h + (p.growY ?? 0)) : p.h;
       const cx = arc ? 0 : width / 2, cy = arc ? 0 : height / 2;
@@ -180,9 +200,12 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
     } else if (shape.type === 'geo' && ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star'].includes(p.geo)) {
       const geometry = editor.getShapeGeometry(shape) as any;
       path((geometry.children?.[0] ?? geometry).vertices, true);
-      if (settings.centers) offerLocal({ x: p.w / 2, y: p.h / 2 }, 'centers');
-    } else if (settings.centers && ['image', 'text'].includes(shape.type)) {
-      const box = editor.getShapeGeometry(shape).bounds; offerLocal({ x: box.x + box.w / 2, y: box.y + box.h / 2 }, 'centers');
+      if (settings.centers) offerLocal(geometry.bounds.center, 'centers');
+    } else if (shape.type === 'image' || shape.type === 'text') {
+      const box = editor.getShapeGeometry(shape).bounds;
+      path([{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY },
+        { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }], true);
+      if (settings.centers) offerLocal(box.center, 'centers');
     }
   }
   let cubicEllipsePairs = 0, cubicPairs = 0;

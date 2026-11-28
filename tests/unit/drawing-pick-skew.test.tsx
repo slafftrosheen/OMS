@@ -229,13 +229,29 @@ describe('Pick rotate/skew with native tldraw and DOM events', () => {
     });
   });
 
+  it('exposes only rotation on native rectangle, text and image selections', async () => {
+    await harness(async ({ editor, container, add, enable, act, skew }) => {
+      for (const [type, props] of [
+        ['geo', { geo: 'rectangle', w: 100, h: 80 }], ['text', { text: 'Live text' }], ['image', { w: 100, h: 80 }],
+      ]) {
+        await add(type, { type, props });
+        assert.equal(skew.isDrawingSkewMode(editor), false);
+        await enable();
+        assert.equal(container.querySelectorAll('[data-drawing-rotate-corner]').length, 4);
+        assert.equal(container.querySelectorAll('[data-drawing-skew-edge]').length, 0);
+        assert.ok(container.querySelector('[data-drawing-rotation-pivot]'));
+        assert.equal(skew.beginDrawingSkew(editor, 'top', { x: 100, y: 100 }), false);
+      }
+      await act(async () => editor.selectNone());
+      assert.equal(skew.isDrawingSkewMode(editor), false);
+    });
+  });
+
   it('rejects unsupported and protected selections instead of exposing skew controls', async () => {
     await harness(async ({ editor, container, act, add, skew, tldraw }) => {
       for (const [name, extra, reason] of [
-        ['native', { type: 'geo', props: { w: 100, h: 80 } }, 'curves'],
-        ['text', { type: 'text', props: { text: 'Live text' } }, 'curves'],
         ['locked', { isLocked: true }, 'protected'],
-        ['paint', { meta: { omsMaterialTexture: { mode: 'tile' } } }, 'appearance'],
+        ['malformed paint', { meta: { omsVectorPaint: { fill: '#ffffff' } } }, 'appearance'],
       ]) {
         await add(name, extra); await act(async () => assert.equal(skew.setDrawingSkewMode(editor, true), false));
         assert.equal(skew.drawingSkewNotice(editor).get(), reason); assert.equal(container.querySelector('[data-testid="drawing-pick-skew"]'), null);

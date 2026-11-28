@@ -26,8 +26,10 @@ for (const mode of ['idea', 'order']) {
     await open(page, mode);
     expect(errors).toEqual([]);
     await page.getByTestId('drawing-status-snap-options').click();
-    await page.getByTestId('drawing-snap-master').check();
-    await page.getByTestId('drawing-snap-grid').check();
+    for (const target of ['master', 'objects', 'page', 'grid', 'guidelines', 'endpoints', 'midpoints', 'centers',
+      'quadrants', 'intersections', 'perpendicular', 'tangent', 'nearest']) {
+      await expect(page.getByTestId(`drawing-snap-${target}`)).toBeChecked();
+    }
     await expect.poll(async () => (await scene(page)).gridSnapping).toBe(true);
     await page.getByTestId('drawing-snap-master').uncheck();
     await expect.poll(async () => (await scene(page)).gridSnapping).toBe(false);
@@ -35,8 +37,12 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(async () => (await scene(page)).gridSnapping).toBe(true);
     await page.getByTestId('drawing-snap-grid').uncheck();
     await expect.poll(async () => (await scene(page)).gridSnapping).toBe(false);
+    await page.getByTestId('drawing-snap-master').uncheck();
     await page.reload();
     await expect(page.getByTestId('drawing-tool-rectangle')).toBeVisible();
+    await page.getByTestId('drawing-status-snap-options').click();
+    await expect(page.getByTestId('drawing-snap-master')).not.toBeChecked();
+    await expect.poll(async () => (await scene(page)).gridSnapping).toBe(false);
     expect(errors).toEqual([]);
   });
 
@@ -49,7 +55,8 @@ for (const mode of ['idea', 'order']) {
     await snapTo.locator('[data-command="snapPage"]').click();
     await page.getByTestId('drawing-status-snap-options').click();
     const options = page.getByTestId('drawing-snap-options');
-    await expect(options.getByTestId('drawing-snap-page')).toBeChecked();
+    await expect(options.getByTestId('drawing-snap-page')).not.toBeChecked();
+    await options.getByTestId('drawing-snap-page').check();
     await options.getByRole('button', { name: 'Page setup', exact: true }).click();
     const setup = page.getByTestId('drawing-page-setup');
     await setup.getByLabel('Size preset', { exact: true }).selectOption('A4');
@@ -95,6 +102,8 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-status-snap-options').click();
     await page.getByTestId('drawing-snap-master').check();
     await expect(page.getByTestId('drawing-snap-grid-show')).not.toBeChecked();
+    await page.keyboard.press('Alt+y');
+    await expect(page.getByTestId('drawing-snap-grid')).not.toBeChecked();
     await page.keyboard.press('Alt+y');
     await expect(page.getByTestId('drawing-snap-grid')).toBeChecked();
     await expect(page.getByTestId('drawing-snap-grid-show')).not.toBeChecked();
@@ -365,15 +374,21 @@ test('motion plays with normal settings and stays still with reduced motion', as
   await page.getByTestId('drawing-tools-shapes').click();
   expect(await page.evaluate(() => document.querySelector('.drawing-tool-flyout')!.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
   await page.keyboard.press('Escape');
+  const docker = page.locator('.drawing-docker');
+  await page.getByTestId('drawing-docker-collapse').click();
+  await expect(docker).toBeHidden();
   await page.getByTestId('drawing-objects-toggle').click();
-  expect(await page.evaluate(() => document.querySelector('.drawing-docker')!.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
+  expect(await docker.evaluate(node => node.getAnimations().length)).toBeGreaterThan(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.waitForTimeout(400); // let the slides started above finish
   await page.getByTestId('drawing-tools-shapes').click();
   expect(await page.evaluate(() => document.querySelector('.drawing-tool-flyout')!.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
   await page.keyboard.press('Escape');
+  await page.getByTestId('drawing-docker-collapse').click();
+  await expect(docker).toBeHidden();
   await page.getByTestId('drawing-properties-toggle').click();
-  expect(await page.evaluate(() => document.querySelector('.drawing-docker')!.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
+  await expect(docker).toBeVisible();
+  expect(await docker.evaluate(node => node.getAnimations().filter(animation => animation.playState === 'running').length)).toBe(0);
 });
 
 test('Previous view restores a wheel gesture on its own page in read-only mode', async ({page}) => {

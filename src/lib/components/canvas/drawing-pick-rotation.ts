@@ -1,10 +1,10 @@
 import { atom, react, type Editor } from '@tldraw/tldraw';
 import { cadRevision } from './cad-plans';
-import { mapContours, validContours, type CadContour } from './cad-curves';
+import { CAD_PLAN_GEOMETRY_LIMITS, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { applyRadialPlan, prepareRadialPlan, prepareRadialPointerPreview, type RadialPlan } from './drawing-radial';
-import { isDrawingSkewMode } from './drawing-pick-skew';
-import { readSkewSelection, readSkewSelectionContours } from './drawing-skew';
+import { isDrawingSkewMode, readDrawingPickSelection } from './drawing-pick-skew';
+import { readSkewSelectionContours } from './drawing-skew';
 import { readDrawingRotationPivot, setDrawingRotationPivot } from './drawing-rotation-pivot';
 import { claimDrawingPointerGesture, isDrawingPointerGestureActive, suppressDrawingKeyRelease } from './drawing-pointer-gesture';
 
@@ -31,16 +31,14 @@ const normalizeDegrees = (angle: number) => ((angle + 180) % 360 + 360) % 360 - 
 const editable = (target: EventTarget | null) => target instanceof Element && !!target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
 const consume = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); (event as Event & { isKilled?: boolean }).isKilled = true; };
 function available(editor: Editor): boolean {
-  return isDrawingSkewMode(editor) && editor.isIn('select.idle') && !editor.getIsMenuOpen() && !readSkewSelection(editor).error;
+  return isDrawingSkewMode(editor) && editor.isIn('select.idle') && !editor.getIsMenuOpen() && !readDrawingPickSelection(editor).error;
 }
 function viewport(editor: Editor): string {
   const c = editor.getCamera(), b = editor.getViewportScreenBounds();
   return JSON.stringify([c.x, c.y, c.z, b.x, b.y, b.w, b.h]);
 }
 
-/** This path adds a custom center to the existing exact radial engine. The
- * stricter Pick curve guard also excludes form ancestors, clipping and paint
- * that cannot be previewed as ordinary editable curves. */
+/** Use the same rigid transform for native artwork and editable CAD curves. */
 export function rotateDrawingAroundPivot(editor: Editor, angle: number): boolean {
   const pivot = readDrawingRotationPivot(editor);
   if (!pivot?.custom || !available(editor) || isDrawingPointerGestureActive(editor) || !Number.isFinite(angle)) return false;
@@ -48,11 +46,23 @@ export function rotateDrawingAroundPivot(editor: Editor, angle: number): boolean
   if (Math.abs(normalized) < 1e-8) return true;
   try {
     const plan = prepareRadialPlan(editor, { center: pivot.point, angle: normalized, copies: 0, rotateCopies: true });
-    const applied = !readSkewSelection(editor).error && applyRadialPlan(editor, plan);
+    const applied = !readDrawingPickSelection(editor).error && applyRadialPlan(editor, plan);
     if (applied) setDrawingRotationPivot(editor, pivot.point);
     drawingRotationNotice(editor).set(applied ? 'rotated' : 'failed');
     return applied;
   } catch { drawingRotationNotice(editor).set('invalid'); return false; }
+}
+
+function rotationOutline(editor: Editor): CadContour[] {
+  try { return readSkewSelectionContours(editor); }
+  catch {
+    // Text, images and native artwork rotate intact. Preview the selection
+    // frame without substituting sampled paths for their stored geometry.
+    const bounds = readDrawingPickSelection(editor).bounds;
+    if (!bounds) return [];
+    const { x, y, w, h } = bounds;
+    return [{ closed: true, nodes: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }].map(nodeAt) }];
+  }
 }
 
 function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, target: Element): (() => void) | null {
@@ -64,7 +74,7 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
   const release = claimDrawingPointerGesture(editor, kind === 'pivot' ? 'pivot' : 'rotation', event.pointerId);
   if (!release) return null;
   const pointerId = event.pointerId, revision = cadRevision(editor), initialViewport = viewport(editor);
-  const source = kind === 'rotate' ? readSkewSelectionContours(editor) : [];
+  const source = kind === 'rotate' ? rotationOutline(editor) : [];
   const offset = { x: startPoint.x - pivot.point.x, y: startPoint.y - pivot.point.y };
   let last = { x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey };
   let closed = false, moved = false, frame = 0, plan: RadialPlan | null = null, total = 0;
@@ -106,7 +116,7 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
     plan = null;
     let error: DrawingRotationNotice = null;
     try {
-      if (!validCadPoint(point) || !validContours(result)) throw new Error('Invalid rotated geometry');
+      if (!validCadPoint(point) || !validContours(result, CAD_PLAN_GEOMETRY_LIMITS)) throw new Error('Invalid rotated geometry');
       if (moved && Math.abs(normalized) > 1e-8) plan = prepareRadialPointerPreview(editor, { center: pivot.point, angle: normalized, copies: 0, rotateCopies: true });
     } catch { error = 'invalid'; }
     drawingRotationPreview(editor).set({ kind, point: pivot.point, angle, source, result, error });
@@ -126,7 +136,7 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
     if (preview.error) { drawingRotationNotice(editor).set(preview.error); return; }
     if (kind === 'pivot') { drawingRotationNotice(editor).set(setDrawingRotationPivot(editor, preview.point) ? 'moved' : 'failed'); return; }
     if (!prepared) return;
-    const applied = !readSkewSelection(editor).error && applyRadialPlan(editor, prepared);
+    const applied = !readDrawingPickSelection(editor).error && applyRadialPlan(editor, prepared);
     if (applied) setDrawingRotationPivot(editor, pivot.point);
     drawingRotationNotice(editor).set(applied ? 'rotated' : 'failed');
   };
