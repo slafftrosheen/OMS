@@ -6,16 +6,15 @@
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import X from 'lucide-svelte/icons/x';
 
-/**
- * Attachment Gallery Component
- * Displays photo grid with lightbox and filtering
- */
-
+import { tick } from 'svelte';
+import { locale } from 'svelte-i18n';
 import { base } from '$app/paths';
 import FilePreview from '$lib/files/FilePreview.svelte';
 import { filePreviewKind } from '$lib/files/file-preview';
 import { modalDialog } from '$lib/ui/modal-dialog';
 import { notifications } from '$lib/notify/store';
+import { StationAttachmentPages, emptyGallery } from './attachment-pages';
+import { stationGalleryCopy } from './attachment-gallery-copy';
 
 interface Props {
   orderId: string;
@@ -23,130 +22,116 @@ interface Props {
   canDelete?: boolean;
 }
 
-let {
-  orderId,
-  station = null,
-  canDelete = false
-}: Props = $props();
-
-let attachments: any[] = $state([]);
-let loading = $state(true);
-let error: string | null = $state(null);
-let selectedFile: any | null = $state(null);
-const selectedIndex = $derived(attachments.findIndex(attachment => attachment.id === selectedFile?.id));
+let { orderId, station = null, canDelete = false }: Props = $props();
+const copy = $derived(stationGalleryCopy($locale));
+const typeFilters = ['all', 'photo', 'damage_report', 'quality_check', 'progress', 'rework_doc'] as const;
+let filterType = $state<(typeof typeFilters)[number]>('all');
 let deleting = $state<string[]>([]);
-let generation = 0;
-let filterType = $state('all');
-let pageChoice = $state({ scope: '', number: 1 });
-let scope = $derived(JSON.stringify([orderId, station, filterType]));
-let page = $derived(pageChoice.scope === scope ? pageChoice.number : 1);
-let pages = $state(1);
-let reload = $state(0);
-
-const typeFilters = [
-  { value: 'all', label: 'All' },
-  { value: 'photo', label: 'Photos' },
-  { value: 'damage_report', label: 'Damage Reports' },
-  { value: 'quality_check', label: 'Quality Checks' },
-  { value: 'progress', label: 'Progress' },
-  { value: 'rework_doc', label: 'Rework Docs' }
-];
+let grid: HTMLDivElement;
+let lightbox: HTMLDialogElement;
+let gallery: StationAttachmentPages | undefined;
+let view = $state.raw(emptyGallery());
+const selectedIndex = $derived(view.attachments.findIndex(row => row.id === view.selectedId));
+const selectedFile = $derived(view.attachments[selectedIndex]);
+const hasPrevious = $derived(selectedIndex > 0 || view.page > 1);
+const hasNext = $derived(selectedIndex < view.attachments.length - 1 || view.page < view.pages);
 
 $effect(() => {
-  const currentPage = page, currentScope = scope;
-  void reload;
-  const params = new URLSearchParams({ orderId, page: String(currentPage) });
+  const params = new URLSearchParams({ orderId });
   if (station) params.set('station', station);
   if (filterType !== 'all') params.set('type', filterType);
-  const controller = new AbortController(), token = ++generation;
-  selectedFile = null; attachments = []; error = null; loading = true;
-  void (async () => {
-    try {
-      const response = await fetch(`${base}/api/station-attachments?${params}`, { signal: controller.signal });
-      if (!response.ok) throw new Error('Failed to load attachments');
-      const result = await response.json();
-      if (token !== generation || controller.signal.aborted) return;
-      const lastPage = Math.max(1, Number(result.pagination?.pages) || 1);
-      if (currentPage > lastPage) { pageChoice = { scope: currentScope, number: lastPage }; return; }
-      pages = lastPage;
-      attachments = Array.isArray(result.data) ? result.data : [];
-    } catch (err) {
-      if (token === generation && !controller.signal.aborted) error = err instanceof Error ? err.message : 'Failed to load attachments';
-    } finally {
-      if (token === generation && !controller.signal.aborted) loading = false;
+  const current = gallery = new StationAttachmentPages(async (page, signal) => {
+    const query = new URLSearchParams(params);
+    query.set('page', String(page));
+    const response = await fetch(`${base}/api/station-attachments?${query}`, { cache: 'no-store', signal });
+    if (!response.ok) throw new Error('Station files unavailable');
+    const result = await response.json();
+    const pages = result.pagination?.pages ?? 1;
+    if (!Array.isArray(result.data) || !Number.isSafeInteger(pages) || pages < 0) {
+      throw new Error('Invalid attachment page');
     }
-  })();
-  return () => { controller.abort(); generation++; };
+    return { attachments: result.data, pages: Math.max(1, pages) };
+  }, next => { view = next; });
+  void current.refresh();
+  return () => { current.dispose(); gallery = undefined; };
 });
 
-function openLightbox(attachment: any) {
-  if (attachment.url) selectedFile = attachment;
+async function closeLightbox() {
+  const owner = gallery, id = view.selectedId;
+  owner?.close();
+  if (!id) return;
+  await tick();
+  if (gallery === owner && !view.selectedId) {
+    grid?.querySelector<HTMLButtonElement>(`[data-gallery-file="${CSS.escape(id)}"]`)?.focus();
+  }
 }
 
-function closeLightbox() {
-  selectedFile = null;
-}
-
-function previousFile() {
-  if (selectedIndex > 0) selectedFile = attachments[selectedIndex - 1];
-}
-function nextFile() {
-  if (selectedIndex >= 0 && selectedIndex < attachments.length - 1) selectedFile = attachments[selectedIndex + 1];
-}
 async function deleteAttachment(id: string) {
-  if (!canDelete || deleting.includes(id) || !confirm('Delete this attachment? This cannot be undone.')) return;
-  const token = generation;
+  if (!canDelete || deleting.includes(id) || !confirm(copy.confirmDelete)) return;
+  const parent = orderId;
   deleting = [...deleting, id];
   try {
     const response = await fetch(`${base}/api/station-attachments/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (!response.ok) throw new Error('Failed to delete attachment');
-    if (token !== generation) return;
-    attachments = attachments.filter(attachment => attachment.id !== id);
-    if (selectedFile?.id === id) closeLightbox();
-    reload++;
+    if (!response.ok) throw new Error('Delete failed');
+    if (parent === orderId) await gallery?.removed(id);
   } catch {
-    if (token === generation) notifications.error('Failed to delete attachment');
+    if (gallery && parent === orderId) notifications.error(copy.deleteFailed);
   } finally { deleting = deleting.filter(value => value !== id); }
 }
+
 function handleKeydown(event: KeyboardEvent) {
-  if (event.target instanceof Element && event.target.closest('.lightbox-file')) return;
-  if (event.key === 'ArrowLeft') { event.preventDefault(); previousFile(); }
-  else if (event.key === 'ArrowRight') { event.preventDefault(); nextFile(); }
+  if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+  const target = event.target;
+  // Keep navigation and editing inside embedded document controls local.
+  if (!(target instanceof Element) || target.closest('dialog') !== event.currentTarget ||
+      target.closest('input, textarea, select, audio, video, [contenteditable="true"], .lightbox-file button, .lightbox-file [role="slider"]')) return;
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  void gallery?.move(event.key === 'ArrowRight' ? 1 : -1);
+}
+
+function retryPreview() {
+  // The retry button disappears as soon as the request begins. Keep the
+  // keyboard inside the open viewer throughout the retry.
+  lightbox?.querySelector<HTMLButtonElement>('.lightbox-close')?.focus({ preventScroll: true });
+  void gallery?.retry();
 }
 </script>
 
 
 <div class="attachment-gallery">
   <div class="gallery-header">
-    <h3>Attachments</h3>
-    <div class="filter-tabs" role="group" aria-label="Attachment type">
+    <h3>{copy.heading}</h3>
+    <div class="filter-tabs" role="group" aria-label={copy.type}>
       {#each typeFilters as filter}
         <button
           class="filter-tab"
-          class:active={filterType === filter.value}
-          onclick={() => filterType = filter.value}
-          aria-pressed={filterType === filter.value}
+          class:active={filterType === filter}
+          onclick={() => filterType = filter}
+          aria-pressed={filterType === filter}
         >
-          {filter.label}
+          {copy[filter]}
         </button>
       {/each}
     </div>
   </div>
 
-  {#if loading}
-    <div class="loading" role="status">Loading attachments...</div>
-  {:else if error}
-    <div class="error" role="alert">{error}</div>
-  {:else if attachments.length === 0}
-    <div class="empty">No attachments found</div>
-  {:else}
-    <div class="gallery-grid" role="list">
-      {#each attachments as attachment (attachment.id)}
+  {#if view.error && !selectedFile}
+    <div class="error"><span role="alert">{copy.failed}</span> <button type="button" onclick={() => gallery?.retry()}>{copy.retry}</button></div>
+  {/if}
+  {#if view.loading && !selectedFile}
+    <div class="loading" role="status">{copy.loading}</div>
+  {/if}
+  {#if !view.attachments.length && !view.loading && !view.error}
+    <div class="empty">{copy.empty}</div>
+  {:else if view.attachments.length}
+    <div class="gallery-grid" role="list" aria-busy={view.loading} bind:this={grid}>
+      {#each view.attachments as attachment (attachment.id)}
         <div class="gallery-item" role="listitem">
           <button
             class="thumbnail"
-            onclick={() => openLightbox(attachment)} disabled={!attachment.url}
-            aria-label="View {attachment.file_name}"
+            data-gallery-file={attachment.id} onclick={() => gallery?.open(attachment.id)} disabled={!attachment.url}
+            aria-label={`${copy.view} ${attachment.file_name}`}
           >
             {#if filePreviewKind(attachment.file_name, attachment.file_type) === 'image' && attachment.url}
               <img 
@@ -172,7 +157,7 @@ function handleKeydown(event: KeyboardEvent) {
             <span class="item-filename" title={attachment.file_name}>{attachment.file_name}</span>
             <span class="item-station">{attachment.station}</span>
             <span class="item-date">
-              {new Date(attachment.uploaded_at).toLocaleDateString()}
+              {new Date(attachment.uploaded_at).toLocaleDateString($locale ?? undefined)}
             </span>
           </div>
 
@@ -181,7 +166,7 @@ function handleKeydown(event: KeyboardEvent) {
               class="delete-btn"
               onclick={() => deleteAttachment(attachment.id)}
               disabled={deleting.includes(attachment.id)}
-              aria-label="Delete attachment"
+              aria-label={`${copy.remove} · ${attachment.file_name}`}
             >
               <Trash2 size={16} />
             </button>
@@ -189,25 +174,25 @@ function handleKeydown(event: KeyboardEvent) {
         </div>
       {/each}
     </div>
-    {#if pages > 1}
-      <nav class="gallery-pages" aria-label="Attachment pages">
-        <button type="button" aria-label="Previous page" disabled={page <= 1}
-          onclick={() => pageChoice = { scope, number: page - 1 }}><ChevronLeft size={18} /></button>
-        <span>{page} / {pages}</span>
-        <button type="button" aria-label="Next page" disabled={page >= pages}
-          onclick={() => pageChoice = { scope, number: page + 1 }}><ChevronRight size={18} /></button>
+    {#if view.pages > 1}
+      <nav class="gallery-pages" aria-label={copy.pages}>
+        <button type="button" aria-label={copy.previousPage} disabled={view.page <= 1 || view.loading}
+          onclick={() => gallery?.move(-1)}><ChevronLeft size={18} /></button>
+        <span>{view.page} / {view.pages}</span>
+        <button type="button" aria-label={copy.nextPage} disabled={view.page >= view.pages || view.loading}
+          onclick={() => gallery?.move(1)}><ChevronRight size={18} /></button>
       </nav>
     {/if}
   {/if}
 </div>
 
 {#if selectedFile}
-  <dialog class="lightbox" aria-label={selectedFile.file_name || 'Attachment preview'}
+  <dialog class="lightbox" bind:this={lightbox} aria-label={selectedFile.file_name || copy.view}
     use:modalDialog={{ onClose: closeLightbox }} onkeydown={handleKeydown}>
     <div class="lightbox-content">
       <div class="lightbox-header">
-        <strong class="lightbox-filename">{selectedFile.file_name}</strong>
-        <button class="lightbox-close" onclick={closeLightbox} aria-label="Close">
+        <strong class="lightbox-filename" aria-live="polite" aria-atomic="true">{selectedFile.file_name}</strong>
+        <button class="lightbox-close" onclick={closeLightbox} aria-label={copy.close}>
           <X size={24} />
         </button>
       </div>
@@ -215,9 +200,9 @@ function handleKeydown(event: KeyboardEvent) {
       <div class="lightbox-viewer">
         <button
           class="lightbox-nav"
-          onclick={previousFile}
-          disabled={selectedIndex === 0}
-          aria-label="Previous attachment"
+          onclick={() => gallery?.move(-1)}
+          aria-disabled={!hasPrevious || view.loading}
+          aria-label={copy.previous}
         >
           <ChevronLeft size={32} />
         </button>
@@ -231,14 +216,18 @@ function handleKeydown(event: KeyboardEvent) {
 
         <button
           class="lightbox-nav"
-          onclick={nextFile}
-          disabled={selectedIndex === attachments.length - 1}
-          aria-label="Next attachment"
+          onclick={() => gallery?.move(1)}
+          aria-disabled={!hasNext || view.loading}
+          aria-label={copy.next}
         >
           <ChevronRight size={32} />
         </button>
       </div>
 
+      {#if view.loading}<div role="status">{copy.loading}</div>{/if}
+      {#if view.error}
+        <div><span role="alert">{copy.failed}</span> <button type="button" onclick={retryPreview}>{copy.retry}</button></div>
+      {/if}
       <div class="lightbox-info">
         {#if selectedFile.caption}
           <h4>{selectedFile.caption}</h4>
@@ -253,7 +242,7 @@ function handleKeydown(event: KeyboardEvent) {
             <span>{selectedFile.uploaded_by_user.display_name || selectedFile.uploaded_by_user.username}</span>
             <span>•</span>
           {/if}
-          <span>{new Date(selectedFile.uploaded_at).toLocaleString()}</span>
+          <span>{new Date(selectedFile.uploaded_at).toLocaleString($locale ?? undefined)}</span>
         </div>
         <a 
           href={selectedFile.url + '?download=1'} 
@@ -261,7 +250,7 @@ function handleKeydown(event: KeyboardEvent) {
           class="download-link"
         >
           <Download size={16} />
-          Download
+          {copy.download}
         </a>
       </div>
     </div>
@@ -484,11 +473,11 @@ function handleKeydown(event: KeyboardEvent) {
     transition: background 0.2s;
   }
 
-  .lightbox-nav:hover:not(:disabled) {
+  .lightbox-nav:hover:not([aria-disabled="true"]) {
     background: color-mix(in oklab, var(--bg-0) 2%, transparent);
   }
 
-  .lightbox-nav:disabled {
+  .lightbox-nav[aria-disabled="true"] {
     opacity: 0.3;
     cursor: not-allowed;
   }

@@ -17,6 +17,10 @@ describe('file previews', () => {
       ['art.CDR', 'application/octet-stream', 'cdr'], ['asset', 'application/vnd.corel-draw', 'cdr'],
       ['document.ps', 'application/postscript', 'other'], ['document.cdr', 'text/html', 'other'],
       ['production.csv', 'application/octet-stream', 'text'], ['notes.txt', 'text/plain', 'text'],
+      ['estimate.XLSX', 'application/zip', 'xlsx'], ['brief.docx', null, 'docx'],
+      ['result', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+      ['result', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
+      ['invalid.docx', 'text/html', 'other'], ['archive.zip', 'application/zip', 'other'],
       ['notes.tsv', 'text/tab-separated-values', 'text'], ['download', 'text/csv', 'text'],
       ['page.html', 'text/plain', 'other'], ['art.svg', 'text/csv', 'other'], ['a.csv', 'text/html', 'other'],
       ['photo.PNG', 'text/html', 'other'], ['x.constructor', null, 'other']

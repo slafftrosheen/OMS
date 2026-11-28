@@ -124,7 +124,8 @@ export function readSvgGradient(input: GradientInput): SvgGradientFill | null {
     if (stops.at(-1)!.offset < 1) stops.push({ ...stops.at(-1)!, offset: 1 });
     const gradient: VectorGradient = { type: radial ? 'radial' : 'linear', matrix: m, start, end, r0, r1, stops };
     return validAppearance({ gradient }) ? { ink: 'none', a: opacity, gradient } : null;
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === 'limit') throw error;
     return null;
   }
 }

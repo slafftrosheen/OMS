@@ -47,6 +47,15 @@
           <p role="alert">{labels.failed}</p>
           {#if download}<a href={download} download={name}>{labels.download}</a>{/if}
         {/await}
+      {:else if kind === 'xlsx' || kind === 'docx'}
+        {#await import('./OfficeFilePreview.svelte')}
+          <p role="status">{labels.loading}</p>
+        {:then viewer}
+          <viewer.default source={file || source} {kind} {name} {download} />
+        {:catch}
+          <p role="alert">{labels.failed}</p>
+          {#if download}<a href={download} download={name}>{labels.download}</a>{/if}
+        {/await}
       {:else if kind === 'text'}
         {#await import('./TextFilePreview.svelte')}
           <p role="status">{labels.loading}</p>

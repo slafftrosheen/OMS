@@ -54,18 +54,18 @@ export async function readPreviewBlob(source: File | string, limit: number, sign
 
 export interface PreviewSlices {
   size: number;
-  read(start: number, end: number): Promise<Blob>;
+  read(start: number, end: number, owner?: AbortSignal): Promise<Blob>;
 }
 
-/** Modern CDRs keep their preview in the package directory. Reading just the
- * prefix, tail and PNG avoids transferring every page of the drawing. */
+/** Read selected archive members from local files or remote ranges. Origins
+ * that return a full response are subject to a separate download limit. */
 export async function previewSlices(source: File | string, fallbackLimit: number, signal: AbortSignal): Promise<PreviewSlices> {
   const local = (blob: Blob): PreviewSlices => ({
-    size: blob.size, async read(start, end) { signal.throwIfAborted(); return blob.slice(start, end); }
+    size: blob.size, async read(start, end, owner) { signal.throwIfAborted(); owner?.throwIfAborted(); return blob.slice(start, end); }
   });
   signal.throwIfAborted();
   if (typeof source !== 'string') return local(source);
-  const request = (start: number, end: number) => previewRequest(source, signal, true, { Range: `bytes=${start}-${end - 1}` });
+  const request = (start: number, end: number, owner = signal) => previewRequest(source, owner, true, { Range: `bytes=${start}-${end - 1}` });
   const initial = await request(0, 4);
   if (initial.status !== 206) return local(await boundedBlob(initial, fallbackLimit, signal));
   const match = /^bytes 0-([0-3])\/(\d+)$/i.exec(initial.headers.get('Content-Range') || '');
@@ -77,15 +77,16 @@ export async function previewSlices(source: File | string, fallbackLimit: number
   if (prefix.size !== Math.min(4, size)) throw new Error('source');
   return {
     size,
-    async read(start, end) {
-      signal.throwIfAborted();
+    async read(start, end, owner) {
+      const active = owner && owner !== signal ? AbortSignal.any([signal, owner]) : signal;
+      active.throwIfAborted();
       if (start < 0 || end < start || end > size) throw new Error('source');
       if (end <= prefix.size) return prefix.slice(start, end);
-      const response = await request(start, end);
+      const response = await request(start, end, active);
       if (response.status !== 206 || response.headers.get('Content-Range')?.toLowerCase() !== `bytes ${start}-${end - 1}/${size}`) {
         await response.body?.cancel(); throw new Error('source');
       }
-      const result = await boundedBlob(response, end - start, signal);
+      const result = await boundedBlob(response, end - start, active);
       if (result.size !== end - start) throw new Error('source');
       return result;
     }

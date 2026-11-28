@@ -3,7 +3,8 @@ import { readPreviewBlob } from '../files/preview-source';
 
 export const DXF_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
 export interface DxfPreviewData {
-  paths: string[];
+  paths: { d: string; fill: string; stroke: string; fillRule: 'evenodd' | 'nonzero' }[];
+  substitutedFont: boolean;
   viewBox: string;
   width: number;
   height: number;
@@ -25,11 +26,38 @@ export async function loadDxfPreview(source: File | string, signal: AbortSignal,
     import('$lib/components/canvas/cad-curves'), import('$lib/components/canvas/cad-dxf-decode')
   ]);
   signal.throwIfAborted();
-  const plan = readCadDxf(DEFAULT_CAD_SETTINGS, decodeDxf(bytes), { keepCoordinates: true });
+  const text = decodeDxf(bytes);
+  // Only drawings with lettering need the same fallback font as editable imports.
+  const hasText = /(?:^|[\r\n])[ \t]*0[ \t]*(?:\r\n|\n|\r)[ \t]*(?:TEXT|MTEXT|ATTRIB|ATTDEF)[ \t]*(?=[\r\n]|$)/i.test(text);
+  let font;
+  if (hasText) {
+    const { getCadFont } = await import('$lib/components/canvas/cad-text');
+    font = await getCadFont('sans').catch(() => undefined);
+    signal.throwIfAborted();
+  }
+  const plan = readCadDxf(DEFAULT_CAD_SETTINGS, text, { keepCoordinates: true, font });
   if (!plan.contours.length) throw new Error('unsupported');
   const bounds = curveBounds(plan.contours), padding = Math.max(bounds.w, bounds.h, 1) * 0.04;
+  const paths: DxfPreviewData['paths'] = [];
+  let firstContour = 0;
+  for (const shape of plan.shapes) {
+    // The reader emits contours in entity order. Béziers may have several
+    // contours (hatch islands and glyph counters). Analytic arcs have one.
+    const count = Array.isArray(shape.props.contours) ? shape.props.contours.length : 1;
+    const d = curvePathData(plan.contours.slice(firstContour, firstContour + count));
+    firstContour += count;
+    const paint = shape.meta?.omsVectorPaint;
+    const stroke = paint?.stroke ?? '#000000', fill = paint?.fill ?? 'none';
+    const previous = paths.at(-1);
+    if (fill === 'none' && previous?.fill === 'none' && previous.stroke === stroke) {
+      previous.d += ' ' + d;
+    } else {
+      paths.push({ d, fill, stroke, fillRule: shape.props.fillRule === 'nonzero' ? 'nonzero' : 'evenodd' });
+    }
+  }
   return {
-    paths: plan.contours.map(contour => curvePathData([contour])),
+    paths,
+    substitutedFont: plan.warnings.includes('import-font-substitution'),
     viewBox: `${bounds.x - padding} ${bounds.y - padding} ${Math.max(bounds.w, padding) + 2 * padding} ${Math.max(bounds.h, padding) + 2 * padding}`,
     width: plan.widthMm, height: plan.heightMm, unit: plan.sourceUnit,
     omitted: plan.omitted

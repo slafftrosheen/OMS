@@ -1,6 +1,51 @@
 type Declaration = { name: string; value: string; important: boolean };
-type Rule = { declarations: Declaration[]; weight: number; order: number; tag?: string };
+type Compound = { tag?: string; keys: string[] };
+type Selector = { chains: Compound[][]; key: string; weight: number };
+type Rule = Selector & { declarations: Declaration[]; order: number };
 type Winner = Declaration & { weight: number; order: number };
+type ReadProperty = (name: string) => string | undefined;
+
+// A base larger than the maximum number of selector components preserves CSS
+// specificity ordering, even for many classes competing with a single ID.
+const specificityBase = 65;
+const identifier = /(?:--|-[a-zA-Z_]|[a-zA-Z_])[\w-]*/y;
+
+function parseSelector(source: string): Selector | null {
+  const chains: Compound[][] = [];
+  let key = '*', weight = 0, components = 0;
+  const normalized = source.trim().replace(/\s+/g, ' ').replace(/ ?> ?/g, '>');
+  for (const sequence of normalized.split(' ')) {
+    const chain: Compound[] = [];
+    for (const part of sequence.split('>')) {
+      if (!part) return null;
+      if (++components >= specificityBase) throw new Error('limit');
+      let pos = 0, tag: string | undefined;
+      if (part[0] === '*') pos++;
+      else if (part[0] !== '.' && part[0] !== '#') {
+        identifier.lastIndex = 0;
+        tag = identifier.exec(part)?.[0];
+        if (!tag) return null;
+        pos = tag.length; weight++;
+      }
+      const keys: string[] = [];
+      while (pos < part.length) {
+        const prefix = part[pos++];
+        if (prefix !== '.' && prefix !== '#') return null;
+        identifier.lastIndex = pos;
+        const value = identifier.exec(part)?.[0];
+        if (!value) return null;
+        if (++components >= specificityBase) throw new Error('limit');
+        keys.push(prefix + value);
+        weight += prefix === '#' ? specificityBase ** 2 : specificityBase;
+        pos += value.length;
+      }
+      key = keys.find(k => k[0] === '#') ?? keys[0] ?? tag ?? '*';
+      chain.push({ tag, keys });
+    }
+    chains.push(chain.reverse());
+  }
+  return { chains: chains.reverse(), key, weight };
+}
 
 // Presentation properties consumed by the numeric import pipeline. Imported
 // CSS is never attached to a document or passed to a browser style resolver.
@@ -58,8 +103,35 @@ function apply(target: Map<string, Winner>, entries: Declaration[], weight: numb
 }
 
 export function svgStyleReader(root: Element, warnings: Set<string>) {
-  const indexed = new Map<string, Rule[]>(), cache = new WeakMap<Element, (name: string) => string | undefined>();
+  const indexed = new Map<string, Rule[]>(), scopes = new WeakMap<Element, WeakMap<Element, ReadProperty>>();
   let order = 0, work = 0, cssBytes = 0;
+  function charge(cost: number) {
+    if ((work += cost) > 1_000_000) throw new Error('limit');
+  }
+  function matches(rule: Rule, element: Element, scope: Element): boolean {
+    let candidate: Element | null = element;
+    // Match each chain of direct children at the nearest possible ancestor.
+    // Once a complete chain matches, all higher ancestors remain available.
+    for (const [index, chain] of rule.chains.entries()) {
+      for (;;) {
+        if (!candidate) return false;
+        let node: Element | null = candidate, matched = true;
+        for (const { tag, keys } of chain) {
+          charge(1 + keys.length);
+          const current: Element | null = node;
+          if (!current || tag && current.localName !== tag ||
+              !keys.every(key => key[0] === '#' ? current.id === key.slice(1) : current.classList.contains(key.slice(1)))) {
+            matched = false; break;
+          }
+          node = current === scope ? null : current.parentElement;
+        }
+        if (matched) { candidate = node; break; }
+        if (index === 0 || candidate === scope) return false;
+        candidate = candidate.parentElement;
+      }
+    }
+    return true;
+  }
   for (const element of root.getElementsByTagNameNS(root.namespaceURI, 'style')) {
     const media = element.getAttribute('media')?.trim().toLowerCase();
     const type = element.getAttribute('type')?.trim().toLowerCase();
@@ -84,19 +156,19 @@ export function svgStyleReader(root: Element, warnings: Set<string>) {
       if (selector.startsWith('@')) { warnings.add('svg-style'); continue; }
       const entries = declarations(css.slice(body, pos), warnings);
       for (const part of selector.split(',')) {
-        const simple = /^(\*|[A-Za-z][\w-]*)?([.#][\w-]+)?$/.exec(part.trim());
-        if (!simple || !simple[0]) { warnings.add('svg-style'); continue; }
-        const tag = simple[1] === '*' ? undefined : simple[1], key = simple[2] ?? tag ?? '*';
-        const weight = (tag ? 1 : 0) + (simple[2]?.startsWith('#') ? 100 : simple[2] ? 10 : 0);
-        const bucket = indexed.get(key) ?? [];
-        bucket.push({ declarations: entries, tag, weight, order: ++order });
-        indexed.set(key, bucket);
+        const compiled = parseSelector(part);
+        if (!compiled) { warnings.add('svg-style'); continue; }
+        const bucket = indexed.get(compiled.key) ?? [];
+        bucket.push({ ...compiled, declarations: entries, order: ++order });
+        indexed.set(compiled.key, bucket);
         if (order > 8192) throw new Error('limit');
       }
     }
     if (depth || css.slice(start).trim()) warnings.add('svg-style');
   }
-  return (element: Element) => {
+  return (element: Element, scope = root) => {
+    let cache = scopes.get(scope);
+    if (!cache) { cache = new WeakMap(); scopes.set(scope, cache); }
     const previous = cache.get(element);
     if (previous) return previous;
     const values = new Map<string, Winner>();
@@ -105,12 +177,14 @@ export function svgStyleReader(root: Element, warnings: Set<string>) {
       if (element.id) keys.push('#' + element.id);
       for (const name of element.classList) keys.push('.' + name);
       for (const key of keys) for (const rule of indexed.get(key) ?? []) {
-        if ((work += 1 + rule.declarations.length) > 1_000_000) throw new Error('limit');
-        if (!rule.tag || rule.tag === element.localName) apply(values, rule.declarations, rule.weight, rule.order);
+        if (matches(rule, element, scope)) {
+          charge(rule.declarations.length);
+          apply(values, rule.declarations, rule.weight, rule.order);
+        }
       }
     }
     const inline = element.getAttribute('style');
-    if (inline) apply(values, declarations(inline), 1000, order + 1);
+    if (inline) apply(values, declarations(inline), specificityBase ** 3, order + 1);
     const read = (name: string) => values.get(name)?.value ?? element.getAttribute(name)?.trim();
     cache.set(element, read);
     return read;

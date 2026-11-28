@@ -21,6 +21,7 @@ type ImportClip = {
   viewport?: SvgViewportSize & { inverse: VectorMatrix };
 };
 type VisitState = {
+  scope: Element;
   transform: VectorMatrix;
   styles: Style;
   clips: ImportClip[];
@@ -189,27 +190,27 @@ export function readVectorSvg(source: string) {
 
   // Object-bounding-box clips use geometry in the owner's coordinate system.
   // Invisible and unpainted group members contribute, strokes and clips do not.
-  function groupBounds(owner: Element, viewport: SvgViewportSize, transform: VectorMatrix): Bounds | null {
+  function groupBounds(owner: Element, viewport: SvgViewportSize, transform: VectorMatrix, scope: Element): Bounds | null {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const references = new Set<Element>();
-    function measure(child: Element, parent: VectorMatrix, depth: number): boolean {
+    function measure(child: Element, parent: VectorMatrix, depth: number, scope: Element): boolean {
       if (++visited > MAX_EXPANDED_ELEMENTS || depth > 64) throw new Error('limit');
       const tag = child.localName;
       if (passive.has(tag) || tag === 'style' || tag === 'symbol') return true;
       countAttributes(child);
-      const attr = styleReader(child);
+      const attr = styleReader(child, scope);
       if (attr('display') === 'none') return true;
       if (child.namespaceURI !== root.namespaceURI) return false;
       const m = multiplyMatrix(parent, svgTransform(attr('transform') ?? null));
       if (tag === 'g') {
-        for (const member of child.children) if (!measure(member, m, depth + 1)) return false;
+        for (const member of child.children) if (!measure(member, m, depth + 1, scope)) return false;
         return true;
       }
       if (tag === 'use') {
         const target = localTarget(svgLocalFragment(svgHref(child)));
         if (!target || target.localName === 'symbol' || references.has(target)) return false;
         references.add(target);
-        const measured = measure(target, multiplyMatrix(m, useTranslation(attr, viewport)), depth + 1);
+        const measured = measure(target, multiplyMatrix(m, useTranslation(attr, viewport)), depth + 1, target);
         references.delete(target);
         return measured;
       }
@@ -223,9 +224,9 @@ export function readVectorSvg(source: string) {
     }
     if (owner.localName === 'use') {
       const target = localTarget(svgLocalFragment(svgHref(owner)));
-      if (!target || target.localName === 'symbol' || !measure(target, SVG_IDENTITY, 1)) return null;
+      if (!target || target.localName === 'symbol' || !measure(target, SVG_IDENTITY, 1, target)) return null;
     } else {
-      for (const child of owner.children) if (!measure(child, SVG_IDENTITY, 1)) return null;
+      for (const child of owner.children) if (!measure(child, SVG_IDENTITY, 1, scope)) return null;
     }
     return Number.isFinite(left) ? { x: left, y: top, w: right - left, h: bottom - top } : null;
   }
@@ -261,7 +262,8 @@ export function readVectorSvg(source: string) {
       if (!shape || !SVG_SHAPES.has(shape.localName)) return null;
       countAttributes(child);
       if (isUse) countAttributes(shape);
-      const style = styleReader(shape), visibility = style('visibility') ?? childStyle('visibility') ?? clipStyle('visibility');
+      const style = isUse ? styleReader(shape, shape) : childStyle;
+      const visibility = style('visibility') ?? childStyle('visibility') ?? clipStyle('visibility');
       if (style('display') === 'none' || visibility === 'hidden' || visibility === 'collapse') continue;
       if (style('clip-path') && style('clip-path') !== 'none') return null;
       let m = base;
@@ -301,7 +303,7 @@ export function readVectorSvg(source: string) {
       return;
     }
     countAttributes(element);
-    const attr = styleReader(element);
+    const attr = styleReader(element, state.scope);
     if (tag !== 'symbol' && attr('display') === 'none') return;
     const resolved = { ...state.styles };
     for (const key of inherited) {
@@ -334,7 +336,7 @@ export function readVectorSvg(source: string) {
       const clipPath = attr('clip-path');
       if (clipPath && clipPath !== 'none') {
         const next = clip(clipPath, transform, viewport, () => {
-          if (!SVG_SHAPES.has(tag)) return groupBounds(element, viewport, transform);
+          if (!SVG_SHAPES.has(tag)) return groupBounds(element, viewport, transform, state.scope);
           local = svgContours(element, transform, viewport, warnings);
           return local.length ? curveBounds(local) : null;
         });
@@ -342,7 +344,7 @@ export function readVectorSvg(source: string) {
         clips = addClip(clips, { clip: next });
       }
       if (tag === 'use' || containers.has(tag)) {
-        const next = { transform, viewport, styles: resolved, clips, opacity }, first = paths.length;
+        const next = { scope: state.scope, transform, viewport, styles: resolved, clips, opacity }, first = paths.length;
         if (tag === 'use') {
           const target = localTarget(svgLocalFragment(svgHref(element)));
           if (!target || !supportedGraphics(target.localName) || expanding.has(target) || target.contains(element)) {
@@ -350,7 +352,8 @@ export function readVectorSvg(source: string) {
             return;
           }
           expanding.add(target);
-          try { visit(target, next, depth + 1, { width: attr('width'), height: attr('height') }); }
+          // CSS ancestor selectors cannot cross the root of a use shadow tree.
+          try { visit(target, { ...next, scope: target }, depth + 1, { width: attr('width'), height: attr('height') }); }
           finally { expanding.delete(target); }
         } else {
           for (const child of element.children) visit(child, next, depth + 1);
@@ -409,6 +412,6 @@ export function readVectorSvg(source: string) {
       warnings.add('svg-geometry');
     }
   }
-  visit(root, { transform: matrix, viewport: userViewport, styles: {}, clips: [viewportCrop(width, height)], opacity: 1 }, 0);
+  visit(root, { scope: root, transform: matrix, viewport: userViewport, styles: {}, clips: [viewportCrop(width, height)], opacity: 1 }, 0);
   return { document: { paths, width, height, warnings: [...warnings] } satisfies VectorDocument, widthMm: width * SVG_MM_PER_PIXEL };
 }

@@ -66,6 +66,59 @@ describe('editable SVG exchange', () => {
     assert.throws(() => load('', undefined, '<!DOCTYPE svg [<!ENTITY ink "BLACK">]>'), /svg-format/);
   });
 
+  it('resolves layer-specific inks and hides only guides belonging to that layer', () => {
+    const { document } = load(`<style>
+      .plate {fill:#888} #job > g.layer .plate.cut {fill:#ed1472}
+      #job > .layer .guide {display:none} .registration > .frame .cut {stroke:#176299}
+      #job > .layer > .plate {fill:#129655} .plate:hover {fill:#ff0000}
+    </style><g id="job"><g class="layer registration">
+      <rect class="plate" width="3" height="3"/><rect class="guide" width="4" height="4"/>
+      <g class="frame"><g class="frame"><rect class="plate cut" width="5" height="5"/></g></g>
+    </g><g><g class="layer"><rect class="plate cut" width="7" height="7"/></g></g></g>
+    <rect class="guide" width="8" height="8" fill="#777"/>`);
+    assert.deepEqual(document.paths.map(p => p.paint.fill), ['#129655', '#ed1472', '#888888', '#777777']);
+    assert.equal(document.paths[1].paint.stroke, '#176299');
+    assert.deepEqual(document.warnings, ['svg-style']);
+  });
+
+  it('compares specificity by ID, class and type counts, with inline styles above all selectors', () => {
+    const { document } = load(`<style>#art {fill:#efa600}
+      ${'.ink'.repeat(12)} {fill:#12afff}
+      #page #art#art#art#art#art#art#art#art#art#art {stroke:#333}
+      .ink.ink {stroke-width:3} .ink.ink {stroke-width:2}
+    </style><g id="page"><rect id="art" class="ink" style="stroke:#456" width="4" height="4"/></g>`);
+    assert.deepEqual(document.warnings, []);
+    assert.equal(document.paths[0].paint.fill, '#efa600');
+    assert.equal(document.paths[0].paint.stroke, '#445566');
+    near(document.paths[0].paint.strokeWidth, 2 * 96 / 25.4);
+    assert.throws(() => load(`<style>${'.ink'.repeat(65)} {fill:#fff}</style>`), /limit/);
+  });
+
+  it('keeps selector ancestry within each use instance and resolves paint servers in their definition tree', () => {
+    const { document } = load(`<style>
+      #job .face {fill:#800000} #parts .face {stroke:#000088}
+      #stamp > .mark {fill:#00aa00} #job stop.ink {stop-color:#c0a126}
+    </style><g id="job"><g id="stamp">
+      <rect class="face" width="5" height="5"/><rect class="mark" width="4" height="4"/>
+      <defs><linearGradient id="g"><stop class="ink"/><stop offset="1" class="ink"/></linearGradient></defs>
+      <rect width="3" height="3" fill="url(#g)"/>
+    </g></g><g id="parts"><use href="#stamp" fill="#347890"/></g>`);
+    assert.deepEqual(document.warnings, []);
+    assert.equal(document.paths[0].paint.fill, '#800000');
+    assert.equal(document.paths[3].paint.fill, '#347890');
+    assert.equal(document.paths[3].paint.stroke, 'none');
+    assert.equal(document.paths[4].paint.fill, '#00aa00');
+    assert.deepEqual(document.paths[5].paint.gradient!.stops.map(s => s.color), ['#c0a126', '#c0a126']);
+  });
+
+  it('enforces the selector work limit inside referenced paint servers', () => {
+    const css = '.other-layer stop {stop-color:#111}'.repeat(1100);
+    const stops = '<stop offset="0.5"/>'.repeat(40);
+    assert.throws(() => load(`<style>${css}</style><defs>${'<g>'.repeat(30)}
+      <linearGradient id="ink">${stops}</linearGradient>${'</g>'.repeat(30)}</defs>
+      <rect width="4" height="4" fill="url(#ink)"/>`), /limit/);
+  });
+
   it('preserves physical size, inherited style, exact Bézier controls and even-odd holes at 1:1', () => {
     const result = load('<g transform="translate(10 5)" fill="#146258" fill-rule="evenodd"><path d="M0 0C2 0 8 0 10 0L10 10H0Z M2 2h6v6h-6z"/></g>');
     const [path] = result.document.paths;

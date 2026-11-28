@@ -1,15 +1,17 @@
-export type FilePreviewKind = 'image' | 'pdf' | 'dxf' | 'eps' | 'cdr' | 'text' | 'audio' | 'video' | 'other';
+export type FilePreviewKind = 'image' | 'pdf' | 'dxf' | 'eps' | 'cdr' | 'text' | 'xlsx' | 'docx' | 'audio' | 'video' | 'other';
 
 const extensions: Record<string, FilePreviewKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', jfif: 'image', gif: 'image', webp: 'image',
   avif: 'image', svg: 'image', bmp: 'image', ico: 'image', apng: 'image',
-  pdf: 'pdf', dxf: 'dxf', eps: 'eps', cdr: 'cdr', txt: 'text', csv: 'text', tsv: 'text',
+  pdf: 'pdf', dxf: 'dxf', eps: 'eps', cdr: 'cdr', txt: 'text', csv: 'text', tsv: 'text', xlsx: 'xlsx', docx: 'docx',
   mp3: 'audio', wav: 'audio', m4a: 'audio', aac: 'audio', oga: 'audio', ogg: 'audio', flac: 'audio', opus: 'audio',
   mp4: 'video', m4v: 'video', webm: 'video', ogv: 'video', mov: 'video'
 };
 
 export function filePreviewKind(name?: string | null, mime?: string | null): FilePreviewKind {
   const type = mime?.split(';')[0].trim().toLowerCase();
+  if (type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'xlsx';
+  if (type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
   if (type === 'application/pdf' || type === 'application/x-pdf') return 'pdf';
   if (/^(?:application\/(?:vnd\.corel-draw|(?:x-)?coreldraw)|image\/x-coreldraw)$/.test(type ?? '')) return 'cdr';
   if (/^(?:application|image)\/(?:x-)?eps$/.test(type ?? '') ||
@@ -21,6 +23,7 @@ export function filePreviewKind(name?: string | null, mime?: string | null): Fil
   // Some CAD producers use text/plain for ASCII DXF. Prefer explicit non-generic
   // media types for all other files, including an error page named drawing.pdf.
   const ext = (name ?? '').trim().toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  if (type === 'application/zip' && (ext === 'xlsx' || ext === 'docx')) return ext;
   if (type === 'text/plain' && ext === 'dxf') return 'dxf';
   if (['text/plain', 'text/csv', 'application/csv', 'text/tab-separated-values'].includes(type ?? '')) {
     return !ext || extensions[ext] === 'text' ? 'text' : 'other';
