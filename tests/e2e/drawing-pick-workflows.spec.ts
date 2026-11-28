@@ -31,7 +31,12 @@ for (const mode of ['idea', 'order']) {
     const drop = await screenPoint(page, target);
     await page.mouse.move(corner.x, corner.y); await page.mouse.down();
     await page.mouse.move(corner.x + 40, corner.y + 19, { steps: 5 });
+    if (mode === 'order') {
+      await page.keyboard.down('Alt');
+      await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 1);
+    }
     await page.mouse.down({ button: 'right' });
+    if (mode === 'order') await page.keyboard.up('Alt');
     await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 1);
     await page.mouse.move(drop.x + 2, drop.y + 2, { steps: 8 });
     await page.waitForTimeout(200);

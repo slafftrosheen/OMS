@@ -1,4 +1,4 @@
-import { getPointerInfo, type Editor } from '@tldraw/tldraw';
+import { getPointerInfo, type Editor, type StateNode } from '@tldraw/tldraw';
 import { canDuplicateMovingSelection } from './drawing-duplicate';
 
 /** Right-click during a mouse move keeps the original and drops a single copy.
@@ -6,7 +6,7 @@ import { canDuplicateMovingSelection } from './drawing-duplicate';
  * links, Escape, Undo and the next Ctrl+D all follow the same copy. */
 export function installDrawingPickDragCopy(editor: Editor): () => void {
   const container = editor.getContainer(), win = container.ownerDocument.defaultView;
-  const translating = editor.getStateDescendant('select.translating');
+  const translating = editor.getStateDescendant('select.translating') as (StateNode & { isCloning?: boolean }) | undefined;
   if (!win || !translating?.onKeyDown) return () => {};
   let pointerId: number | null = null;
   let copying = false, leftReleased = false, suppressMenu = false;
@@ -48,6 +48,12 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
         editor.getCurrentToolId() === 'select' && !editor.getIsMenuOpen()) {
       suppressMenu = true;
       event.stopPropagation();
+      // A physical Alt-drag may already own the copy. Latching it must also
+      // work when that copy just filled the document's available capacity.
+      if (translating.isCloning) {
+        copying = true;
+        return;
+      }
       if (!canDuplicateMovingSelection(editor)) {
         editor.cancel();
         return;
