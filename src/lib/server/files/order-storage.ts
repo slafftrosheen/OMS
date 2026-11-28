@@ -1,5 +1,5 @@
 import { drawingFileKind } from '$lib/components/canvas/drawing-file-types';
-import { MAX_ORDER_FILE_BYTES } from '$lib/order/file-limits';
+import { MAX_ORDER_FILE_BYTES, ORDER_FILE_MIME } from '$lib/order/file-limits';
 
 export { MAX_ORDER_FILE_BYTES } from '$lib/order/file-limits';
 
@@ -9,19 +9,12 @@ export { MAX_ORDER_FILE_BYTES } from '$lib/order/file-limits';
  */
 export const ORDER_FILE_BUCKET = 'files';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MIME: Record<string,string> = {
- pdf:'application/pdf', eps:'application/postscript', svg:'image/svg+xml', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg',
- gif:'image/gif', webp:'image/webp', dxf:'application/dxf',
- cdr:'application/octet-stream', zip:'application/zip',
- docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
- xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
- txt:'text/plain'
-};
-const ALLOWED = new Set(Object.values(MIME));
+const MIME = ORDER_FILE_MIME;
 export function normalizeOrderFile(file: Pick<File,'name'|'type'|'size'>) {
-  const ext=file.name.split('.').pop()?.toLowerCase() ?? '';
+  const dot=file.name.lastIndexOf('.');
+  const ext=dot < 0 ? '' : file.name.slice(dot+1).toLowerCase();
   const expected=MIME[ext];
-  const declared=file.type.toLowerCase();
+  const declared=file.type.split(';')[0].trim().toLowerCase();
   if (!expected || !file.name.trim()) throw new Error('Unsupported file type');
   if (declared && declared !== 'application/octet-stream' && declared !== expected &&
       drawingFileKind({ name: '', type: declared }) !== ext) {
@@ -61,16 +54,21 @@ export function orderFileBucket(row: {metadata?:Record<string,unknown> | null}) 
   return row.metadata?.storage_bucket === ORDER_FILE_BUCKET ? ORDER_FILE_BUCKET : 'legacy';
 }
 
+export function orderStorageLocation(row: Record<string, any>) {
+  const bucket = orderFileBucket(row);
+  const key = typeof row.metadata?.storage_key === 'string' && row.metadata.storage_key
+    ? row.metadata.storage_key : row.filepath;
+  if (typeof key !== 'string' || !key.startsWith('orders/')) throw new Error('Invalid file path');
+  return { bucket, key };
+}
+
 /** Existing metadata may refer to the retired legacy order-files bucket
  * (or local StorageService fallback). Never rewrite old paths in place.
  * Use request-scoped authenticated Storage for all new and legacy Supabase
  * objects, with the historic local fallback strictly for old objects.
  */
 export async function readOrderStoredFile(locals: App.Locals, row: Record<string, any>, maxBytes?:number) {
-  const bucket=orderFileBucket(row);
-  const key=typeof row.metadata?.storage_key === 'string' && row.metadata.storage_key
-    ? row.metadata.storage_key : row.filepath;
-  if(typeof key !== 'string' || !key.startsWith('orders/')) throw new Error('Invalid file path');
+  const { bucket, key } = orderStorageLocation(row);
   const candidates=bucket === ORDER_FILE_BUCKET ? [ORDER_FILE_BUCKET] : ['order-files','files'];
   for(const candidate of candidates){
     const { data, error }=await locals.supabase.storage.from(candidate).download(key);
@@ -92,10 +90,7 @@ export async function readOrderStoredFile(locals: App.Locals, row: Record<string
   throw new Error('Stored file is unavailable');
 }
 export async function removeOrderStoredFile(locals: App.Locals, row: Record<string, any>) {
-  const bucket=orderFileBucket(row);
-  const key=typeof row.metadata?.storage_key === 'string' && row.metadata.storage_key
-    ? row.metadata.storage_key : row.filepath;
-  if(typeof key !== 'string' || !key.startsWith('orders/')) throw new Error('Invalid file path');
+  const { bucket, key } = orderStorageLocation(row);
   if(bucket === ORDER_FILE_BUCKET) {
     const { error }=await locals.supabase.storage.from(ORDER_FILE_BUCKET).remove([key]);
     if(error) throw error;

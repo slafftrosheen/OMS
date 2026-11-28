@@ -12,6 +12,8 @@
  */
 
 import { base } from '$app/paths';
+import FilePreview from '$lib/files/FilePreview.svelte';
+import { filePreviewKind } from '$lib/files/file-preview';
 import { modalDialog } from '$lib/ui/modal-dialog';
 import { notifications } from '$lib/notify/store';
 
@@ -30,12 +32,16 @@ let {
 let attachments: any[] = $state([]);
 let loading = $state(true);
 let error: string | null = $state(null);
-let selectedImage: any | null = $state(null);
-const imageAttachments = $derived(attachments.filter(attachment => attachment.file_type?.startsWith('image/')));
-const selectedIndex = $derived(imageAttachments.findIndex(attachment => attachment.id === selectedImage?.id));
+let selectedFile: any | null = $state(null);
+const selectedIndex = $derived(attachments.findIndex(attachment => attachment.id === selectedFile?.id));
 let deleting = $state<string[]>([]);
 let generation = 0;
 let filterType = $state('all');
+let pageChoice = $state({ scope: '', number: 1 });
+let scope = $derived(JSON.stringify([orderId, station, filterType]));
+let page = $derived(pageChoice.scope === scope ? pageChoice.number : 1);
+let pages = $state(1);
+let reload = $state(0);
 
 const typeFilters = [
   { value: 'all', label: 'All' },
@@ -47,17 +53,23 @@ const typeFilters = [
 ];
 
 $effect(() => {
-  const params = new URLSearchParams({ orderId });
+  const currentPage = page, currentScope = scope;
+  void reload;
+  const params = new URLSearchParams({ orderId, page: String(currentPage) });
   if (station) params.set('station', station);
   if (filterType !== 'all') params.set('type', filterType);
   const controller = new AbortController(), token = ++generation;
-  selectedImage = null; attachments = []; error = null; loading = true;
+  selectedFile = null; attachments = []; error = null; loading = true;
   void (async () => {
     try {
       const response = await fetch(`${base}/api/station-attachments?${params}`, { signal: controller.signal });
       if (!response.ok) throw new Error('Failed to load attachments');
       const result = await response.json();
-      if (token === generation && !controller.signal.aborted) attachments = Array.isArray(result.data) ? result.data : [];
+      if (token !== generation || controller.signal.aborted) return;
+      const lastPage = Math.max(1, Number(result.pagination?.pages) || 1);
+      if (currentPage > lastPage) { pageChoice = { scope: currentScope, number: lastPage }; return; }
+      pages = lastPage;
+      attachments = Array.isArray(result.data) ? result.data : [];
     } catch (err) {
       if (token === generation && !controller.signal.aborted) error = err instanceof Error ? err.message : 'Failed to load attachments';
     } finally {
@@ -68,19 +80,18 @@ $effect(() => {
 });
 
 function openLightbox(attachment: any) {
-  if (attachment.file_type?.startsWith('image/')) selectedImage = attachment;
-  else window.open(attachment.url, '_blank', 'noopener');
+  if (attachment.url) selectedFile = attachment;
 }
 
 function closeLightbox() {
-  selectedImage = null;
+  selectedFile = null;
 }
 
-function previousImage() {
-  if (selectedIndex > 0) selectedImage = imageAttachments[selectedIndex - 1];
+function previousFile() {
+  if (selectedIndex > 0) selectedFile = attachments[selectedIndex - 1];
 }
-function nextImage() {
-  if (selectedIndex >= 0 && selectedIndex < imageAttachments.length - 1) selectedImage = imageAttachments[selectedIndex + 1];
+function nextFile() {
+  if (selectedIndex >= 0 && selectedIndex < attachments.length - 1) selectedFile = attachments[selectedIndex + 1];
 }
 async function deleteAttachment(id: string) {
   if (!canDelete || deleting.includes(id) || !confirm('Delete this attachment? This cannot be undone.')) return;
@@ -91,14 +102,16 @@ async function deleteAttachment(id: string) {
     if (!response.ok) throw new Error('Failed to delete attachment');
     if (token !== generation) return;
     attachments = attachments.filter(attachment => attachment.id !== id);
-    if (selectedImage?.id === id) closeLightbox();
+    if (selectedFile?.id === id) closeLightbox();
+    reload++;
   } catch {
     if (token === generation) notifications.error('Failed to delete attachment');
   } finally { deleting = deleting.filter(value => value !== id); }
 }
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'ArrowLeft') { event.preventDefault(); previousImage(); }
-  else if (event.key === 'ArrowRight') { event.preventDefault(); nextImage(); }
+  if (event.target instanceof Element && event.target.closest('.lightbox-file')) return;
+  if (event.key === 'ArrowLeft') { event.preventDefault(); previousFile(); }
+  else if (event.key === 'ArrowRight') { event.preventDefault(); nextFile(); }
 }
 </script>
 
@@ -132,12 +145,16 @@ function handleKeydown(event: KeyboardEvent) {
         <div class="gallery-item" role="listitem">
           <button
             class="thumbnail"
-            onclick={() => openLightbox(attachment)}
+            onclick={() => openLightbox(attachment)} disabled={!attachment.url}
             aria-label="View {attachment.file_name}"
           >
-            {#if attachment.file_type.startsWith('image/')}
+            {#if filePreviewKind(attachment.file_name, attachment.file_type) === 'image' && attachment.url}
               <img 
-                src={attachment.thumbnailUrl || attachment.url} 
+                src={attachment.thumbnailUrl || attachment.url} loading="lazy" decoding="async"
+                onerror={(event) => {
+                  const image = event.currentTarget;
+                  if (attachment.thumbnailUrl && image.getAttribute('src') === attachment.thumbnailUrl) image.src = attachment.url;
+                }}
                 alt={attachment.caption || attachment.file_name}
               />
             {:else}
@@ -152,6 +169,7 @@ function handleKeydown(event: KeyboardEvent) {
           </button>
 
           <div class="item-info">
+            <span class="item-filename" title={attachment.file_name}>{attachment.file_name}</span>
             <span class="item-station">{attachment.station}</span>
             <span class="item-date">
               {new Date(attachment.uploaded_at).toLocaleDateString()}
@@ -171,15 +189,24 @@ function handleKeydown(event: KeyboardEvent) {
         </div>
       {/each}
     </div>
+    {#if pages > 1}
+      <nav class="gallery-pages" aria-label="Attachment pages">
+        <button type="button" aria-label="Previous page" disabled={page <= 1}
+          onclick={() => pageChoice = { scope, number: page - 1 }}><ChevronLeft size={18} /></button>
+        <span>{page} / {pages}</span>
+        <button type="button" aria-label="Next page" disabled={page >= pages}
+          onclick={() => pageChoice = { scope, number: page + 1 }}><ChevronRight size={18} /></button>
+      </nav>
+    {/if}
   {/if}
 </div>
 
-{#if selectedImage}
-  <dialog class="lightbox" aria-label={selectedImage.file_name || 'Attachment preview'}
+{#if selectedFile}
+  <dialog class="lightbox" aria-label={selectedFile.file_name || 'Attachment preview'}
     use:modalDialog={{ onClose: closeLightbox }} onkeydown={handleKeydown}>
     <div class="lightbox-content">
       <div class="lightbox-header">
-        <strong class="lightbox-filename">{selectedImage.file_name}</strong>
+        <strong class="lightbox-filename">{selectedFile.file_name}</strong>
         <button class="lightbox-close" onclick={closeLightbox} aria-label="Close">
           <X size={24} />
         </button>
@@ -188,44 +215,49 @@ function handleKeydown(event: KeyboardEvent) {
       <div class="lightbox-viewer">
         <button
           class="lightbox-nav"
-          onclick={previousImage}
+          onclick={previousFile}
           disabled={selectedIndex === 0}
-          aria-label="Previous image"
+          aria-label="Previous attachment"
         >
           <ChevronLeft size={32} />
         </button>
 
-        <div class="lightbox-image-container">
-          <img src={selectedImage.url} alt={selectedImage.caption || selectedImage.file_name} />
+        <div class="lightbox-file">
+          {#key selectedFile.id}
+            <FilePreview src={selectedFile.url} name={selectedFile.file_name} mime={selectedFile.file_type}
+              downloadUrl={selectedFile.url + '?download=1'} />
+          {/key}
         </div>
 
         <button
           class="lightbox-nav"
-          onclick={nextImage}
-          disabled={selectedIndex === imageAttachments.length - 1}
-          aria-label="Next image"
+          onclick={nextFile}
+          disabled={selectedIndex === attachments.length - 1}
+          aria-label="Next attachment"
         >
           <ChevronRight size={32} />
         </button>
       </div>
 
       <div class="lightbox-info">
-        {#if selectedImage.caption}
-          <h4>{selectedImage.caption}</h4>
+        {#if selectedFile.caption}
+          <h4>{selectedFile.caption}</h4>
         {/if}
-        {#if selectedImage.notes}
-          <p>{selectedImage.notes}</p>
+        {#if selectedFile.notes}
+          <p>{selectedFile.notes}</p>
         {/if}
         <div class="lightbox-meta">
-          <span>{selectedImage.station}</span>
+          <span>{selectedFile.station}</span>
           <span>•</span>
-          <span>{selectedImage.uploaded_by_user?.email}</span>
-          <span>•</span>
-          <span>{new Date(selectedImage.uploaded_at).toLocaleString()}</span>
+          {#if selectedFile.uploaded_by_user}
+            <span>{selectedFile.uploaded_by_user.display_name || selectedFile.uploaded_by_user.username}</span>
+            <span>•</span>
+          {/if}
+          <span>{new Date(selectedFile.uploaded_at).toLocaleString()}</span>
         </div>
         <a 
-          href={selectedImage.url} 
-          download={selectedImage.file_name}
+          href={selectedFile.url + '?download=1'} 
+          download={selectedFile.file_name}
           class="download-link"
         >
           <Download size={16} />
@@ -432,20 +464,11 @@ function handleKeydown(event: KeyboardEvent) {
     flex: 0 0 auto;
   }
 
-  .lightbox-image-container {
-    min-width: 0;
-    min-height: 64px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .lightbox-image-container img {
-    display: block;
-    max-width: 100%;
-    max-height: 60vh;
-    object-fit: contain;
-  }
+  .lightbox-file { min-width: 0; min-height: 64px; }
+  .gallery-pages { display: flex; align-items: center; gap: .75rem; justify-content: center; }
+  .gallery-pages button { display: grid; place-items: center; min-width: 36px; min-height: 36px; }
+  .item-filename { flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-info { flex-wrap: wrap; }
 
   .lightbox-nav {
     min-width: 44px;

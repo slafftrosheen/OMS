@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { fileAttachment } from '$lib/chat/file-attachment';
 import { voiceAttachment, voiceRpc } from '$lib/server/chat/voice-service';
 import { ChatVoiceError, containsAudioOnly, voiceTarget, voiceUuid } from '$lib/server/chat/voice-validation';
 import { getChatVoiceDatabase } from '$lib/server/chat/voice-runtime';
+import { matchesOrderFileSignature } from '$lib/server/files/order-storage';
 
 const headers = { 'cache-control': 'private, no-store' };
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const audioExtension = /\.(?:mp3|wav|wave|m4a|aac|ogg|oga|opus|flac|aif|aiff)$/i;
+const previewMimes = { jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' };
 const failure = (error: unknown) => error instanceof ChatVoiceError
   ? json({ success: false, error: error.message, code: error.code }, { status: error.status, headers })
   : json({ success: false, error: 'The attachment is temporarily unavailable.' }, { status: 503, headers });
@@ -38,23 +41,22 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     const ext = file.name.split('.').pop()?.toLowerCase() || 'bin';
     const safeExt = /^[a-z0-9]{1,10}$/.test(ext) ? ext : 'bin';
     const storagePath = `files/${locals.user.id}/${randomUUID()}.${safeExt}`;
-    const kind = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'file';
+    const declared = file.type.toLowerCase();
+    const mime = declared && declared !== 'application/octet-stream' ? declared :
+      Object.entries(previewMimes).find(([extension]) => matchesOrderFileSignature(extension, bytes))?.[1] || 'application/octet-stream';
+    const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file';
     const bucket = service.storage.from('chat-attachments');
-    const { error: uploadError } = await bucket.upload(storagePath, bytes, { contentType: file.type || 'application/octet-stream', upsert: false });
+    const { error: uploadError } = await bucket.upload(storagePath, bytes, { contentType: mime, upsert: false });
     if (uploadError) throw new ChatVoiceError('The file could not be uploaded. Please retry.', 503, 'UPLOAD_FAILED');
     let row: any;
     try { row = await voiceRpc(service, 'chat_voice_store_file', {
       p_message: messageId, p_room: roomId, p_actor: locals.user.id, p_name: file.name.slice(0, 255),
-      p_mime: file.type || 'application/octet-stream', p_size: file.size, p_path: storagePath, p_kind: kind
+      p_mime: mime, p_size: file.size, p_path: storagePath, p_kind: kind
     }); } catch (error) {
       await bucket.remove([storagePath]).catch(() => {});
       throw error;
     }
-    const { data: signed } = await bucket.createSignedUrl(storagePath, 3600);
-    return json({ success: true, attachment: {
-      id: row.id, fileName: row.file_name, fileType: row.file_type, fileSize: row.file_size, kind: row.attachment_kind,
-      url: signed?.signedUrl || null, createdAt: row.created_at
-    } }, { headers });
+    return json({ success: true, attachment: fileAttachment(row) }, { headers });
   } catch (error) { return failure(error); }
 };
 
@@ -71,13 +73,10 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     if (messageId) query = query.eq('message_id', messageId);
     const { data, error } = await query;
     if (error) throw new ChatVoiceError('The attachments could not be loaded.', 503, 'UNAVAILABLE');
-    const attachments = await Promise.all((data || []).map(async (row: any) => {
-      if (row.attachment_kind === 'voice' || String(row.file_type).startsWith('audio/')) return { ...voiceAttachment(row), messageId: row.message_id };
-      const { data: signed } = await locals.supabase.storage.from('chat-attachments').createSignedUrl(row.storage_path, 3600);
-      return {
-        id: row.id, messageId: row.message_id, fileName: row.file_name, fileType: row.file_type, fileSize: row.file_size,
-        kind: row.attachment_kind, url: signed?.signedUrl || null, duration: row.duration_secs, width: row.width, height: row.height, createdAt: row.created_at
-      };
+    const attachments = (data || []).map((row: any) => ({
+      ...(row.attachment_kind === 'voice' || String(row.file_type).toLowerCase().startsWith('audio/')
+        ? voiceAttachment(row) : fileAttachment(row)),
+      messageId: row.message_id
     }));
     return json({ success: true, attachments }, { headers });
   } catch (error) { return failure(error); }

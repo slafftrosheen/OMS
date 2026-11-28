@@ -2,14 +2,14 @@
   import {locale} from 'svelte-i18n';
   import {loadDxfPreview, type DxfPreviewData} from './dxf-preview';
   import {filePreviewCopy} from './file-preview-copy';
-  let {source, title, zoom = 1}: {source: File | string; title: string; zoom?: number} = $props();
+  let {source, title, zoom = 1, openedFile = false}: {source: File | string; title: string; zoom?: number; openedFile?: boolean} = $props();
   const copy = $derived(filePreviewCopy($locale));
   let data = $state<DxfPreviewData | null>(null);
   let problem = $state('');
   $effect(() => {
     const controller = new AbortController(); let active = true;
     data = null; problem = '';
-    void loadDxfPreview(source, controller.signal).then(result => {
+    void loadDxfPreview(source, controller.signal, openedFile).then(result => {
       if (active) data = result;
     }).catch(error => { if (active) problem = error.message === 'limit' ? 'limit' : 'failed'; });
     return () => { active = false; controller.abort(); };

@@ -17,7 +17,7 @@ async function browser(run: (context: {
   chat: Chat;
   setUser: (id: string) => void;
   notices: () => unknown[];
-  realtime: () => { emit: (row: Record<string, unknown>, eventType?: string) => void; stop: () => void };
+  realtime: () => { emit: (row: Record<string, unknown>, eventType?: string) => void; file: (row: Record<string, unknown>) => void; stop: () => void };
 }) => Promise<void>) {
   const oldWindow = globalThis.window;
   const oldAudio = globalThis.Audio;
@@ -44,8 +44,13 @@ async function browser(run: (context: {
       notices: () => get(notifications),
       realtime() {
         let emit!: (payload: { new?: Record<string, unknown>; old?: Record<string, unknown>; eventType?: string }) => void;
+        let attachment!: typeof emit;
         const channel: any = {
-          on(_event: string, _filter: unknown, callback: typeof emit) { emit = callback; return channel; },
+          on(_event: string, filter: { table: string }, callback: typeof emit) {
+            if (filter.table === 'chat_attachments') attachment = callback;
+            else emit = callback;
+            return channel;
+          },
           subscribe() { return channel; }
         };
         env.PUBLIC_SUPABASE_URL = 'https://db.example.test';
@@ -53,7 +58,7 @@ async function browser(run: (context: {
         supabase.channel = (() => channel) as any;
         supabase.removeChannel = (async () => 'ok') as any;
         const stop = chat.initChatRealtime(); stops.push(stop);
-        return { emit: (row, eventType = 'INSERT') => emit(eventType === 'DELETE' ? { old: row, eventType } : { new: row, eventType }), stop };
+        return { emit: (row, eventType = 'INSERT') => emit(eventType === 'DELETE' ? { old: row, eventType } : { new: row, eventType }), file: row => attachment({ new: row, eventType: 'INSERT' }), stop };
       }
     });
   } finally {
@@ -72,6 +77,36 @@ async function browser(run: (context: {
 }
 
 describe('chat history and acknowledgement races', () => {
+  it('reports a lower server upload ceiling even when the proxy returns a plain-text 413', async () => {
+    await browser(async ({ chat }) => {
+      globalThis.fetch = async () => new Response('Payload Too Large', { status: 413 });
+      let reason = '';
+      expect(await chat.uploadAttachment('general', new File(['test'], 'proof.pdf'), 'saved-message', value => reason = value)).toBe(null);
+      expect(reason).toBe('size');
+    });
+  });
+  it('keeps an uploaded file through an older history response and a duplicate realtime event', async () => {
+    await browser(async ({ chat, realtime }) => {
+      const id = 'known-message', file = { id: 'proof-file', kind: 'file', fileName: 'proof.pdf',
+        fileType: 'application/pdf', fileSize: 4, url: '/api/chat/attachments/proof-file' };
+      const stale = deferred<Response>();
+      chat.messages.set([message(id)]);
+      globalThis.fetch = async (_url, init) => {
+        if (init?.method !== 'POST') return stale.promise;
+        expect((init.body as FormData).get('messageId')).toBe(id);
+        return Response.json({ success: true, attachment: file });
+      };
+      const read = chat.loadMessages('general');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect((await chat.uploadAttachment('general', new File(['test'], 'proof.pdf'), id))?.id).toBe(file.id);
+      const rt = realtime();
+      rt.file({ id: file.id, message_id: id, room_id: 'general', file_name: file.fileName, file_type: file.fileType, attachment_kind: 'file' });
+      rt.file({ id: 'other', message_id: id, room_id: 'elsewhere', file_name: 'other.pdf' });
+      stale.resolve(Response.json({ success: true, messages: [message(id)] }));
+      await read;
+      expect(get(chat.messages)[0].attachments?.map(item => item.id)).toEqual([file.id]);
+    });
+  });
   it('hydrates a voice arriving during an older read and reruns when another arrives during hydration', async () => {
     await browser(async ({ chat, realtime }) => {
       const first = deferred<Response>(), second = deferred<Response>(), third = deferred<Response>();

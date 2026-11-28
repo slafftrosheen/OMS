@@ -1,6 +1,8 @@
 <script lang="ts">
   import {prepareCreationCanvas,creationCanvasFilePockets,updateCreationCanvasPockets} from '$lib/order/creation-canvas';
-  import DxfPreview from '$lib/order/DxfPreview.svelte';
+  import FilePreview from '$lib/files/FilePreview.svelte';
+  import { filePreviewKind } from '$lib/files/file-preview';
+  import { ORDER_FILE_ACCEPT, ORDER_FILE_FORMATS, MAX_ORDER_FILE_BYTES, orderFileProblem, typedOrderFile } from '$lib/order/file-limits';
   import {filePreviewCopy} from '$lib/order/file-preview-copy';
   import {PRODUCTION_FILE_POCKETS,type ProductionFilePocket} from '$lib/order/file-pockets';
   const fileCopy = $derived(filePreviewCopy($locale));
@@ -100,9 +102,7 @@
     release?: CanvasDxfRelease;
     generatedExport?: boolean;
     file: File;
-    preview?: string;
-    pdfDataUrl?: string;
-    type: 'pdf' | 'cdr' | 'dxf' | 'image' | 'other';
+    type: ReturnType<typeof filePreviewKind>;
     url: string;
     pocket: ProductionFilePocket;
   }
@@ -146,144 +146,11 @@
   let savingPreset = $state(false);
   let selectedFileIndex = $state<number | null>(null);
   let previewZoom = $state(1);
-  let previewContainer = $state<HTMLElement | undefined>(undefined);
-  let pdfCanvas = $state<HTMLCanvasElement | undefined>(undefined);
-  let pdfCurrentPage = $state(1);
-  let pdfTotalPages = $state(1);
-  
   function selectFile(index: number) {
     if (!uploadedFiles[index]) return;
-    pdfRenderSerial++;
-    pdfRenderTask?.cancel();
-    previewProblem = '';
     selectedFileIndex = index;
     previewZoom = 1;
-    pdfCurrentPage = 1;
-    pdfTotalPages = 1;
-    
-    const file = uploadedFiles[index];
-    if (file?.type === 'pdf' && file.pdfDataUrl) {
-      void renderPdfPage(file.pdfDataUrl, 1);
-    } else pdfRendering = false;
   }
-  
-  let pdfRendering = $state(false);
-  let previewProblem = $state('');
-  let pdfRenderSerial = 0;
-  let previewDisposed = false;
-  let pdfRenderTask = $state<any>(null);
-  let pdfPageCache = $state(new Map<string, any>());
-  let pdfjsLib: any = null;
-  
-  // Initialize pdfjs on client-side
-  onMount(() => {
-    if (typeof window !== 'undefined') {
-      Promise.all([
-        import('pdfjs-dist'),
-        import('pdfjs-dist/build/pdf.worker.min.mjs?url')
-      ]).then(([module, {default: workerSrc}]) => {
-        if (previewDisposed) return;
-        pdfjsLib = module;
-        if (module.GlobalWorkerOptions) {
-          module.GlobalWorkerOptions.workerSrc = workerSrc;
-        }
-        const selected = selectedFileIndex === null ? null : uploadedFiles[selectedFileIndex];
-        if (selected?.type === 'pdf' && selected.pdfDataUrl) {
-          void renderPdfPage(selected.pdfDataUrl, 1);
-        }
-      }).catch((err) => {
-        if (!previewDisposed) previewProblem = $t('orders.new.files.previewError');
-        console.error('Failed to load pdfjs-dist:', err);
-      });
-    }
-  });
-  
-  async function renderPdfPage(dataUrl: string, pageNum: number) {
-    if (previewDisposed) return;
-    const serial = ++pdfRenderSerial;
-    const current = () => !previewDisposed && serial === pdfRenderSerial && selectedFileIndex !== null &&
-      uploadedFiles[selectedFileIndex]?.pdfDataUrl === dataUrl;
-    pdfRendering = true;
-    previewProblem = '';
-    if (!pdfjsLib) return;
-    try {
-      const previous = pdfRenderTask;
-      pdfRenderTask = null;
-      previous?.cancel();
-      if (previous) await previous.promise.catch(() => {});
-      if (!current()) return;
-      // Different drawings commonly share the same PDF header. Cache the
-      // complete source and its loading promise, never a truncated prefix.
-      let document = pdfPageCache.get(dataUrl);
-      if (!document) {
-        document = pdfjsLib.getDocument({ data: atob(dataUrl.split(',')[1]) }).promise;
-        pdfPageCache.set(dataUrl, document);
-      }
-      const loaded = await document;
-      if (!current()) return;
-      pdfTotalPages = loaded.numPages;
-      const page = await loaded.getPage(pageNum);
-      await tick();
-      if (!current() || !pdfCanvas) return;
-      const viewport = page.getViewport({ scale: previewZoom });
-      const context = pdfCanvas.getContext('2d');
-      if (!context) throw new Error('Canvas unavailable');
-      pdfCanvas.height = viewport.height;
-      pdfCanvas.width = viewport.width;
-      const task = page.render({ canvasContext: context, viewport });
-      pdfRenderTask = task;
-      await task.promise;
-    } catch (err: any) {
-      if (current() && err?.name !== 'RenderingCancelledException') {
-        pdfPageCache.delete(dataUrl);
-        previewProblem = $t('orders.new.files.previewError');
-        console.error('Error rendering PDF:', err);
-      }
-    } finally {
-      if (current()) { pdfRendering = false; pdfRenderTask = null; }
-    }
-  }
-  onDestroy(() => {
-    previewDisposed = true;
-    pdfRenderSerial++;
-    pdfRenderTask?.cancel();
-    for (const document of pdfPageCache.values())
-      void document.then((loaded: any) => loaded.destroy()).catch(() => {});
-  });
-  
-  function nextPdfPage() {
-    if (pdfCurrentPage < pdfTotalPages) {
-      pdfCurrentPage++;
-      const file = uploadedFiles[selectedFileIndex!];
-      if (file?.pdfDataUrl) {
-        renderPdfPage(file.pdfDataUrl, pdfCurrentPage);
-      }
-    }
-  }
-  
-  function prevPdfPage() {
-    if (pdfCurrentPage > 1) {
-      pdfCurrentPage--;
-      const file = uploadedFiles[selectedFileIndex!];
-      if (file?.pdfDataUrl) {
-        renderPdfPage(file.pdfDataUrl, pdfCurrentPage);
-      }
-    }
-  }
-  
-  let zoomTimeout: ReturnType<typeof setTimeout>;
-  $effect(() => {
-    const selected = selectedFileIndex === null ? null : uploadedFiles[selectedFileIndex];
-    clearTimeout(zoomTimeout);
-    if (selected?.type === 'pdf' && selected.pdfDataUrl && previewZoom) {
-      const dataUrl = selected.pdfDataUrl;
-      const page = pdfCurrentPage;
-      zoomTimeout = setTimeout(() => {
-        void renderPdfPage(dataUrl, page);
-      }, 200);
-    }
-    return () => clearTimeout(zoomTimeout);
-  });
 
   function zoomIn() {
     previewZoom = Math.min(previewZoom + 0.25, 3);
@@ -493,8 +360,9 @@
   let creationEditor:any=null;
   let creationSnapshot:unknown=$state(null);
   const creationId=createId();
-  const localUrls:string[]=[];
-  onDestroy(()=>localUrls.forEach(url=>URL.revokeObjectURL(url)));
+  onDestroy(() => {
+    for (const entry of uploadedFiles) URL.revokeObjectURL(entry.url);
+  });
   function acceptCreationSnapshot(snapshot:unknown){
     const pockets=creationCanvasFilePockets(snapshot);
     uploadedFiles=uploadedFiles.map(entry=>pockets[entry.uploadId]&&pockets[entry.uploadId]!==entry.pocket?{...entry,pocket:pockets[entry.uploadId]}:entry);
@@ -724,15 +592,6 @@
     }
   }
 
-  function getFileType(file: File): FileWithPreview['type'] {
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    if (ext === 'pdf') return 'pdf';
-    if (ext === 'cdr') return 'cdr';
-    if (ext === 'dxf') return 'dxf';
-    if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext || '')) return 'image';
-    return 'other';
-  }
-
   async function handleFileSelect(event: Event) {
     const input = event.target as HTMLInputElement;
     if (input.files) {
@@ -744,38 +603,27 @@
   async function addFiles(newFiles: File[],pocket:ProductionFilePocket='visuals',
     exportDetails?: Pick<FileWithPreview, 'release' | 'generatedExport'>) {
     if (saving || preparingFiles || removingFileId || successMessage) return [];
-    const added:FileWithPreview[]=[];
+    const added: FileWithPreview[] = [], failed: string[] = [];
     preparingFiles = true;
     try {
-      for (const file of newFiles) {
-        const type = getFileType(file);
-        const url=URL.createObjectURL(file);localUrls.push(url);
-        const fileWithPreview: FileWithPreview = { file, type, uploadId: createId('upload'),url,pocket, ...exportDetails };
-        if (type === 'image') {
-          fileWithPreview.preview = await createImagePreview(file);
-        } else if (type === 'pdf') {
-          fileWithPreview.pdfDataUrl = await createDataUrl(file);
-        }
-        uploadedFiles = [...uploadedFiles, fileWithPreview];added.push(fileWithPreview);
-        if (uploadedFiles.length === 1) selectFile(0);
+      for (const input of newFiles) {
+        const problem = orderFileProblem(input);
+        if (problem) { failed.push(`${input.name}: ${fileCopy[problem]}`); continue; }
+        try {
+          const file = typedOrderFile(input);
+          const entry = { file, type: filePreviewKind(file.name, file.type), uploadId: createId('upload'),
+            url: URL.createObjectURL(file), pocket, ...exportDetails };
+          added.push(entry);
+        } catch { failed.push(`${input.name}: ${$t('orders.new.files.readError')}`); }
       }
-    } catch { error = $t('orders.new.files.readError'); }
-    finally { preparingFiles = false; }
-    return added;
-  }
-
-  function createImagePreview(file: File): Promise<string> {
-    return createDataUrl(file);
-  }
-
-  function createDataUrl(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (e) => resolve(e.target?.result as string);
-      reader.onerror = () => reject(reader.error);
-      reader.onabort = () => reject(new Error('File read cancelled'));
-      reader.readAsDataURL(file);
-    });
+      if (added.length) {
+        const selectFirst = uploadedFiles.length === 0;
+        uploadedFiles = [...uploadedFiles, ...added];
+        if (selectFirst) selectFile(0);
+      }
+      if (failed.length) error = failed.join(' | ').slice(0,1200);
+      return added;
+    } finally { preparingFiles = false; }
   }
 
   async function removeFile(index: number) {
@@ -798,15 +646,11 @@
     URL.revokeObjectURL(removed.url);
     if (selectedFileIndex === index) {
       if (uploadedFiles.length) selectFile(0);
-      else { selectedFileIndex = null; pdfRenderSerial++; pdfRenderTask?.cancel(); pdfRendering = false; }
+      else selectedFileIndex = null;
     } else if (selectedFileIndex !== null && selectedFileIndex > index) {
       selectedFileIndex--;
     }
-    if (removed?.pdfDataUrl && !uploadedFiles.some(item => item.pdfDataUrl === removed.pdfDataUrl)) {
-      const document = pdfPageCache.get(removed.pdfDataUrl);
-      pdfPageCache.delete(removed.pdfDataUrl);
-      void document?.then((loaded: any) => loaded.destroy()).catch(() => {});
-    }
+
   }
 
   function handleDragEnter(e: DragEvent) {
@@ -1216,7 +1060,7 @@
             id="file-upload" 
             bind:this={fileUploadInput}
             multiple 
-            accept=".pdf,.cdr,.dxf,.jpg,.jpeg,.png,.gif,.webp"
+            accept={ORDER_FILE_ACCEPT}
             onchange={handleFileSelect}
             hidden
             disabled={saving||preparingFiles||!!removingFileId||!!successMessage}
@@ -1225,7 +1069,7 @@
             disabled={saving||preparingFiles||!!removingFileId||!!successMessage} onclick={()=>fileUploadInput?.click()}>
             <Icon name="upload" size="lg" />
             <span class="upload-text">{$t('orders.new.files.drag_drop')}</span>
-            <span class="upload-hint">{$t('orders.new.files.formats')}</span>
+            <span class="upload-hint">{ORDER_FILE_FORMATS} · {MAX_ORDER_FILE_BYTES / 1024 ** 2} MiB</span>
           </button>
         </div>
         {#if preparingFiles}<p class="help-text" role="status">{$t('orders.new.files.preparing')}</p>{/if}
@@ -1235,7 +1079,7 @@
           <div class="file-list">
             <h3>{$t('files.title')} ({uploadedFiles.length})</h3>
             <div class="file-list-items">
-              {#each uploadedFiles as fileItem, i}
+              {#each uploadedFiles as fileItem, i (fileItem.uploadId)}
                 <div 
                   class="file-list-item" 
                   class:selected={selectedFileIndex === i}
@@ -1267,7 +1111,7 @@
                     {#if ['application/pdf','image/jpeg','image/png','image/webp'].includes(fileItem.file.type)}
                       <button type="button" class="btn-secondary" onclick={e=>{e.stopPropagation();analyzeAttachment(i);}}>{$t('orderIntake.analyzeFile')}</button>
                     {/if}
-                    {#if fileItem.type === 'pdf' || fileItem.type === 'image' || fileItem.type === 'dxf'}
+                    {#if fileItem.type !== 'other'}
                       <button class="btn-icon-sm" onclick={(e) => { e.stopPropagation(); selectFile(i); }} title={$t('common.preview')} aria-label={$t('common.preview')}>
                         <Icon name="eye" size="xs" />
                       </button>
@@ -1289,17 +1133,8 @@
           {@const selectedFile = uploadedFiles[selectedFileIndex]}
           <div class="preview-header">
             <span class="preview-filename">{selectedFile.file.name}</span>
+            {#if selectedFile.type === 'image' || selectedFile.type === 'dxf'}
             <div class="preview-controls">
-              {#if selectedFile.type === 'pdf' && pdfTotalPages > 1}
-                <button class="btn-icon-sm" onclick={prevPdfPage} disabled={pdfCurrentPage <= 1} title={$t('common.previous_page')} aria-label={$t('common.previous_page')}>
-                  <Icon name="chevron-left" size="sm" />
-                </button>
-                <span class="page-indicator">{pdfCurrentPage} / {pdfTotalPages}</span>
-                <button class="btn-icon-sm" onclick={nextPdfPage} disabled={pdfCurrentPage >= pdfTotalPages} title={$t('common.next_page')} aria-label={$t('common.next_page')}>
-                  <Icon name="chevron-right" size="sm" />
-                </button>
-                <span class="divider">|</span>
-              {/if}
               <button class="btn-icon-sm" onclick={zoomOut} title={$t('common.zoom_out')} aria-label={$t('common.zoom_out')} disabled={previewZoom <= 0.5}>
                 <Icon name="zoom-out" size="sm" />
               </button>
@@ -1311,32 +1146,13 @@
                 <Icon name="maximize" size="sm" />
               </button>
             </div>
-          </div>
-          <div class="preview-container" bind:this={previewContainer}>
-            {#if selectedFile.type === 'image' && selectedFile.preview}
-              <img 
-                src={selectedFile.preview} 
-                alt={selectedFile.file.name} 
-                class="preview-image"
-                style="transform: scale({previewZoom})"
-              />
-            {:else if selectedFile.type === 'pdf' && selectedFile.pdfDataUrl}
-              {#if previewProblem}<p role="alert">{previewProblem}</p>
-              {:else if pdfRendering}<p role="status">{$t('orders.new.files.loading_pdf')}</p>{/if}
-              <canvas bind:this={pdfCanvas} class="pdf-canvas" class:pdf-pending={pdfRendering||!!previewProblem}></canvas>
-            {:else if selectedFile.type === 'dxf'}
-              <DxfPreview source={selectedFile.file} title={selectedFile.file.name} zoom={previewZoom}/>
-            {:else if selectedFile.type === 'pdf'}
-              <div class="pdf-preview-placeholder">
-                <Icon name="file-text" size="xl" />
-                <span>{$t('orders.new.files.loading_pdf')}</span>
-              </div>
-            {:else}
-              <div class="preview-placeholder">
-                <Icon name="file-text" size="xl" />
-                <span>{$t('orders.new.files.no_preview')}</span>
-              </div>
             {/if}
+          </div>
+          <div class="preview-container">
+            {#key selectedFile.uploadId}
+              <FilePreview src={selectedFile.url} name={selectedFile.file.name} mime={selectedFile.file.type}
+                file={selectedFile.file} downloadUrl={selectedFile.url} zoom={previewZoom} />
+            {/key}
           </div>
         {:else}
           <div class="no-preview">
@@ -2243,23 +2059,7 @@
     background: var(--bg-2, var(--bg-2));
   }
 
-  .preview-image {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    transition: transform 0.2s ease;
-    transform-origin: center;
-  }
-
-  .pdf-canvas {
-    max-width: 100%;
-    height: auto;
-    box-shadow: 0 2px 8px color-mix(in oklab, var(--bg-0) 10%, transparent);
-  }
-
-  .no-preview,
-  .pdf-preview-placeholder,
-  .preview-placeholder {
+  .no-preview {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2270,9 +2070,7 @@
     padding: 40px;
   }
 
-  .no-preview span,
-  .pdf-preview-placeholder span,
-  .preview-placeholder span {
+  .no-preview span {
     font-size: 14px;
   }
 
@@ -2491,7 +2289,6 @@
   .upload-label { width:100%;font:inherit;background:var(--bg-2);min-height:170px;border:1px dashed var(--border-strong);
     border-radius:var(--radius-md);justify-content:center; }
   .upload-label:disabled {opacity:.55;cursor:not-allowed}
-  .pdf-pending {visibility:hidden}
   dialog.modal-overlay {width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:var(--space-md);color:var(--ink-primary)}
   .upload-label:hover,.file-upload-area.drag-active .upload-label {
     border-color:var(--brand);background:var(--brand-soft);color:var(--ink-primary);

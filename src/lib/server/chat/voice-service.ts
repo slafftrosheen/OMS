@@ -1,3 +1,4 @@
+import { fileAttachment } from '$lib/chat/file-attachment';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Attachment, Message } from '$lib/chat/types';
 import { ChatVoiceError } from './voice-validation';
@@ -34,12 +35,14 @@ export function voiceAttachment(row: Row, now = Date.now()): Attachment {
   };
 }
 
-export async function messageVoices(db: Database, ids: string[]): Promise<Map<string, Attachment[]>> {
+export async function messageAttachments(db: Database, ids: string[], includeFiles = false): Promise<Map<string, Attachment[]>> {
   const result = new Map<string, Attachment[]>();
   if (!ids.length) return result;
-  const { data, error } = await db.from('chat_attachments')
+  let query = db.from('chat_attachments')
     .select('id,message_id,file_name,file_type,file_size,attachment_kind,duration_secs,created_at,voice_expires_at,voice_state')
-    .in('message_id', ids).eq('attachment_kind', 'voice').order('created_at');
+    .in('message_id', ids).order('created_at');
+  if (!includeFiles) query = query.eq('attachment_kind', 'voice');
+  const { data, error } = await query;
   if (error) {
     // Preserve existing text history while the additive voice migration is pending.
     if (['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code)) return result;
@@ -47,11 +50,15 @@ export async function messageVoices(db: Database, ids: string[]): Promise<Map<st
   }
   for (const row of data ?? []) {
     const list = result.get(row.message_id) || [];
-    list.push(voiceAttachment(row));
+    list.push(row.attachment_kind === 'voice' || String(row.file_type).toLowerCase().startsWith('audio/')
+      ? voiceAttachment(row) : fileAttachment(row));
     result.set(row.message_id, list);
   }
   return result;
 }
+
+// Order chat callers only request the separately retained voice records.
+export const messageVoices = messageAttachments;
 
 /** Never revive a legacy raw audio URL from a message's untrusted JSON field. */
 export function nonVoiceAttachments(value: unknown): any[] {

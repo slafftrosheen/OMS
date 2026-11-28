@@ -3,14 +3,17 @@
  * Handles photo/document uploads for station logs
  */
 
+import { base } from '$app/paths';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 // Query using the request-scoped, RLS-aware Supabase client.
 import { v4 as uuidv4 } from 'uuid';
+import { matchesOrderFileSignature } from '$lib/server/files/order-storage';
 
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+const stationTypes = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf' };
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 const THUMBNAIL_WIDTH = 400;
+const attachmentURL = (id: string) => `${base}/api/station-attachments/${encodeURIComponent(id)}`;
 
 // GET /api/station-attachments - List attachments
 export const GET: RequestHandler = async ({ url, locals }) => {
@@ -21,18 +24,20 @@ export const GET: RequestHandler = async ({ url, locals }) => {
   const orderId = url.searchParams.get('orderId');
   const station = url.searchParams.get('station');
   const type = url.searchParams.get('type');
-  const page = parseInt(url.searchParams.get('page') || '1');
-  const limit = parseInt(url.searchParams.get('limit') || '20');
+  const page = Number(url.searchParams.get('page') || 1);
+  const limit = Number(url.searchParams.get('limit') || 20);
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isSafeInteger(page * limit)) throw error(400, 'Invalid attachment page');
   const offset = (page - 1) * limit;
 
   let query = supabase
     .from('station_attachments')
     .select(`
       *,
-      uploaded_by_user:auth.users!station_attachments_uploaded_by_fkey(email, id),
       order:draft_orders(id, title, po_number)
     `, { count: 'exact' })
     .order('uploaded_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
 
   if (orderId) query = query.eq('order_id', orderId);
@@ -46,44 +51,24 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     throw error(500, 'Failed to fetch attachments');
   }
 
-  // Generate signed URLs for attachments. The Supabase select-string typer
-  // can't infer the renamed `uploaded_by_user:auth.users!...` join, so we
-  // erase the row type here.
-  const rows = (data ?? []) as unknown as Array<Record<string, unknown> & {
-    file_path: string;
-    thumbnail_path?: string | null;
-  }>;
-  const attachmentsWithUrls = await Promise.all(
-    rows.map(async (attachment) => {
-      const { data: signedUrl } = await supabase.storage
-        .from('station-attachments')
-        .createSignedUrl(attachment.file_path, 3600); // 1 hour expiry
-
-      let thumbnailUrl = null;
-      if (attachment.thumbnail_path) {
-        const { data: thumbUrl } = await supabase.storage
-          .from('station-attachments')
-          .createSignedUrl(attachment.thumbnail_path, 3600);
-        thumbnailUrl = thumbUrl?.signedUrl || null;
-      }
-
-      return {
-        ...attachment,
-        url: signedUrl?.signedUrl || null,
-        thumbnailUrl
-      };
-    })
-  );
-
+  const rows = (data ?? []) as unknown as Array<{ id: string; uploaded_by: string; thumbnail_path?: string | null }>;
+  const uploaderIds = [...new Set(rows.map(row => row.uploaded_by).filter(Boolean))];
+  // The public PostgREST schema does not expose auth.users as an embedded relation.
+  const { data: profiles } = uploaderIds.length ? await supabase.from('profiles')
+    .select('id,display_name,username').in('id', uploaderIds) : { data: [] };
+  const uploaders = new Map((profiles ?? []).map(profile => [profile.id, profile]));
   return json({
-    data: attachmentsWithUrls,
+    data: rows.map(row => ({
+      ...row, uploaded_by_user: uploaders.get(row.uploaded_by) ?? null, url: attachmentURL(row.id),
+      thumbnailUrl: row.thumbnail_path ? attachmentURL(row.id) + '?thumbnail=1' : null
+    })),
     pagination: {
       page,
       limit,
       total: count || 0,
       pages: Math.ceil((count || 0) / limit)
     }
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 };
 
 // POST /api/station-attachments - Upload attachment
@@ -92,8 +77,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   const user = locals.user;
   if (!user) throw error(401, 'Unauthorized');
 
+  if (Number(request.headers.get('content-length')) > MAX_FILE_SIZE + 65_536) throw error(413, 'File exceeds 10 MB');
   const formData = await request.formData();
-  const file = formData.get('file') as File;
+  const file = formData.get('file');
   const orderId = formData.get('orderId') as string;
   const station = formData.get('station') as string;
   const attachmentType = formData.get('type') as string || 'photo';
@@ -103,46 +89,46 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   const tags = formData.get('tags') as string || '';
 
   // Validate required fields
-  if (!file || !orderId || !station) {
+  if (!(file instanceof File) || !orderId || !station) {
     throw error(400, 'Missing required fields: file, orderId, station');
   }
 
-  // Validate file type
-  if (!ALLOWED_TYPES.includes(file.type)) {
-    throw error(400, 'Invalid file type. Allowed: JPEG, PNG, WebP, PDF');
-  }
-
-  // Validate file size
+  if (!file.size) throw error(400, 'Choose a non-empty file');
   if (file.size > MAX_FILE_SIZE) {
     throw error(400, `File too large. Maximum size: ${MAX_FILE_SIZE / 1024 / 1024}MB`);
   }
+  const fileBuffer = Buffer.from(await file.arrayBuffer());
+  const recognized = Object.entries(stationTypes).find(([ext]) => matchesOrderFileSignature(ext, fileBuffer));
+  const declared = file.type.toLowerCase().split(';')[0].trim();
+  if (!recognized || (declared && declared !== 'application/octet-stream' && declared !== recognized[1])) {
+    throw error(400, 'Invalid file type. Allowed: JPEG, PNG, WebP, PDF');
+  }
+  const [fileExtension, mime] = recognized;
 
   try {
-    const fileExtension = file.name.split('.').pop();
     const fileId = uuidv4();
     const fileName = `${fileId}.${fileExtension}`;
     const filePath = `${user.id}/${orderId}/${fileName}`;
     
-    const fileBuffer = Buffer.from(await file.arrayBuffer());
-
     let width: number | null = null;
     let height: number | null = null;
     let thumbnailPath: string | null = null;
 
     // Process images
-    if (file.type.startsWith('image/')) {
+    if (mime.startsWith('image/')) {
       // Lazy-load sharp at runtime (dynamic import) so the native module is
       // resolved by Node, not bundled by adapter-node — avoids the
       // "Could not dynamically require sharp-linux-arm64.node" build error.
       const sharp = (await import('sharp')).default;
       const image = sharp(fileBuffer);
       const metadata = await image.metadata();
-      width = metadata.width || null;
-      height = metadata.height || null;
+      const swapAxes = (metadata.orientation ?? 1) >= 5;
+      width = (swapAxes ? metadata.height : metadata.width) || null;
+      height = (swapAxes ? metadata.width : metadata.height) || null;
 
       // Create thumbnail
-      const thumbnailBuffer = await image
-        .resize(THUMBNAIL_WIDTH, null, { withoutEnlargement: true })
+      const thumbnailBuffer = await image.rotate()
+        .resize(THUMBNAIL_WIDTH, THUMBNAIL_WIDTH, { fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 80 })
         .toBuffer();
 
@@ -157,6 +143,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         });
 
       if (thumbError) {
+        thumbnailPath = null;
         console.error('[Attachments API] Thumbnail upload error:', thumbError);
       }
     }
@@ -165,11 +152,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     const { error: uploadError } = await supabase.storage
       .from('station-attachments')
       .upload(filePath, fileBuffer, {
-        contentType: file.type,
+        contentType: mime,
         upsert: false
       });
 
     if (uploadError) {
+      if (thumbnailPath) await supabase.storage.from('station-attachments').remove([thumbnailPath]);
       console.error('[Attachments API] Upload error:', uploadError);
       throw error(500, 'Failed to upload file');
     }
@@ -182,9 +170,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         station_log_id: stationLogId,
         file_name: file.name,
         file_path: filePath,
-        file_type: file.type,
+        file_type: mime,
         file_size: file.size,
-        mime_type: file.type,
+        mime_type: mime,
         width,
         height,
         thumbnail_path: thumbnailPath,
@@ -195,10 +183,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         uploaded_by: user.id,
         tags: tags ? tags.split(',').map(t => t.trim()) : []
       })
-      .select(`
-        *,
-        uploaded_by_user:auth.users!station_attachments_uploaded_by_fkey(email, id)
-      `)
+      .select('*')
       .single();
 
     if (dbError) {
@@ -211,16 +196,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
       throw error(500, 'Failed to save attachment record');
     }
 
-    // Generate signed URL
-    const { data: signedUrl } = await supabase.storage
-      .from('station-attachments')
-      .createSignedUrl(filePath, 3600);
-
     return json({
-      data: {
-        ...(attachment as unknown as Record<string, unknown>),
-        url: signedUrl?.signedUrl || null
-      }
+      data: { ...attachment, url: attachmentURL(attachment.id),
+        thumbnailUrl: thumbnailPath ? attachmentURL(attachment.id) + '?thumbnail=1' : null }
     }, { status: 201 });
 
   } catch (err) {

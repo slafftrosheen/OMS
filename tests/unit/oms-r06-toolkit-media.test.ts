@@ -42,8 +42,7 @@ describe('OMS-R06 visual file import security', () => {
     expect(upload).toContain("from('toolkit_assets').insert");
     expect(download).toContain('requireToolkitManager(locals.user)');
     expect(download).toContain(".eq('canvas_id', params.board)");
-    expect(download).toContain("'Cache-Control': 'private, no-store'");
-    expect(download).toContain("'X-Content-Type-Options': 'nosniff'");
+    expect(download).toContain('servePrivateFile(request');
     expect(upload).not.toContain('getPublicUrl(');
     expect(download).not.toContain('getPublicUrl(');
   });

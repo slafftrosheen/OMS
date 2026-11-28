@@ -11,7 +11,12 @@
   import { onMount, untrack } from 'svelte';
   import { t, locale } from 'svelte-i18n';
   import { base } from '$app/paths';
-  import {fetchOrderFilePage,announceOrderFilesChanged,ORDER_FILE_PAGE_SIZE} from './order-files-client';
+  import FilePreview from '$lib/files/FilePreview.svelte';
+  import { filePreviewKind } from '$lib/files/file-preview';
+  import Modal from '$lib/ui/Modal.svelte';
+  import { ORDER_FILE_ACCEPT, orderFileProblem } from './file-limits';
+  import { filePreviewCopy } from './file-preview-copy';
+  import { fetchOrderFilePage, announceOrderFilesChanged, watchOrderFilesChanged, ORDER_FILE_PAGE_SIZE } from './order-files-client';
 
   let {
     orderId,
@@ -31,7 +36,7 @@
     id: string;
     originalName: string;
     storedName: string;
-    mimeType: string;
+    mimeType: string | null;
     size: number;
     path: string;
     category: string;
@@ -43,6 +48,11 @@
   let totalCount = $state<number|null>(null);
   let deletingId = $state('');
   let requestVersion = 0;
+  let mounted = false;
+  let listRequest: AbortController | undefined;
+  let previewFile = $state<OrderFile | null>(null);
+  const copy = $derived(filePreviewCopy($locale));
+  const downloadUrl = (id: string) => `${base}/api/files/${encodeURIComponent(id)}/download`;
   // This is the previous-order marker; the effect below handles later changes.
   let lastOrderId = $state(untrack(() => orderId));
   let loading = $state(false);
@@ -69,20 +79,18 @@
     });
   };
 
-  const getFileIcon = (mimeType: string) => {
-    if (mimeType.startsWith('image/')) return ImageIcon;
-    if (mimeType === 'application/pdf') return FileText;
-    return FileIcon;
-  };
+
 
   async function loadFiles(reset = true) {
     if (!reset && (loading || uploading || deletingId)) return;
     const id = orderId, version = ++requestVersion;
+    listRequest?.abort();
+    const request = listRequest = new AbortController();
     loading = true;
     if (reset) fileError = '';
     try {
       const result = await fetchOrderFilePage<OrderFile>(id, reset ? 0 : files.length,
-        ORDER_FILE_PAGE_SIZE);
+        ORDER_FILE_PAGE_SIZE, (url, options) => fetch(`${base}${url}`, { ...options, signal: request.signal }));
       if (version !== requestVersion || id !== orderId) return;
       if (!reset && files.length < result.total && !result.files.length)
         throw new Error('The attachment list changed; refresh before loading more');
@@ -107,6 +115,11 @@
     fileError = '';
     try {
       for (const file of filesToUpload) {
+        const problem = orderFileProblem(file);
+        if (problem) {
+          failed.push(`${file.name}: ${copy[problem]}`);
+          continue;
+        }
         try {
           const formData = new FormData();
           formData.append('file', file);
@@ -122,14 +135,14 @@
         }
       }
     } finally {
-      uploading = false;
-      if (completed && id === orderId) {
+      if (completed) {
         announceOrderFilesChanged(id);
-        onChanged?.();
+        if (mounted && id === orderId) onChanged?.();
       }
-      if (id === orderId) {
-        await loadFiles();
-        if (failed.length) fileError = failed.join(' | ').slice(0,1200);
+      uploading = false;
+      if (mounted && id === orderId) {
+        if (completed) await loadFiles();
+        if (mounted && id === orderId && failed.length) fileError = failed.join(' | ').slice(0,1200);
       }
     }
   }
@@ -148,17 +161,15 @@
         const detail = await res.json().catch(() => ({}));
         throw new Error(String(detail.message || detail.error || $t('orderFiles.deleteError')));
       }
-      if (id === orderId) {
-        announceOrderFilesChanged(id);
-        onChanged?.();
-      }
+      announceOrderFilesChanged(id);
+      if (mounted && id === orderId) onChanged?.();
     } catch (err) {
       deletionError = err instanceof Error ? err.message : $t('orderFiles.deleteError');
     } finally {
       deletingId = '';
-      if (id === orderId) {
+      if (mounted && id === orderId) {
         await loadFiles();
-        if (deletionError) fileError = deletionError;
+        if (mounted && id === orderId && deletionError) fileError = deletionError;
       }
     }
   }
@@ -189,19 +200,24 @@
     }
   }
 
-  function downloadFile(file: OrderFile) {
-    // Use the API endpoint with download flag for proper file retrieval
-    window.open(`${base}/api/files/${file.id}?download=true`, '_blank');
-  }
-
   onMount(() => {
+    mounted = true;
     void loadFiles();
-    return () => { requestVersion++; };
+    const stop = watchOrderFilesChanged(id => {
+      if (id === orderId && !uploading && !deletingId) void loadFiles();
+    });
+    return () => {
+      mounted = false;
+      requestVersion++;
+      listRequest?.abort();
+      stop();
+    };
   });
   $effect(() => {
     if (orderId !== lastOrderId) {
       lastOrderId = orderId;
       requestVersion++;
+      previewFile = null;
       files = [];
       totalCount = null;
       void loadFiles();
@@ -237,6 +253,7 @@
   >
     <input
       type="file"
+      accept={ORDER_FILE_ACCEPT}
       multiple
       bind:this={fileInput}
       onchange={handleFileSelect}
@@ -267,27 +284,34 @@
       </div>
     {:else}
       {#each files as file (file.id)}
-        {@const IconComponent = getFileIcon(file.mimeType)}
+        {@const kind = filePreviewKind(file.originalName, file.mimeType)}
+        {@const IconComponent = kind === 'image' ? ImageIcon : kind === 'pdf' ? FileText : FileIcon}
         <div class="file-item">
           <div class="file-icon">
             <IconComponent size={20} />
           </div>
           <div class="file-info">
-            <span class="file-name" title={file.originalName}>{file.originalName}</span>
+            {#if kind !== 'other'}
+              <button class="file-name preview-link" type="button" onclick={() => previewFile = file}
+                title={$t('common.preview')} aria-label={`${$t('common.preview')} · ${file.originalName}`}>{file.originalName}</button>
+            {:else}
+              <span class="file-name" title={file.originalName}>{file.originalName}</span>
+            {/if}
             <span class="file-meta">
               {formatSize(file.size)} • {file.uploadedBy || 'Unknown'} • {formatDate(file.uploadedAt)}
             </span>
           </div>
           <div class="file-actions">
-            {#if onAnalyze && ['application/pdf','image/jpeg','image/png','image/webp'].includes(file.mimeType)}
+            {#if onAnalyze && ['application/pdf','image/jpeg','image/png','image/webp'].includes(file.mimeType ?? '')}
               <button type="button" class="btn-icon"
                 onclick={()=>onAnalyze?.(file.id)}
                 title={$t('orderAssistant.openFileAnalysis')}
                 aria-label={$t('orderAssistant.openFileAnalysis')}><Sparkles size={16} aria-hidden="true" /></button>
             {/if}
-            <button class="btn-icon" onclick={() => downloadFile(file)} title={$t("orderFiles.download")}>
+            <a class="btn-icon" href={downloadUrl(file.id)} download={file.originalName} title={$t('orderFiles.download')}
+              aria-label={`${$t('orderFiles.download')} · ${file.originalName}`}>
               <Download size={16} />
-            </button>
+            </a>
             {#if canUpload}<button class="btn-icon danger" disabled={uploading || !!deletingId} onclick={() => deleteFile(file.id, file.originalName)} title={$t("orderFiles.delete")}>
               <Trash2 size={16} />
             </button>{/if}
@@ -304,7 +328,19 @@
   {/if}
 </div>
 
+{#if previewFile}
+  <Modal open title={previewFile.originalName} size="xl" onClose={() => previewFile = null}>
+    <FilePreview src={`${downloadUrl(previewFile.id)}?inline=true`} name={previewFile.originalName}
+      mime={previewFile.mimeType ?? ''} downloadUrl={downloadUrl(previewFile.id)} />
+    {#snippet footer()}
+      <a href={downloadUrl(previewFile.id)} download={previewFile.originalName}>{$t('orderFiles.download')}</a>
+    {/snippet}
+  </Modal>
+{/if}
+
 <style>
+  .preview-link { align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; color: var(--accent-1); font: inherit; text-align: start; cursor: pointer; }
+  .preview-link:hover { text-decoration: underline; }
   .load-more {margin: 0 16px 12px;padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);color:var(--text);cursor:pointer}
   .load-more:disabled {opacity:.5;cursor:wait}
   .file-error{color:var(--error,#dc2626);padding:9px 16px;font-size:12px;overflow-wrap:anywhere}

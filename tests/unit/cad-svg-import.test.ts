@@ -11,11 +11,11 @@ import { fixture } from '../helpers/cad-editor';
 
 const { JSDOM } = createRequire(`${process.cwd()}/package.json`)('jsdom');
 
-function load(content: string, attributes = 'width="100mm" height="50mm" viewBox="0 0 100 50"') {
+function load(content: string, attributes = 'width="100mm" height="50mm" viewBox="0 0 100 50"', prolog = '') {
   const dom = new JSDOM();
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'DOMParser');
   Object.defineProperty(globalThis, 'DOMParser', { value: dom.window.DOMParser, configurable: true });
-  try { return readVectorSvg(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`); }
+  try { return readVectorSvg(`${prolog}<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`); }
   finally {
     if (previous) Object.defineProperty(globalThis, 'DOMParser', previous);
     else Reflect.deleteProperty(globalThis, 'DOMParser');
@@ -26,6 +26,46 @@ function load(content: string, attributes = 'width="100mm" height="50mm" viewBox
 const near = (value: number, expected: number) => assert.ok(Math.abs(value - expected) < 1e-7, `${value} ≠ ${expected}`);
 
 describe('editable SVG exchange', () => {
+  it('keeps Corel class-based colors and open cutting paths in a standard SVG 1.1 file', () => {
+    const { document } = load(`<defs><style type="text/css"><![CDATA[
+      /* Corel export */ .fil0 { fill:none } .str0 { stroke:#2B2A29; stroke-width:0.3; stroke-miterlimit:22.9256 }
+      .fil1 { fill:#FF6600 } .skip { display:none }
+    ]]></style></defs><path class="str0 fil0" d="M10 10L20 10"/>
+    <g class="fil1"><rect width="4" height="8"/></g><rect class="skip" width="15" height="5"/> `, undefined,
+    '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">');
+    assert.deepEqual(document.warnings, []);
+    assert.equal(document.paths.length, 2);
+    const [cut, face] = document.paths;
+    assert.equal(cut.paint.stroke, '#2b2a29'); assert.equal(cut.paint.fill, 'none');
+    assert.equal(cut.contours[0].closed, false); near(cut.paint.strokeWidth, .3 * 96 / 25.4);
+    assert.equal(face.paint.fill, '#ff6600');
+  });
+
+  it('uses local CSS specificity, source order, inline priority and gradient stop classes', () => {
+    const { document } = load(`<style>
+      rect {fill:#111111} .face {fill:#222222} .face, polygon {fill:#333333}
+      rect.face {fill:#444444} #face {fill:#555555}
+      .ink {fill:#666666 !important} .first {stop-color:#aa2244} .last {stop-color:#005588}
+    </style><defs><linearGradient id="g"><stop class="first"/><stop offset="1" class="last"/></linearGradient></defs>
+    <rect width="4" height="4" class="face" fill="#777"/><polygon points="0 0 4 4 4 0" class="face"/>
+    <rect id="face" width="4" height="4" class="face"/><rect class="ink" style="fill:#abc" width="4" height="4"/>
+    <rect class="ink" style="fill:#abc !important" width="4" height="4"/>
+    <rect style="fill:url(#g)" width="4" height="4"/>`);
+    assert.deepEqual(document.warnings, []);
+    assert.deepEqual(document.paths.slice(0, 5).map(path => path.paint.fill), ['#444444', '#333333', '#555555', '#666666', '#aabbcc']);
+    assert.deepEqual(document.paths[5].paint.gradient!.stops.map(stop => stop.color), ['#aa2244', '#005588']);
+  });
+
+  it('keeps external sheets and conditional rules inert while retaining supported rules', () => {
+    const { document } = load(`<style>@import url(https://example.test/paint.css);
+      @media print { .cut { display:none } } g > .cut { fill:#fff } .cut { fill:#123456 }
+    </style><rect class="cut" width="4" height="4"/>`);
+    assert.deepEqual(document.warnings, ['svg-style']);
+    assert.equal(document.paths[0].paint.fill, '#123456');
+    assert.doesNotMatch(JSON.stringify(document), /example\.test/);
+    assert.throws(() => load('', undefined, '<!DOCTYPE svg [<!ENTITY ink "BLACK">]>'), /svg-format/);
+  });
+
   it('preserves physical size, inherited style, exact Bézier controls and even-odd holes at 1:1', () => {
     const result = load('<g transform="translate(10 5)" fill="#146258" fill-rule="evenodd"><path d="M0 0C2 0 8 0 10 0L10 10H0Z M2 2h6v6h-6z"/></g>');
     const [path] = result.document.paths;

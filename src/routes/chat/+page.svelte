@@ -10,6 +10,7 @@
     rooms,
     messages,
     sendMessage,
+    uploadAttachment,
     sendVoiceMessage,
     loadRooms,
     loadMessages,
@@ -348,7 +349,9 @@
                 <span class="message-time">{formatTime(message.ts)}</span>
               </div>
               <p class="message-text">{message.text}</p>
-              <ChatAttachments attachments={message.attachments} contextKey={`${accountId}:${activeRoomId}`} />
+              <ChatAttachments attachments={message.attachments} contextKey={`${accountId}:${activeRoomId}`}
+                onattach={accountId && message.authorId === accountId && !message.id.startsWith('temp_')
+                  ? (file, rejected) => uploadAttachment(message.roomId, file, message.id, rejected) : undefined} />
               {#if message.mentions && message.mentions.length > 0}
                 <div class="message-mentions">
                   {#each message.mentions as mention}

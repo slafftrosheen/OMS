@@ -157,17 +157,7 @@
             {:else}
                 <p class="message-text">{message.message}</p>
                 
-                {#if message.attachments && message.attachments.length > 0}
-                    <div class="attachments">
-                        {#each message.attachments as attachment}
-                            <a href={attachment} class="attachment-link" target="_blank" rel="noopener noreferrer">
-                                <Icon name="paperclip" size="xs" /> {attachment.split('/').pop()}
-                            </a>
-                        {/each}
-                    </div>
-                {/if}
-
-                <ChatAttachments attachments={message.voiceAttachments} {contextKey} />
+                <ChatAttachments attachments={[...(message.attachments ?? []), ...(message.voiceAttachments ?? [])]} {contextKey} />
 
                 {#if message.edited}
                     <span class="edited-indicator">({$t('chat.composer.edited')})</span>
@@ -275,23 +265,6 @@
         line-height: 1.5;
         word-wrap: break-word;
         white-space: pre-wrap;
-    }
-
-    .attachments {
-        margin-top: 0.5rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.25rem;
-    }
-
-    .attachment-link {
-        font-size: 0.875rem;
-        color: inherit;
-        text-decoration: underline;
-    }
-
-    .own .attachment-link {
-        color: var(--bg-0);
     }
 
     .edited-indicator {

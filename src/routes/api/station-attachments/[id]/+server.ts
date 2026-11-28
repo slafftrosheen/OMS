@@ -1,17 +1,22 @@
-/**
- * Station attachments API — delete a single attachment
- * DELETE /api/station-attachments/[id]
- *
- * NOTE: the `station_attachments` table is referenced by the parent
- * src/routes/api/station-attachments/+server.ts but no CREATE TABLE for it was
- * found in supabase/migrations. This route mirrors that pattern so the request
- * no longer 404s; if the table is missing the DB call will surface a clear
- * error. A follow-up migration should create `station_attachments`.
- */
-
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-// Query using the request-scoped, RLS-aware Supabase client.
+import { fetchPrivateObject, servePrivateFile } from '$lib/server/files/private-response';
+
+export const GET: RequestHandler = async ({ locals, params, request, url }) => {
+  if (!locals.user) throw error(401, 'Unauthorized');
+  const { data: row, error: lookup } = await locals.supabase.from('station_attachments')
+    .select('file_name,file_type,file_size,file_path,thumbnail_path').eq('id', params.id).maybeSingle();
+  const thumbnail = url.searchParams.get('thumbnail') === '1';
+  const path = thumbnail ? row?.thumbnail_path : row?.file_path;
+  if (lookup || !row || !path) throw error(404, 'Attachment not found');
+  const thumbnailType = /\.png$/i.test(path) ? 'png' : /\.webp$/i.test(path) ? 'webp' : 'jpeg';
+  return servePrivateFile(request, {
+    name: thumbnail ? `thumbnail.${thumbnailType}` : row.file_name, mime: thumbnail ? `image/${thumbnailType}` : row.file_type,
+    size: thumbnail || row.file_size == null ? undefined : Number(row.file_size), inline: !url.searchParams.has('download')
+  }, range => fetchPrivateObject(locals, 'station-attachments', path, request, range));
+};
+
+export const HEAD: RequestHandler = GET;
 
 // DELETE /api/station-attachments/[id]
 export const DELETE: RequestHandler = async ({ params, locals }) => {

@@ -116,8 +116,8 @@ describe('OMS-R11 end-to-end upload readiness and recovery contracts', () => {
     expect(library).not.toContain('storage_path,');
     expect(download).toContain('requireToolkitManager(locals.user)');
     expect(download).toContain(".eq('canvas_id', params.board)");
-    expect(download).toContain("'Cache-Control': 'private, no-store'");
-    expect(download).toContain('blob.size !== row.bytes');
+    expect(download).toContain('size: row.bytes');
+    expect(download).toContain('fetchPrivateObject(locals, TOOLKIT_ASSET_BUCKET');
   });
 
   it('exposes a manual recovery library in the UI, rather than losing upload on snapshot failure', () => {

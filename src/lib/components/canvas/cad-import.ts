@@ -63,7 +63,6 @@ type DxfShape = CadPlannedShape & { sourceLayer: string };
 export type DxfDrawing = Omit<CadImportPlan, 'revision' | 'layerReview' | 'unassignedCount' | 'layerLimitExceeded' | 'missingLayerDestination' | 'shapes'> & {
   shapes: DxfShape[];
 };
-type Pair = [number, string];
 type Record = ProjectableDxfRecord;
 type Matrix = [number, number, number, number, number, number];
 const TAU = Math.PI * 2;
@@ -184,31 +183,35 @@ function plannedBounds(shapes: CadPlannedShape[]) {
     h: Math.max(...points.map((p) => p.y)) - y,
   };
 }
-function parse(text: string) {
+/** Consume ASCII groups in file order. Only the current record is buffered;
+ * unused TABLES and OBJECTS records can be released during the same pass. */
+function* dxfRecords(text: string): Generator<Record> {
   if (text.length > 8 * 1024 * 1024) throw new CadOperationError("limit");
-  if (/AutoCAD Binary DXF|\0/.test(text)) throw new CadOperationError("format");
-  const lines = text
-    .replace(/^\uFEFF/, "")
-    .trimEnd()
-    .split(/\r?\n/);
-  if (lines.length % 2 || lines.length > 500000)
-    throw new CadOperationError("format");
-  const pairs: Pair[] = [];
-  for (let i = 0; i < lines.length; i += 2) {
-    const code = Number(lines[i].trim());
-    if (!lines[i].trim() || !Number.isInteger(code) || code < 0 || code > 1071)
+  if (text.startsWith("AutoCAD Binary DXF") || text.includes("\0")) throw new CadOperationError("format");
+  const content = text.trimEnd();
+  const pair = /([^\r\n]*)(?:\r\n|\r|\n)([^\r\n]*)(?:\r\n|\r|\n|$)/gy;
+  let record: Record | undefined, groups = 0, records = 0;
+  while (pair.lastIndex < content.length) {
+    const fields = pair.exec(content);
+    if (!fields || ++groups > 250000 || record?.type === "EOF") throw new CadOperationError("format");
+    const codeText = fields[1].trim(), code = Number(codeText);
+    if (!codeText || !Number.isInteger(code) || code < 0 || code > 1071)
       throw new CadOperationError("format");
-    pairs.push([code, [1,3].includes(code)?lines[i+1]:lines[i + 1].trim()]);
+    if (code === 999) continue;
+    if (code === 0) {
+      if (++records > 20000) throw new CadOperationError("limit");
+      if (record) yield record;
+      record = { type: fields[2].trim(), pairs: [] };
+    } else {
+      if (!record) throw new CadOperationError("format");
+      record.pairs.push([code, code === 1 || code === 3 ? fields[2] : fields[2].trim()]);
+    }
   }
-  if (pairs.at(-1)?.[0] !== 0 || pairs.at(-1)?.[1] !== "EOF")
-    throw new CadOperationError("format");
-  const records: Record[] = [];
-  for (const pair of pairs) {
-    if (pair[0] === 0) records.push({ type: pair[1], pairs: [] });
-    else if (records.length) records.at(-1)!.pairs.push(pair);
-    else throw new CadOperationError("format");
-  }
-  if (records.length > 20000) throw new CadOperationError("limit");
+  if (record?.type !== "EOF") throw new CadOperationError("format");
+  yield record;
+}
+
+function parse(text: string) {
   const hiddenLayers = new Set<string>();
   const layers = new Map<string, Record>();
   const styles = new Map<string, Record>();
@@ -216,11 +219,12 @@ function parse(text: string) {
     blocks = new Map<string, { base: CadPoint & {z?:number}; records: Record[] }>();
   let section = "",
     block: { base: CadPoint & {z?:number}; records: Record[] } | null = null,
-    units = 0;
-  for (const r of records) {
+    units = 0, hasEntities = false;
+  for (const r of dxfRecords(text)) {
     if (r.type === "SECTION") {
       if (section) throw new CadOperationError("format");
       section = word(r, 2);
+      if (section === "ENTITIES") hasEntities = true;
       if (section === "HEADER") {
         const index = r.pairs.findIndex(
           (p) => p[0] === 9 && p[1] === "$INSUNITS",
@@ -249,7 +253,7 @@ function parse(text: string) {
       else block?.records.push(r);
     }
   }
-  if (section || !pairs.some((p) => p[0] === 2 && p[1] === "ENTITIES"))
+  if (section || !hasEntities)
     throw new CadOperationError("format");
   return { entities, blocks, units, hiddenLayers, layers, styles };
 }

@@ -1,9 +1,8 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { readOrderStoredFile } from '$lib/server/files/order-storage';
-import { safeDownloadFilename } from '$lib/server/files/contract';
+import { serveOrderStoredFile } from '$lib/server/files/order-response';
 
-export const GET: RequestHandler = async ({ params, locals, url }) => {
+export const GET: RequestHandler = async ({ params, locals, url, request }) => {
   const user = locals.user;
   if (!user) throw error(401, 'Unauthorized');
 
@@ -19,23 +18,7 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
   const file = Array.isArray(link.files) ? link.files[0] : link.files;
   if (!file) throw error(404, 'File not found');
 
-  try {
-    // Authenticated binary proxy; never issue long-lived signed URLs.
-    const buffer = await readOrderStoredFile(locals,file);
-    const safeInline = ['application/pdf','image/png','image/jpeg','image/gif','image/webp'].includes(file.mimetype);
-    const disposition = inline && safeInline ? 'inline' : 'attachment';
-    return new Response(new Uint8Array(buffer), {
-      headers: {
-        'Content-Type': file.mimetype || 'application/octet-stream',
-        'Content-Length': String(buffer.length),
-        'Content-Disposition': `${disposition}; filename="${safeDownloadFilename(file.original_name || file.filename)}"`,
-        'Cache-Control': 'private, no-store',
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "sandbox; default-src 'none'"
-      }
-    });
-  } catch (err) {
-    console.error('File download failed:', err);
-    throw error(404, 'File content not found');
-  }
+  return serveOrderStoredFile(locals, file, request, inline);
 };
+
+export const HEAD = GET;

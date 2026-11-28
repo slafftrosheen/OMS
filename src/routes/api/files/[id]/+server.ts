@@ -1,8 +1,9 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { readOrderStoredFile, removeOrderStoredFile } from '$lib/server/files/order-storage';
+import { removeOrderStoredFile } from '$lib/server/files/order-storage';
 import { canManageOrderFile } from '$lib/server/order/draft-contract';
-import { safeDownloadFilename, formatFileRecord, canDeleteGlobalFile } from '$lib/server/files/contract';
+import { serveOrderStoredFile } from '$lib/server/files/order-response';
+import { formatFileRecord, canDeleteGlobalFile } from '$lib/server/files/contract';
 
 async function getAccessibleFile(locals: App.Locals, fileId: string) {
   const { data: links, error: linkError } = await locals.supabase
@@ -17,24 +18,12 @@ async function getAccessibleFile(locals: App.Locals, fileId: string) {
   return file ?? null;
 }
 
-export const GET: RequestHandler = async ({ params, url, locals }) => {
+export const GET: RequestHandler = async ({ params, url, locals, request }) => {
   const file = await getAccessibleFile(locals, params.id);
   if (!file) throw error(404, 'File not found');
 
   if (url.searchParams.get('download') === 'true') {
-    try {
-      const buffer = await readOrderStoredFile(locals,file);
-      return new Response(new Uint8Array(buffer), {
-        headers: {
-          'Content-Type': file.mimetype || 'application/octet-stream',
-          'Content-Length': String(buffer.length),
-          'Content-Disposition': `attachment; filename="${safeDownloadFilename(file.original_name || file.filename)}"`,
-          'Cache-Control': 'private, no-store'
-        }
-      });
-    } catch {
-      throw error(404, 'File content not found');
-    }
+    return serveOrderStoredFile(locals, file, request, false);
   }
 
   return json(formatFileRecord(file));

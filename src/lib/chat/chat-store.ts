@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import type { Room, Message, Attachment, SystemMessageEvent, VoiceDraft } from './types';
+import { fileAttachment } from './file-attachment';
 import { postVoiceMessage } from './voice';
 import { currentUser } from '$lib/auth/authState.svelte';
 import { base } from '$app/paths';
@@ -64,6 +65,12 @@ export function initChatRealtime() {
   // Subscribe to chat_messages table for real-time updates
   const channel = supabase
     .channel(`chat-messages:${ownerId}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_attachments' }, (payload: any) => {
+      const row = payload.new;
+      if (!active || get(currentUser)?.id !== ownerId || typeof row?.id !== 'string' || !row.message_id ||
+          !row.room_id || !row.file_name || row.attachment_kind === 'voice' || String(row.file_type).toLowerCase().startsWith('audio/')) return;
+      rememberMessageFile(row.room_id, row.message_id, fileAttachment(row));
+    })
     .on(
       'postgres_changes',
       {
@@ -145,9 +152,24 @@ let messageRevision = 0;
 const snapshotReads = new Map<symbol, number>();
 const messageChanges = new Map<string, { revision: number; deleted: boolean; patch: Partial<Message> }>();
 
+const fileChanges = new Map<string, { revision: number; messageId: string; roomId: string; file: Attachment }>();
+
+function appendFile(message: Message, file: Attachment): Message {
+  const attachments = message.attachments ?? [];
+  return attachments.some(item => item.id === file.id) ? message : { ...message, attachments: [...attachments, file] };
+}
+
+function rememberMessageFile(roomId: string, messageId: string, file: Attachment) {
+  if (!snapshotReads.size && !get(messages).some(message => message.roomId === roomId && message.id === messageId)) return;
+  fileChanges.set(file.id, { revision: ++messageRevision, roomId, messageId, file });
+  messages.update(rows => rows.map(message => message.id === messageId && message.roomId === roomId ? appendFile(message, file) : message));
+  pruneMessageChanges();
+}
+
 function pruneMessageChanges() {
   const oldest = snapshotReads.size ? Math.min(...snapshotReads.values()) : messageRevision;
   for (const [id, change] of messageChanges) if (change.revision <= oldest) messageChanges.delete(id);
+  for (const [id, change] of fileChanges) if (change.revision <= oldest) fileChanges.delete(id);
 }
 function beginMessageSnapshot() {
   const token = Symbol(), revision = messageRevision;
@@ -159,6 +181,10 @@ function applyMessageChanges(byId: Map<string, Message>, revision: number) {
     if (change.revision <= revision) continue;
     if (change.deleted) byId.delete(id);
     else { const existing = byId.get(id); if (existing) byId.set(id, { ...existing, ...change.patch }); }
+  }
+  for (const { revision: added, messageId, roomId, file } of fileChanges.values()) {
+    const message = byId.get(messageId);
+    if (added > revision && message?.roomId === roomId) byId.set(messageId, appendFile(message, file));
   }
 }
 
@@ -257,7 +283,7 @@ export function resetChatState() {
   pendingWrites.clear();
   optimisticIds.clear();
   historyReads.clear(); hydrationLanes.clear();
-  snapshotReads.clear(); messageChanges.clear(); messageRevision = 0;
+  snapshotReads.clear(); messageChanges.clear(); fileChanges.clear(); messageRevision = 0;
   messages.set([]);
   roomDraftSession.reset();
   roomHistory.set({});
@@ -413,7 +439,8 @@ export async function sendVoiceMessage(roomId: string, draft: VoiceDraft, signal
 export async function uploadAttachment(
   roomId: string,
   file: File,
-  messageId?: string
+  messageId?: string,
+  onRejected?: (reason: 'size' | 'audio') => void
 ): Promise<Attachment | null> {
   const write = beginWrite(60000);
   if (!write) return null;
@@ -430,10 +457,17 @@ export async function uploadAttachment(
       signal: write.signal,
     });
     if (!write.isCurrent()) return null;
-    if (!res.ok || write.signal.aborted) throw new Error('File upload failed');
+    if (write.signal.aborted) throw new Error('File upload failed');
+    if (res.status === 413 && onRejected) { onRejected('size'); return null; }
+    if (!res.ok) {
+      const rejection = onRejected && res.status === 400 ? await res.json().catch(() => null) : null;
+      if (onRejected && rejection?.code === 'USE_VOICE_UPLOAD' && write.isCurrent()) { onRejected('audio'); return null; }
+      throw new Error('File upload failed');
+    }
     const data = await res.json();
     if (!write.isCurrent()) return null;
     if (write.signal.aborted || !data.success || typeof data.attachment?.id !== 'string') throw new Error('Invalid upload response');
+    if (messageId) rememberMessageFile(roomId, messageId, data.attachment);
     return data.attachment;
   } catch {
     if (write.isCurrent()) notify('File upload failed', { urgency: 'urgent' });

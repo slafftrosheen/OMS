@@ -32,7 +32,9 @@ function fixture() {
       state.removals.push([...paths]); paths.forEach(path => objects.delete(path));
       return { data: [], error: null };
     },
-    download: async (path: string) => ({ data: objects.has(path) ? new Blob([objects.get(path)!]) : null, error: null })
+    createSignedUrl: async (path: string) => objects.has(path)
+      ? { data: { signedUrl: 'https://storage.example/' + path }, error: null }
+      : { data: null, error: { statusCode: '404' } }
   };
   const db: any = {
     storage: { from: (name: string) => { expect(name).toBe('toolkit-assets'); return bucket; } },
@@ -118,7 +120,8 @@ describe('Independent Toolkit recovery copies', () => {
     await DELETE({ locals, url: new URL(`https://oms.example/api/ai/canvas?id=${source}`) } as any);
     expect(state.objects.has(`${source}/${first}`)).toBe(false);
     const file = await GET({ locals, params: { board: copied.id, asset: document.fileId },
-      request: new Request('https://oms.example/file') } as any);
+      request: new Request('https://oms.example/file'),
+      fetch: async (url: string) => new Response(state.objects.get(new URL(url).pathname.slice(1))) } as any);
     expect(await file.text()).toBe('%PDF-1.7');
   });
 

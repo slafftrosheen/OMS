@@ -112,7 +112,7 @@ describe('OMS-R12 Order and Draft Order contract',()=>{
     expect(upload).toContain('buildOrderFileLink(order.id,file.id');
     expect(link).toContain('draft_order_id: orderId');
     expect(get).toContain(".eq('draft_order_id', order.id)");
-    expect(download).toContain('readOrderStoredFile(locals,file)');
+    expect(download).toContain('serveOrderStoredFile(locals, file, request, inline)');
     expect(download).not.toContain('getSignedUrl(');
     expect(upload).not.toContain('storageService.upload');
   });

@@ -58,12 +58,12 @@ describe('OMS-R18 canonical attachment pagination',()=>{
     const panel=read('src/lib/order/OrderFiles.svelte');
     expect(panel).toContain('announceOrderFilesChanged(id)');
     expect(panel).toContain('onChanged?.()');
-    expect(panel).toContain('if (failed.length) fileError');
+    expect(panel).toContain('if (mounted && id === orderId && failed.length) fileError');
     expect(panel).toContain('if (version !== requestVersion || id !== orderId) return');
   });
   it('preserves delete errors across a reconciliation refresh and rejects inconsistent next pages',()=>{
     const panel=read('src/lib/order/OrderFiles.svelte');
-    expect(panel).toContain('if (deletionError) fileError = deletionError');
+    expect(panel).toContain('if (mounted && id === orderId && deletionError) fileError = deletionError');
     expect(panel).toContain('if (!reset && files.length < result.total && !result.files.length)');
     expect(panel).toContain('if (!reset && result.files.some(f => files.some');
   });

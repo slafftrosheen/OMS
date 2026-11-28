@@ -3,6 +3,7 @@
   import { t } from 'svelte-i18n';
   import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
   import PdfAnnotationsLayer from './PdfAnnotationsLayer.svelte';
+  import { pdfRasterSize } from './raster-size';
 
   let { src = '', maxScale = 3, defaultScale = 1, po = '', revision = 'current' } = $props<{
     src?: string; maxScale?: number; defaultScale?: number; po?: string; revision?: string;
@@ -13,6 +14,9 @@
   let pageNum = $state(1), pageCount = $state(1);
   // A default is a mount-time seed; page/zoom buttons own the live viewport.
   let scale = $state(untrack(() => defaultScale));
+  const minZoom = .001;
+  let fitMode = $state(true);
+  let fitGeneration = 0;
   let mounted = $state(false), visible = $state(false), full = $state(false);
   let pdfDoc = $state.raw<PDFDocumentProxy | null>(null);
   let documentLoading = $state(false), painting = $state(false), error = $state('');
@@ -37,39 +41,57 @@
   }
   function boundedZoom(value: number) {
     const maximum = Number.isFinite(maxScale) ? Math.max(.5, maxScale) : 3;
-    return Math.min(maximum, Math.max(.5, Number.isFinite(value) ? value : 1));
+    return Math.min(maximum, Math.max(minZoom, Number.isFinite(value) ? value : 1));
   }
   function setZoom(value: number) {
-    scale = boundedZoom(Math.round(value * 100) / 100);
-    try { localStorage.setItem('rf_pdf_zoom', String(scale)); } catch { /* Preference storage is optional. */ }
+    fitMode = false; fitGeneration++;
+    scale = boundedZoom(Math.round(value * 10000) / 10000);
+    try {
+      localStorage.setItem('rf_pdf_zoom', String(scale));
+      localStorage.setItem('rf_pdf_zoom_mode', 'manual');
+    } catch { /* Preference storage is optional. */ }
   }
   async function fitToWidth() {
-    const doc = pdfDoc, currentPage = pageNum;
+    const doc = pdfDoc, currentPage = pageNum, token = ++fitGeneration;
     if (!doc || !container) return;
     try {
       const page = await doc.getPage(currentPage);
-      if (!mounted || pdfDoc !== doc || pageNum !== currentPage || !container) return;
+      if (!mounted || !fitMode || token !== fitGeneration || pdfDoc !== doc || pageNum !== currentPage || !container) return;
       const width = container.clientWidth - 24;
       if (width <= 0) return;
       const fit = boundedZoom(width / page.getViewport({ scale: 1 }).width);
-      if (Math.abs(fit - scale) > .01) setZoom(fit);
+      scale = fit;
     } catch { /* A document switch can destroy an outstanding page read. */ }
+  }
+  function selectFit() {
+    fitMode = true;
+    try { localStorage.setItem('rf_pdf_zoom_mode', 'fit'); } catch { /* Preference storage is optional. */ }
+    void fitToWidth();
   }
   const prev = () => { if (pageNum > 1) pageNum--; };
   const next = () => { if (pageNum < pageCount) pageNum++; };
 
   onMount(() => {
-    try { const saved = localStorage.getItem('rf_pdf_zoom'); if (saved) scale = boundedZoom(Number(saved)); }
+    try {
+      const saved = localStorage.getItem('rf_pdf_zoom');
+      if (saved && localStorage.getItem('rf_pdf_zoom_mode') === 'manual') { scale = boundedZoom(Number(saved)); fitMode = false; }
+    }
     catch { /* Use the supplied default when storage is unavailable. */ }
     scale = boundedZoom(scale);
     mounted = true;
-    const resize = new ResizeObserver(() => { void fitToWidth(); });
+    const resize = new ResizeObserver(() => { if (fitMode) void fitToWidth(); });
     if (container) resize.observe(container);
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { visible = true; observer.disconnect(); }
     }, { threshold: .1 });
     if (hostEl) observer.observe(hostEl);
     return () => { mounted = false; observer.disconnect(); resize.disconnect(); };
+  });
+
+  $effect(() => {
+    // Mixed-size documents need a new fit on each page. A manually chosen
+    // zoom is shared between pages and survives a resize of the host panel.
+    if (fitMode && pdfDoc && pageNum) void fitToWidth();
   });
 
   $effect(() => {
@@ -93,7 +115,6 @@
         loaded = doc;
         pageCount = doc.numPages;
         pdfDoc = doc;
-        void fitToWidth();
       } catch (err) {
         if (active) { console.error('Unable to load PDF', err); error = $t('pdf.error'); }
       } finally { if (active) documentLoading = false; }
@@ -126,15 +147,15 @@
         const page = await doc.getPage(currentPage);
         if (!active || token !== paintGeneration) return;
         const viewport = page.getViewport({ scale: zoom });
-        const ratio = window.devicePixelRatio || 1;
+        const raster = pdfRasterSize(viewport.width, viewport.height, window.devicePixelRatio);
         const context = canvas.getContext('2d');
         if (!context) throw new Error('PDF canvas unavailable');
-        canvas.width = Math.floor(viewport.width * ratio);
-        canvas.height = Math.floor(viewport.height * ratio);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        canvas.width = raster.width;
+        canvas.height = raster.height;
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
         const task = page.render({ canvasContext: context, viewport,
-          transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] });
+          transform: [raster.scaleX, 0, 0, raster.scaleY, 0, 0] });
         renderTask = task;
         await task.promise;
         if (active && token === paintGeneration) {
@@ -164,16 +185,16 @@
         <div class="row">
           <button
             class="tag"
-            onclick={() => setZoom(scale - 0.2)}
-            aria-label="Zoom out" disabled={scale <= 0.5}>-
+            onclick={() => setZoom(scale - Math.min(.2, scale / 4))}
+            aria-label="Zoom out" disabled={scale <= minZoom}>-
           </button>
-          <div class="tag">{Math.round(scale * 100)}%</div>
+          <div class="tag">{scale < .1 ? Number((scale * 100).toFixed(1)) : Math.round(scale * 100)}%</div>
           <button
             class="tag"
-            onclick={() => setZoom(scale + 0.2)}
+            onclick={() => setZoom(scale + Math.min(.2, scale / 4))}
             aria-label="Zoom in" disabled={scale >= maxScale}>+
           </button>
-          <button class="tag" onclick={fitToWidth}>Fit</button>
+          <button class="tag" onclick={selectFit} aria-pressed={fitMode}>Fit</button>
         </div>
         <button class="tag" onclick={()=>full=!full}>{full?'Close':'Full screen'}</button>
       </div>

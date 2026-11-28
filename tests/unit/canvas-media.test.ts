@@ -116,12 +116,19 @@ describe('Authenticated byte ranges for media seeking', () => {
     let downloads = 0;
     const query: any = { select:() => query, eq:() => query, maybeSingle:async () => ({ data:{ bytes:10, mime_type:'video/mp4', file_name:'movie.mp4', storage_path:'private' }, error:null }) };
     const event: any = { params:{board,asset:assetId}, request:new Request('https://oms.example/api/media', {headers:{range:'bytes=2-5'}}),
-      locals:{user:{id:'manager',role:'RD'},supabase:{from:() => query,storage:{from:() => ({download:async () => { downloads++; return {data:new Blob(['0123456789']),error:null}; }})}}} };
+      fetch: async (_url: string, init: RequestInit) => {
+        downloads++;
+        expect(new Headers(init.headers).get('range')).toBe('bytes=2-5');
+        return new Response('2345', { status: 206, headers: { 'Content-Range': 'bytes 2-5/10' } });
+      },
+      locals:{user:{id:'manager',role:'RD'},supabase:{from:() => query,storage:{from:() => ({
+        createSignedUrl:async () => ({data:{signedUrl:'https://storage.example/private'},error:null})})}}} };
     const response = await GET(event);
     expect(response.status).toBe(206); expect(response.headers.get('content-range')).toBe('bytes 2-5/10');
     expect(await response.text()).toBe('2345');
     event.request = new Request('https://oms.example/api/media', {headers:{range:'bytes=20-'}});
     expect((await GET(event)).status).toBe(416); expect(downloads).toBe(1);
+    event.request = new Request(event.request.url, { method: 'HEAD' });
     expect((await HEAD(event)).headers.get('content-length')).toBe('10'); expect(downloads).toBe(1);
     event.locals.user = {id:'operator',role:'Operator'};
     await expect(GET(event)).rejects.toMatchObject({status:403});
@@ -133,7 +140,8 @@ describe('Authenticated byte ranges for media seeking', () => {
       data:{bytes:content.length,mime_type:'application/pdf',file_name:filename,storage_path:'private'},error:null
     }) };
     const event: any = {params:{board,asset:assetId},request:new Request('https://oms.example/api/media'),
-      locals:{user:{id:'manager',role:'RD'},supabase:{from:() => query,storage:{from:() => ({download:async () => ({data:new Blob([content]),error:null})})}}}};
+      fetch: async () => new Response(content),
+      locals:{user:{id:'manager',role:'RD'},supabase:{from:() => query,storage:{from:() => ({createSignedUrl:async () => ({data:{signedUrl:'https://storage.example/private'},error:null})})}}}};
     for (const name of ['чертёж 01.pdf', 'Izkārtne – Rīga.pdf']) {
       filename = name;
       const response = await GET(event);

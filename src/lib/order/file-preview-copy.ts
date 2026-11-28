@@ -1,4 +1,5 @@
 const en = {
+  fileSizeLimit: 'Choose a nonempty file up to 25 MiB.', unsupportedFile: 'This file format is not supported.',
   loading: 'Loading DXF preview…', failed: 'This DXF cannot be previewed. The original file is still available to download.',
   limit: 'DXF previews support files up to 8 MiB. Download the original to open it in CAD.',
   partial: 'Some entities are not shown in this preview:', units: 'Drawing units are not declared; this preview does not establish physical size.',
@@ -8,6 +9,7 @@ const en = {
   reviewedDxf: 'Reviewed DXF', sourcePage: 'Source page', sourceRevision: 'Drawing revision', scope: 'Review scope', selected: 'Selection', all: 'Whole page', preflight: 'Production check', curveMode: 'Curve export', cuttingLayers: 'Cutting layers', byColor: 'By colour', standard: 'Standard', sharedCuts: 'Shared cuts', enabled: 'On', disabled: 'Off', omissions: 'Omitted objects', enabledProductionLayers: 'All enabled production layers', filteredByLayer: 'Objects excluded by layer', objectColors: 'Object colors'
 };
 const ru: typeof en = {
+  fileSizeLimit: 'Выберите непустой файл размером до 25 МиБ.', unsupportedFile: 'Этот формат файла не поддерживается.',
   loading: 'Загрузка DXF…', failed: 'Не удалось показать DXF. Исходный файл доступен для скачивания.',
   limit: 'Предпросмотр DXF поддерживает файлы до 8 МиБ. Скачайте исходник для открытия в CAD.',
   partial: 'В предпросмотре не показаны объекты:', units: 'Единицы чертежа не указаны; предпросмотр не определяет физические размеры.',
@@ -17,6 +19,7 @@ const ru: typeof en = {
   reviewedDxf: 'Проверенный DXF', sourcePage: 'Исходная страница', sourceRevision: 'Версия чертежа', scope: 'Область проверки', selected: 'Выбранные объекты', all: 'Вся страница', preflight: 'Производственная проверка', curveMode: 'Экспорт кривых', cuttingLayers: 'Слои реза', byColor: 'По цвету', standard: 'Стандартные', sharedCuts: 'Общие резы', enabled: 'Вкл.', disabled: 'Выкл.', omissions: 'Пропущенные объекты', enabledProductionLayers: 'Все включённые производственные слои', filteredByLayer: 'Объекты вне слоёв экспорта', objectColors: 'Цвета объектов'
 };
 const lv: typeof en = {
+  fileSizeLimit: 'Izvēlieties failu, kas nav tukšs un nepārsniedz 25 MiB.', unsupportedFile: 'Šis faila formāts netiek atbalstīts.',
   loading: 'Ielādē DXF priekšskatījumu…', failed: 'Šo DXF nevar priekšskatīt. Oriģinālais fails joprojām ir lejupielādējams.',
   limit: 'DXF priekšskatījums atbalsta failus līdz 8 MiB. Lejupielādējiet oriģinālu atvēršanai CAD.',
   partial: 'Priekšskatījumā nav attēloti daži objekti:', units: 'Rasējuma mērvienības nav norādītas; priekšskatījums nenosaka fiziskos izmērus.',

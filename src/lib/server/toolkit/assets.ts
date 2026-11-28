@@ -33,17 +33,8 @@ export function signatureMatches(mime: string, header: Uint8Array): boolean {
   return false;
 }
 
-/** One RFC7233 byte range, sufficient for media seeking and PDF previews. */
-export function toolkitByteRange(value: string | null, size: number): { start: number; end: number } | null | false {
-  if (!value) return null;
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value.trim());
-  if (!match || (!match[1] && !match[2])) return false;
-  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
-  const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
-    (!match[1] && Number(match[2]) === 0) || start < 0 || start >= size || end < start) return false;
-  return { start, end };
-}
+export { fileByteRange as toolkitByteRange } from '../files/private-response';
+
 export function isUuid(value: unknown): value is string {
   return typeof value === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);

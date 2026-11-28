@@ -13,6 +13,7 @@
     rooms,
     messages,
     sendMessage,
+    uploadAttachment,
     sendVoiceMessage,
     loadRooms,
     loadMessages,
@@ -350,7 +351,9 @@
 
                     <div class="bubble">
                       <p>{message.text}</p>
-                      <ChatAttachments attachments={message.attachments} contextKey={`${accountId}:${activeRoomId}`} />
+                      <ChatAttachments attachments={message.attachments} contextKey={`${accountId}:${activeRoomId}`}
+                onattach={accountId && message.authorId === accountId && !message.id.startsWith('temp_')
+                  ? (file, rejected) => uploadAttachment(message.roomId, file, message.id, rejected) : undefined} />
                     </div>
 
                     {#if message.authorId === $currentUser?.id}

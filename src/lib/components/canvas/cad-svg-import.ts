@@ -6,6 +6,7 @@ import { SVG_MM_PER_PIXEL, SVG_NS, svgDiagonal, svgNestedViewport, svgRelativeLe
 import { readSvgGradient, svgPaintReference, type SvgGradientFill } from './cad-svg-gradient';
 import { SVG_SHAPES, svgContours, svgTransformedContours } from './cad-svg-path';
 import { svgHref, svgLocalFragment } from './cad-svg-references';
+import { svgStyleReader } from './cad-svg-styles';
 
 export const SVG_IMPORT_LIMIT = 8 * 1024 * 1024;
 const MAX_EXPANDED_ELEMENTS = 20_000;
@@ -31,14 +32,6 @@ const passive = new Set(['title', 'desc', 'metadata', 'defs', 'linearGradient', 
 const containers = new Set(['g', 'svg', 'symbol']);
 const unsupportedEffects = ['mask', 'filter', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode'];
 const supportedGraphics = (tag: string) => SVG_SHAPES.has(tag) || containers.has(tag) || tag === 'use';
-
-function readStyle(element: Element) {
-  const style = new Map((element.getAttribute('style') ?? '').split(';').flatMap(declaration => {
-    const colon = declaration.indexOf(':');
-    return colon < 0 ? [] : [[declaration.slice(0, colon).trim().toLowerCase(), declaration.slice(colon + 1).trim()] as const];
-  }));
-  return (name: string) => style.get(name) ?? element.getAttribute(name)?.trim();
-}
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 function alpha(value = '1') {
@@ -132,7 +125,13 @@ function containsArtwork({ clip, viewport }: ImportClip, contours: CadContour[],
  * The document, stylesheets and resource references never reach the canvas. */
 export function readVectorSvg(source: string) {
   if (source.length > SVG_IMPORT_LIMIT) throw new Error('svg-input-limit');
-  if (/<!DOCTYPE/i.test(source)) throw new Error('svg-format');
+  if (/<!DOCTYPE/i.test(source)) {
+    // CorelDRAW and Illustrator commonly declare the standard SVG 1.1 DTD.
+    // Strip this exact inert declaration before XML parsing. Custom external
+    // identifiers, internal subsets and entity declarations remain unsupported.
+    source = source.replace(/<!DOCTYPE\s+svg\s+PUBLIC\s+(["'])-\/\/W3C\/\/DTD SVG 1\.1\/\/EN\1\s+(["'])https?:\/\/www\.w3\.org\/Graphics\/SVG\/1\.1\/DTD\/svg11\.dtd\2\s*>/, '');
+    if (/<!DOCTYPE/i.test(source)) throw new Error('svg-format');
+  }
   const xml = new DOMParser().parseFromString(source, 'image/svg+xml');
   const root = xml.documentElement;
   if (root.localName !== 'svg' || root.namespaceURI && root.namespaceURI !== SVG_NS || xml.querySelector('parsererror'))
@@ -140,7 +139,7 @@ export function readVectorSvg(source: string) {
   const { width, height, matrix, estimated, userViewport } = svgViewport(root);
   const warnings = new Set<string>();
   if (estimated) warnings.add('svg-estimated-size');
-  if (xml.querySelector('style') || Array.from(xml.childNodes).some(n => n.nodeName === 'xml-stylesheet'))
+  if (Array.from(xml.childNodes).some(n => n.nodeName === 'xml-stylesheet'))
     warnings.add('svg-style');
   const paths: VectorDocument['paths'] = [], ids = new Map<string, Element | null>();
   const elements = xml.getElementsByTagName('*');
@@ -148,14 +147,7 @@ export function readVectorSvg(source: string) {
   for (const element of elements) {
     if (element.id) ids.set(element.id, ids.has(element.id) ? null : element);
   }
-  const styleCache = new WeakMap<Element, ReturnType<typeof readStyle>>();
-  const styleReader = (element: Element) => {
-    const cached = styleCache.get(element);
-    if (cached) return cached;
-    const style = readStyle(element);
-    styleCache.set(element, style);
-    return style;
-  };
+  const styleReader = svgStyleReader(root, warnings);
   const expanding = new Set<Element>();
   let count = 0, nodes = 0, visited = 0, attributeWork = 0;
   const colors = new Map<string, ReturnType<typeof normalizedColor>>();
@@ -185,7 +177,7 @@ export function readVectorSvg(source: string) {
     return target && target.namespaceURI === root.namespaceURI ? target : null;
   }
 
-  function useTranslation(attr: ReturnType<typeof readStyle>, viewport: SvgViewportSize) {
+  function useTranslation(attr: ReturnType<typeof styleReader>, viewport: SvgViewportSize) {
     return svgTranslate(svgRelativeLength(attr('x') ?? '0', viewport.width), svgRelativeLength(attr('y') ?? '0', viewport.height));
   }
 

@@ -5,6 +5,7 @@
   import { localizedMaterialName } from '$lib/profiles/material-catalog';
   import { MAX_PDF_PAGE_NUMBER, MAX_VISUAL_PDF_PAGES, parsePdfPageRange, type PdfPageScope } from '$lib/pdf/page-range';
   import { proposalsToPatch, proposalMatchesCurrent, type IntakeProposal, type IntakeResponse } from './intake-contract';
+  import { typedOrderFile } from './file-limits';
   import {fetchAllOrderFiles,watchOrderFilesChanged,announceOrderFilesChanged} from './order-files-client';
   import MaterialSelect from '$lib/profiles/components/fields/MaterialSelect.svelte';
   import {applyProductionFacts, appendOrderProductionFacts, isOrderProductionFact, recheckProductionSelection, productionCurrentValue, getProductionMaterialPicker, getProductionSelectionConflicts, resolveManualProductionMaterial, ProductionIntakeError, type IntakeMaterial, type ProductionReview} from './production-intake';
@@ -162,9 +163,10 @@
   function cancelAnalysis(){analysisController?.abort();notice=$t('orderIntake.cancelled');}
   async function uploadSource(event:Event){
     const input=event.currentTarget as HTMLInputElement;
-    const file=input.files?.[0];input.value='';
+    const selected=input.files?.[0];input.value='';
+    const file=selected && typedOrderFile(selected);
     if(!file||!editable||uploading||analyzing||applying)return;
-    const mime=file.type||({pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'} as Record<string,string>)[file.name.split('.').pop()?.toLowerCase()??''];
+    const mime=file.type;
     if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(mime)){
       problem=$t('orderIntake.uploadFormat');return;
     }
@@ -210,7 +212,7 @@
   }
   async function uploadAndAnalyze(event:Event){
     const input=event.currentTarget as HTMLInputElement;
-    const picked=Array.from(input.files??[]);input.value='';
+    const picked=Array.from(input.files??[], typedOrderFile);input.value='';
     if(!picked.length||!editable||uploading||analyzing||applying)return;
     const capturedOrder=orderId;
     uploading=true;problem='';
