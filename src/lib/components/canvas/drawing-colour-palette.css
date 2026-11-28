@@ -1,0 +1,102 @@
+.drawing-colour-dock {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  height: 100%;
+  min-height: 0;
+  padding: 1px 2px;
+  background: var(--bg-1);
+}
+.drawing-colour-wells {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+.drawing-colour-wells::-webkit-scrollbar { display: none; }
+.drawing-colour-wells > .drawing-colour-well {
+  position: relative;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: 17px;
+  min-height: 17px;
+  flex: none;
+  border: 1px solid rgb(0 0 0 / 27%);
+  border-bottom-width: 0;
+  border-radius: 0;
+  padding: 0;
+}
+.drawing-colour-wells > .drawing-colour-well:last-child { border-bottom-width: 1px; }
+.drawing-workspace .drawing-colour-wells > .drawing-colour-well:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+}
+.drawing-colour-wells > .drawing-colour-well[data-none],
+.drawing-workspace .drawing-colour-wells > .drawing-colour-well[data-none]:hover {
+  background: linear-gradient(to bottom right, transparent calc(50% - 1px), #ce252e 50%, transparent calc(50% + 1px)), #fff;
+}
+.drawing-colour-well[data-fill]::before {
+  content: '';
+  position: absolute;
+  left: 1px; top: 1px;
+  width: 5px; height: 5px;
+  box-sizing: border-box;
+  background: white;
+  border: 1px solid #242424;
+}
+.drawing-colour-well[data-outline]::after {
+  content: '';
+  position: absolute;
+  right: 1px; bottom: 1px;
+  width: 5px; height: 5px;
+  box-sizing: border-box;
+  border: 1px solid white;
+  outline: 1px solid #242424;
+}
+.drawing-colour-well:hover:not(:disabled), .drawing-colour-variations button:hover:not(:disabled),
+.drawing-workspace .drawing-colour-well:focus-visible, .drawing-colour-variations button:focus-visible {
+  outline: 1px solid #fff;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 3px #242424;
+  z-index: 1;
+}
+.drawing-colour-dock > .drawing-colour-scroll {
+  height: 13px;
+  min-height: 13px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: 11px;
+}
+.drawing-colour-dock:not([data-scrollable]) > .drawing-colour-scroll { display: none; }
+.drawing-colour-variations {
+  position: fixed;
+  z-index: 1000;
+  display: grid;
+  grid-template-columns: repeat(3, 25px);
+  gap: 0;
+  padding: 4px;
+  border: 1px solid var(--border, #777);
+  background: var(--bg-1, #fff);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 22%);
+}
+.drawing-colour-variations button {
+  width: 25px; height: 25px;
+  min-height: 25px;
+  padding: 0;
+  border: 1px solid rgb(0 0 0 / 25%);
+  border-radius: 0;
+}
+@media (pointer: coarse) {
+  .drawing-colour-wells > .drawing-colour-well { height: 30px; min-height: 30px; }
+  .drawing-colour-dock > .drawing-colour-scroll { height: 24px; min-height: 24px; }
+}

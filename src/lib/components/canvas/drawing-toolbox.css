@@ -1,0 +1,49 @@
+/* Keep the entire desktop toolbox within reach on a typical laptop display. */
+.drawing-corel-tools.drawing-tools { gap: 2px; padding: 3px 0; }
+.drawing-corel-tools .drawing-tool-section { gap: 0; }
+.drawing-corel-tools .drawing-tool-section + .drawing-tool-section { padding-top: 2px; }
+.drawing-corel-tools .drawing-tool-group {
+  width: var(--drawing-tool-slot);
+  min-height: 27px;
+}
+.drawing-workspace .drawing-corel-tools .drawing-button {
+  width: 100%;
+  min-height: 26px;
+  border-radius: 2px;
+}
+.drawing-corel-tools .drawing-tool-expand {
+  display: grid;
+  place-items: end;
+  width: 13px;
+  height: 14px;
+  padding: 0 2px 2px 0;
+  color: var(--ink-secondary);
+  background: transparent;
+}
+.drawing-corel-tools .drawing-tool-expand span {
+  width: 0;
+  height: 0;
+  border-bottom: 6px solid currentColor;
+  border-left: 6px solid transparent;
+}
+.drawing-corel-tools .drawing-tool-group:hover .drawing-tool-expand,
+.drawing-corel-tools .drawing-tool-expand[aria-expanded='true'] {
+  color: var(--ink-primary);
+  transform: none;
+}
+.drawing-workspace .drawing-corel-tools [data-toolbox-expanded='true'] > .drawing-button {
+  border-color: var(--border);
+  background: var(--bg-2);
+}
+.drawing-corel-flyout.drawing-tool-flyout { width: max-content; min-width: 178px; }
+.drawing-corel-flyout.drawing-tool-flyout button { min-height: 29px; padding: 4px 8px; }
+.drawing-corel-flyout [aria-checked='true'] { background: var(--brand-soft); }
+.drawing-corel-flyout button:focus-visible, .drawing-corel-tools button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .drawing-corel-tools .drawing-tool-group, .drawing-workspace .drawing-corel-tools .drawing-button,
+  .drawing-corel-flyout.drawing-tool-flyout button { min-height: 44px; }
+  .drawing-corel-tools .drawing-tool-expand { width: 22px; height: 22px; padding: 0 3px 3px 0; }
+}

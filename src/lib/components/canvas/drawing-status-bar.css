@@ -1,0 +1,68 @@
+.drawing-status-bar {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  line-height: 1.15;
+}
+.drawing-status-position, .drawing-status-context {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  min-width: 0;
+}
+.drawing-status-position {
+  flex: 0 1 19ch;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.drawing-status-bar .drawing-status-cursor {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawing-status-units { color: var(--ink-secondary); font-size: 10px; white-space: nowrap; }
+.drawing-status-context { flex: 1 1 12rem; }
+.drawing-status-bar .drawing-status-object, .drawing-status-bar .drawing-status-text {
+  display: block;
+  text-align: start;
+  line-height: 1.15;
+  animation: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawing-status-bar .drawing-status-object { font-weight: 600; }
+.drawing-status-paints { display: flex; align-items: center; min-width: 0; }
+.drawing-status-bar .drawing-status-paints button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 23ch;
+  padding: 2px 7px;
+  border-inline-start: 1px solid var(--border);
+}
+.drawing-status-paints svg { width: 15px; height: 15px; flex: none; }
+.drawing-status-bar .drawing-status-paint-text {
+  display: inline;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawing-status-bar .drawing-status-chip { width: 14px; height: 14px; box-sizing: border-box; }
+.drawing-status-chip.is-bitmap { background: repeating-conic-gradient(var(--ink-secondary) 0 25%, var(--bg-1) 0 50%) 0 0 / 6px 6px; }
+@container (max-width: 720px) {
+  .drawing-status-bar { gap: 6px; }
+  .drawing-status-bar .drawing-status-paint-text { display: none; }
+  .drawing-status-bar .drawing-status-position { flex-basis: 14ch; }
+}
+@container (max-width: 420px) {
+  .drawing-status-bar .drawing-status-position { display: none; }
+  .drawing-status-bar .drawing-status-paints button { padding-inline: 4px; }
+}

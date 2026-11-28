@@ -4,10 +4,11 @@
 .drawing-layer-controls select { min-width: 0; width: 100%; }
 .drawing-tree-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .drawing-tree-actions button { flex: 1 1 auto; min-height: 26px; }
-.drawing-object-tree { display: flex; flex-direction: column; border: 1px solid var(--border-color, #cbd5e1); border-radius: 3px; max-height: 52vh; overflow: auto; }
-.drawing-tree-row { display: flex; align-items: center; gap: 3px; min-height: 30px; padding: 2px 3px; cursor: default; border-bottom: 1px solid var(--border-color, #cbd5e1); }
-.drawing-tree-row:last-child { border-bottom: 0; }
-.drawing-tree-row.is-selected { background: color-mix(in srgb, var(--brand, #2563eb) 16%, transparent); }
+.drawing-object-tree { display: flex; flex-direction: column; border: 1px solid var(--border, #cbd5e1); border-radius: 3px; max-height: 52vh; overflow: auto; }
+.drawing-tree-row { position: relative; display: flex; align-items: center; gap: 3px; min-height: 26px; padding: 0 3px; padding-inline-start: calc(3px + var(--tree-indent, 0px)); cursor: default; }
+.drawing-tree-row:not([aria-level="1"])::before { content: ''; position: absolute; inset-inline-start: calc(var(--tree-indent) - 4px); top: 0; height: 50%; width: 6px; border-inline-start: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.drawing-tree-row[aria-disabled="true"] .drawing-tree-label { color: var(--ink-secondary); }
+.drawing-tree-row.is-selected { background: color-mix(in srgb, var(--brand, #2563eb) 18%, var(--bg-1, white)); border-inline-start: 2px solid var(--brand, #2563eb); padding-inline-start: calc(1px + var(--tree-indent, 0px)); }
 .drawing-tree-row:focus-visible { outline: 2px solid var(--brand, #2563eb); outline-offset: -2px; }
 .drawing-tree-row.is-context .drawing-tree-name { font-style: italic; }
 .drawing-tree-label { display: flex; align-items: center; align-self: stretch; gap: 3px; flex: 1; min-width: 0; }
@@ -16,10 +17,25 @@
 .drawing-tree-label > svg { flex: 0 0 16px; }
 .drawing-tree-row[data-drop-side="front"] { box-shadow: inset 0 2px var(--brand, #2563eb); }
 .drawing-tree-row[data-drop-side="behind"] { box-shadow: inset 0 -2px var(--brand, #2563eb); }
-.drawing-tree-expander, .drawing-tree-lock { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-width: 24px; height: 26px; padding: 2px; flex: 0 0 24px; }
+.drawing-tree-expander, .drawing-tree-lock { display: inline-flex; align-items: center; justify-content: center; width: 22px; min-width: 22px; height: 24px; min-height: 24px; padding: 2px; flex: 0 0 22px; border: 0; background: transparent; color: inherit; }
 .drawing-tree-row .drawing-tree-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .drawing-tree-count { font-size: 10px; padding-inline: 2px; font-variant-numeric: tabular-nums; }
 .drawing-tree-lock:not(:disabled) { cursor: pointer; }
 .drawing-object-relative-order { margin-block: 8px; }
 .drawing-object-reference { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; min-width: 0; }
 .drawing-object-reference select { width: 100%; min-width: 0; max-width: 100%; }
+
+.drawing-tree-toolbar { display: flex; align-items: stretch; gap: 2px; margin-block: 5px; }
+.drawing-tree-toolbar .drawing-object-search { display: block; position: relative; flex: 1 1 100px; min-width: 0; margin: 0; }
+.drawing-workspace .drawing-docker .drawing-tree-toolbar input[type="search"] { width: 100%; height: 100%; min-width: 0; }
+.drawing-tree-toolbar button, .drawing-tree-stack button { display: inline-grid; place-items: center; min-width: 26px; min-height: 27px; padding: 2px; }
+.drawing-tree-shortcuts { margin-block: 8px 2px; }
+.drawing-tree-shortcuts summary { cursor: pointer; font-size: 11px; color: var(--ink-secondary); }
+@media (hover: hover) and (pointer: fine) {
+  .drawing-tree-row:not(.is-selected):hover { background: var(--bg-2); }
+  .drawing-tree-row:not(:hover):not(:focus-within):not(.is-selected) .drawing-tree-lock:not([data-locked]) { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .drawing-tree-row, .drawing-tree-toolbar button, .drawing-tree-stack button { min-height: 44px; }
+  .drawing-tree-row .drawing-tree-expander, .drawing-tree-row .drawing-tree-lock { min-width: 32px; width: 32px; min-height: 40px; flex-basis: 32px; }
+}

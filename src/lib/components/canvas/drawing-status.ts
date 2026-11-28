@@ -1,9 +1,11 @@
 import type { TLShape } from '@tldraw/tldraw';
-import { CAD_APPEARANCE_TYPES } from './cad-shape-appearance';
-import { vectorPaint } from './cad-vector';
+import { CAD_APPEARANCE_TYPES, cadShapePaint, cadPaintHasFill, cadPaintHasStroke } from './cad-shape-appearance';
+import type { VectorGradient } from './cad-appearance';
+import type { VectorPaint } from './cad-paint';
 
 /** A colour as the status bar shows it: a hex, none (crossed swatch) or mixed. */
-export type DrawingStatusPaint = { kind: 'colour'; hex: string } | { kind: 'none' } | { kind: 'mixed' };
+export type DrawingStatusPaint = { kind: 'colour'; hex: string } | { kind: 'none' } | { kind: 'mixed' }
+  | { kind: 'gradient'; gradient: VectorGradient } | { kind: 'bitmap'; source: string };
 export interface DrawingSelectionSummary {
   /** Shape-type key for the copy dictionary (`rectangle`, `cad-bezier`, `group`, …) or null when mixed. */
   type: string | null;
@@ -21,13 +23,19 @@ const solid = (theme: Theme, color: unknown) => {
   return entry?.solid ?? null;
 };
 
+function cadFill(paint: VectorPaint): DrawingStatusPaint {
+  if (!cadPaintHasFill(paint)) return { kind: 'none' };
+  if (paint.raster) return { kind: 'bitmap', source: paint.raster.fileId || paint.raster.png };
+  if (paint.gradient) return { kind: 'gradient', gradient: paint.gradient };
+  return { kind: 'colour', hex: paint.fill };
+}
+
 function shapePaint(shape: TLShape, theme: Theme): { fill: DrawingStatusPaint; outline: DrawingStatusPaint; width: number | 'hairline' | null } | null {
   const props = shape.props as Record<string, unknown>;
   if (CAD_APPEARANCE_TYPES.has(shape.type)) {
-    const paint = vectorPaint(shape.meta as Record<string, any>, typeof props.color === 'string' ? props.color : undefined);
-    const fill: DrawingStatusPaint = paint.gradient ? { kind: 'mixed' } : !paint.fill || paint.fill === 'none' ? { kind: 'none' } : { kind: 'colour', hex: paint.fill };
-    const outline: DrawingStatusPaint = !paint.stroke || paint.stroke === 'none' || paint.strokeWidth <= 0 ? { kind: 'none' } : { kind: 'colour', hex: paint.stroke };
-    return { fill, outline, width: paint.hairline ? 'hairline' : Number.isFinite(paint.strokeWidth) ? paint.strokeWidth : null };
+    const paint = cadShapePaint(shape);
+    const outline: DrawingStatusPaint = cadPaintHasStroke(paint) ? { kind: 'colour', hex: paint.stroke } : { kind: 'none' };
+    return { fill: cadFill(paint), outline, width: outline.kind === 'none' ? null : paint.hairline ? 'hairline' : paint.strokeWidth };
   }
   if (typeof props.color !== 'string') return null;
   const hex = solid(theme, props.color);
@@ -37,20 +45,32 @@ function shapePaint(shape: TLShape, theme: Theme): { fill: DrawingStatusPaint; o
   return { fill: fillStyle === 'none' ? { kind: 'none' } : { kind: 'colour', hex }, outline: { kind: 'colour', hex }, width: null };
 }
 
-const same = (a: DrawingStatusPaint, b: DrawingStatusPaint) =>
-  a.kind === b.kind && (a.kind !== 'colour' || b.kind === 'colour' && a.hex.toLowerCase() === b.hex.toLowerCase());
+function same(a: DrawingStatusPaint, b: DrawingStatusPaint) {
+  if (a === b) return true;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'colour' && b.kind === 'colour') return a.hex.toLowerCase() === b.hex.toLowerCase();
+  if (a.kind === 'gradient' && b.kind === 'gradient') return JSON.stringify(a.gradient) === JSON.stringify(b.gradient);
+  if (a.kind === 'bitmap' && b.kind === 'bitmap') return a.source === b.source;
+  return true;
+}
 
 /** One line of status: what is selected and its fill and outline, like a desktop vector suite. */
 export function summarizeDrawingSelection(shapes: readonly TLShape[], theme: Theme): DrawingSelectionSummary {
-  const typeOf = (shape: TLShape) => shape.type === 'geo' ? String((shape.props as { geo?: string }).geo ?? 'geo') : shape.type;
-  const types = new Set(shapes.map(typeOf));
-  const paints = shapes.map(shape => shapePaint(shape, theme)).filter((paint): paint is NonNullable<typeof paint> => !!paint);
-  const merge = (pick: (paint: typeof paints[number]) => DrawingStatusPaint): DrawingStatusPaint | null => {
-    if (!paints.length) return null;
-    const first = pick(paints[0]);
-    return paints.every(paint => same(pick(paint), first)) ? first : { kind: 'mixed' };
+  const typeOf = (shape: TLShape) => {
+    if (shape.type === 'geo') return String((shape.props as { geo?: string }).geo ?? 'geo');
+    if (shape.type === 'cad-ellipse') return 'ellipse';
+    return shape.type;
   };
-  const widths = new Set(paints.map(paint => paint.width).filter((width): width is number | 'hairline' => width !== null));
+  const types = new Set(shapes.map(typeOf));
+  const paints = shapes.map(shape => shapePaint(shape, theme));
+  const merge = (pick: (paint: NonNullable<typeof paints[number]>) => DrawingStatusPaint): DrawingStatusPaint | null => {
+    if (!paints.length) return null;
+    const valid = paints.find(paint => paint !== null);
+    if (!valid) return null;
+    const first = pick(valid);
+    return paints.every(paint => paint && same(pick(paint), first)) ? first : { kind: 'mixed' };
+  };
+  const widths = new Set(paints.map(paint => paint?.width ?? null));
   const width = widths.size === 1 ? [...widths][0] : null;
   return {
     type: types.size === 1 ? [...types][0] : null,

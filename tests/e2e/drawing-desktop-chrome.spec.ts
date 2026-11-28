@@ -25,7 +25,8 @@ for (const mode of ['idea', 'order']) {
     page.on('pageerror', error => { errors.push(error.message); console.log('Canvas page error:', error.stack); });
     await open(page, mode);
     expect(errors).toEqual([]);
-    await page.getByTestId('drawing-status-snap-options').click();
+    await page.getByTestId('drawing-standard-snap').click();
+    await page.getByRole('menuitem', { name: 'Snap options…' }).click();
     for (const target of ['master', 'objects', 'page', 'grid', 'guidelines', 'endpoints', 'midpoints', 'centers',
       'quadrants', 'intersections', 'perpendicular', 'tangent', 'nearest']) {
       await expect(page.getByTestId(`drawing-snap-${target}`)).toBeChecked();
@@ -40,7 +41,8 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-snap-master').uncheck();
     await page.reload();
     await expect(page.getByTestId('drawing-tool-rectangle')).toBeVisible();
-    await page.getByTestId('drawing-status-snap-options').click();
+    await page.getByTestId('drawing-standard-snap').click();
+    await page.getByRole('menuitem', { name: 'Snap options…' }).click();
     await expect(page.getByTestId('drawing-snap-master')).not.toBeChecked();
     await expect.poll(async () => (await scene(page)).gridSnapping).toBe(false);
     expect(errors).toEqual([]);
@@ -53,7 +55,8 @@ for (const mode of ['idea', 'order']) {
     const snapTo = view.locator('[data-drawing-submenu="snapTo"]');
     await snapTo.locator(':scope > summary').hover();
     await snapTo.locator('[data-command="snapPage"]').click();
-    await page.getByTestId('drawing-status-snap-options').click();
+    await page.getByTestId('drawing-standard-snap').click();
+    await page.getByRole('menuitem', { name: 'Snap options…' }).click();
     const options = page.getByTestId('drawing-snap-options');
     await expect(options.getByTestId('drawing-snap-page')).not.toBeChecked();
     await options.getByTestId('drawing-snap-page').check();
@@ -62,7 +65,8 @@ for (const mode of ['idea', 'order']) {
     await setup.getByLabel('Size preset', { exact: true }).selectOption('A4');
     await setup.getByRole('button', { name: 'Apply page setup', exact: true }).click();
     await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
-    await page.getByTestId('drawing-status-snap-options').click();
+    await page.getByTestId('drawing-standard-snap').click();
+    await page.getByRole('menuitem', { name: 'Snap options…' }).click();
     await expect(options.getByTestId('drawing-snap-page')).toBeChecked();
     await expect(options.getByRole('button', { name: 'Page setup', exact: true })).toHaveCount(0);
   });
@@ -99,7 +103,8 @@ for (const mode of ['idea', 'order']) {
     await expect(page.getByTestId('vector-paint').locator('> summary')).toBeFocused();
     await page.keyboard.press('Shift+F12');
     await expect(page.getByTestId('drawing-outline-pen').locator('input[type=color]')).toBeFocused();
-    await page.getByTestId('drawing-status-snap-options').click();
+    await page.getByTestId('drawing-standard-snap').click();
+    await page.getByRole('menuitem', { name: 'Snap options…' }).click();
     await page.getByTestId('drawing-snap-master').check();
     await expect(page.getByTestId('drawing-snap-grid-show')).not.toBeChecked();
     await page.keyboard.press('Alt+y');
@@ -459,5 +464,51 @@ for (const mode of ['idea','order']) {
     await page.getByTestId('drawing-undo').click();
     const paint=(await scene(page)).shapes.find((s:any)=>s.id==='shape:corel-a').meta.omsVectorPaint;
     expect(paint.stroke).toBe('#172554');expect(paint.fill.toUpperCase()).toBe('#F1ECE1');
+  });
+}
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} exposes page tabs below the sheet and zoom and snapping on the standard toolbar`, async ({ page }) => {
+    await open(page, mode);
+    const toolbar = page.getByRole('toolbar', { name: 'Standard toolbar' });
+    const nav = page.locator('.drawing-page-strip');
+    const tab = nav.locator('[aria-current="page"]');
+    await expect(tab).toBeVisible();
+    await expect(toolbar.locator('.drawing-zoom select')).toBeVisible();
+    const percent = toolbar.getByRole('textbox', { name: 'Zoom (%)' });
+    await percent.fill('37.5%');
+    await percent.press('Enter');
+    await expect(toolbar.locator('.drawing-zoom select option:checked')).toHaveText('37.5%');
+    await percent.fill('0');
+    await percent.press('Escape');
+    await expect(percent).toHaveValue('37.5%');
+    const snap = toolbar.getByTestId('drawing-standard-snap');
+    await snap.focus();
+    await page.keyboard.press('ArrowDown');
+    const objects = page.getByRole('menuitemcheckbox', { name: /^Objects/ });
+    await expect(objects).toBeFocused();
+    await expect(objects).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await expect(snap).toBeFocused();
+    if (mode === 'idea') {
+      await nav.getByRole('button', {name: 'Add page'}).click();
+      await expect(nav.locator('.drawing-page-tab')).toHaveCount(2);
+      await tab.focus();
+      await page.keyboard.press('Home');
+      await expect(nav.locator('.drawing-page-tab').first()).toHaveAttribute('aria-current', 'page');
+    } else {
+      await expect(nav.getByRole('button', {name: 'Add page'})).toHaveCount(0);
+    }
+    await page.setViewportSize({ width: 320, height: 568 });
+    const workspace = page.getByTestId('drawing-workspace');
+    for (const name of ['file', 'tools']) {
+      const menu = workspace.locator(`[data-drawing-menu="${name}"]`);
+      await menu.locator(':scope > summary').click();
+      const box = await menu.locator(':scope > .drawing-menu-popover').boundingBox();
+      const shell = await workspace.boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(shell!.x);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(shell!.x + shell!.width);
+      await page.keyboard.press('Escape');
+    }
   });
 }

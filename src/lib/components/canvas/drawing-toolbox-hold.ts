@@ -61,7 +61,9 @@ export function installDrawingToolboxHold(
       button.focus();
     }, options);
     host.addEventListener('scroll', cancel, options);
-    win.addEventListener('blur', cancel, options);
+    // Moving focus from the canvas to this button blurs a descendant.
+    // Only leaving the browser window cancels the hold.
+    win.addEventListener('blur', cancel, { signal: listeners.signal });
     win.addEventListener('resize', cancel, options);
   };
   host.addEventListener('pointerdown', down);

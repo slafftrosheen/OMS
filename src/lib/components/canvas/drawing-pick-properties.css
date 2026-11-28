@@ -1,0 +1,36 @@
+.drawing-pick-bar { display: inline-flex; align-items: center; flex: none; gap: 6px; min-width: 0; }
+.drawing-pick-pair { display: grid; gap: 2px; }
+.drawing-pick-part { border-inline-start: 1px solid var(--border); padding-inline-start: 7px; }
+.drawing-pick-value, .drawing-pick-preset { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.drawing-pick-value > span[aria-hidden] { width: 12px; text-align: center; color: var(--ink-secondary); font-size: 11px; font-weight: 600; }
+.drawing-workspace .drawing-properties .drawing-pick-value input[type=number][aria-label] {
+  box-sizing: border-box; width: 74px; min-width: 0; height: 22px; min-height: 0; padding: 1px 4px; margin: 0;
+  border: 1px solid var(--border); border-radius: 2px; background: var(--bg-0); color: var(--ink-primary);
+  font: inherit; font-variant-numeric: tabular-nums;
+}
+.drawing-workspace .drawing-properties .drawing-pick-value input[aria-invalid=true] { border-color: var(--error); }
+.drawing-workspace .drawing-properties .drawing-pick-preset select {
+  width: auto; max-width: 146px; min-height: 26px; padding: 2px 4px; border: 1px solid var(--border); border-radius: 2px;
+  background: var(--bg-0); color: var(--ink-primary); font: inherit;
+}
+.drawing-pick-origin { flex: none; position: relative; display: grid; grid-template-columns: repeat(3,14px); grid-template-rows: repeat(3,14px); }
+.drawing-pick-origin::before { content: ''; position: absolute; inset: 7px; border: 1px solid var(--ink-secondary); pointer-events: none; }
+.drawing-workspace .drawing-properties .drawing-pick-origin button {
+  min-width: 0; width: 14px; min-height: 0; height: 14px; margin: 0; padding: 0; position: relative; display: grid; place-items: center;
+  border: 0; border-radius: 2px; background: transparent; color: var(--ink-primary); cursor: pointer;
+}
+.drawing-pick-origin button span { width: 7px; height: 7px; box-sizing: border-box; border: 1px solid currentColor; background: var(--bg-0); }
+.drawing-pick-origin button[aria-checked=true] span { background: currentColor; box-shadow: 0 0 0 1px var(--bg-1); }
+.drawing-workspace .drawing-properties .drawing-pick-button {
+  display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 2px; margin: 0;
+  color: var(--ink-primary); background: transparent; border: 1px solid transparent; border-radius: 3px;
+}
+.drawing-workspace .drawing-properties .drawing-pick-button[aria-pressed=true] { border-color: var(--border-strong, var(--ink-secondary)); background: var(--bg-2); }
+.drawing-workspace .drawing-properties .drawing-pick-bar button:enabled:hover { background: var(--bg-2); }
+.drawing-workspace .drawing-properties .drawing-pick-bar :is(button,input,select):focus-visible { outline: 2px solid var(--accent); outline-offset: 0; z-index: 1; }
+.drawing-pick-bar :disabled { opacity: .55; }
+@media (pointer: coarse) {
+  .drawing-pick-origin { grid-template-columns: repeat(3,22px); grid-template-rows: repeat(3,18px); }
+  .drawing-pick-origin::before { inset: 9px 11px; }
+  .drawing-workspace .drawing-properties .drawing-pick-origin button { width: 22px; height: 18px; }
+}

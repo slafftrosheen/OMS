@@ -106,8 +106,8 @@ html[data-canvas] .drawing-workspace .drawing-ruler path{ stroke-width:.75 }
 
 /* ---------- 2. Workspace chrome (follows the page theme) ---------- */
 .drawing-workspace.drawing-workspace{
-  --drawing-rail:46px; border-radius:var(--radius-md); background:var(--bg-2); border-color:var(--border);
-  font-family:var(--font-sans);
+  border-radius:2px; background:var(--bg-2); border-color:var(--border);
+  font-family:"Segoe UI", var(--font-sans), sans-serif;
 }
 .drawing-workspace .drawing-commands{ background:var(--bg-1); border-bottom:1px solid var(--border) }
 .drawing-workspace .drawing-title{
@@ -116,7 +116,7 @@ html[data-canvas] .drawing-workspace .drawing-ruler path{ stroke-width:.75 }
 }
 .drawing-workspace .drawing-title::before{ content:""; width:10px; height:10px; background:var(--st-cad); border-radius:1px }
 .drawing-workspace .drawing-title span{ font-family:var(--font-mono); font-size:10px; letter-spacing:0; text-transform:none; color:var(--ink-2) }
-.drawing-workspace .drawing-menu summary{ font-size:13px; border-radius:var(--radius-xs) }
+.drawing-workspace .drawing-menu summary{ font-family:inherit; font-size:12px; font-weight:400; letter-spacing:normal; text-transform:none; border-radius:2px }
 .drawing-workspace .drawing-menu[open] > summary{ background:var(--ink-0); color:var(--bg-0) }
 .drawing-workspace .drawing-menu-popover, .drawing-workspace .drawing-tool-flyout, .drawing-viewport .tlui-menu{
   border:1px solid var(--border-strong); border-radius:var(--radius-sm); box-shadow:0 12px 32px rgba(0,0,0,.18); background:var(--bg-1)
@@ -127,30 +127,13 @@ html[data-canvas] .drawing-workspace .drawing-ruler path{ stroke-width:.75 }
 .drawing-workspace .drawing-menu-popover [aria-pressed="true"]{ background:transparent; color:var(--ink-0); font-weight:600 }
 .drawing-viewport .tlui-menu .tlui-button__menu[data-highlighted]{ background:var(--bg-2) }
 
-/* Active state = ink, everywhere (was brand-soft pink). */
-.drawing-workspace .is-active, .drawing-workspace [aria-pressed="true"]{ background:var(--bg-2); color:var(--ink-0) }
-.drawing-workspace .drawing-button{ border-radius:var(--radius-xs) }
-.drawing-workspace .drawing-button.is-active, .drawing-workspace .drawing-toolbox .drawing-button[aria-pressed="true"]{
-  background:var(--ink-0); border-color:var(--ink-0); color:var(--bg-0)
-}
-.drawing-workspace .drawing-button:hover:not(:disabled):not(.is-active){ background:var(--bg-2) }
+/* Toolbar states use the workspace selection color in light and dark themes. */
+.drawing-workspace .drawing-button.is-active { background:color-mix(in srgb,var(--st-cad) 14%,var(--bg-1)); border-color:var(--st-cad); color:var(--ink-primary) }
 
-/* Tool rail: machined column, active tool is a solid ink key with a CAD-blue edge. */
-.drawing-workspace .drawing-toolbox{ background:var(--bg-1); border-right:1px solid var(--border) }
-.drawing-workspace .drawing-tools{ gap:2px; padding:6px 0 }
-.drawing-workspace .drawing-tool-group{ width:38px; min-height:38px }
-.drawing-workspace .drawing-tool-group .drawing-button{ width:36px; min-height:36px }
-.drawing-workspace .drawing-tool-group .drawing-button.is-active{ box-shadow:inset 3px 0 0 var(--st-cad) }
-.drawing-workspace .drawing-tool-expand{ width:9px; height:9px; right:2px; bottom:2px; font-size:0; background:transparent;
-  border-right:2px solid var(--ink-2); border-bottom:2px solid var(--ink-2); border-radius:0 }
-.drawing-workspace .drawing-tool-flyout button{ border-radius:var(--radius-xs); font-size:13px }
-.drawing-workspace .drawing-tool-flyout kbd{ font-family:var(--font-mono); font-size:11px; border:1px solid var(--border); border-radius:2px; padding:1px 5px }
-.drawing-workspace .drawing-tool-paint{ border-top-color:var(--border) }
-
-/* Property bar: small-caps captions, mono numbers. */
+/* Property bar: compact labels and tabular values. */
 .drawing-workspace .drawing-properties, .drawing-workspace .drawing-standard{ background:var(--bg-1) }
 .drawing-workspace .drawing-property-field > span, .drawing-workspace .drawing-property-caption, .drawing-workspace .drawing-tool-name, .drawing-workspace .drawing-number span{
-  font-family:var(--font-display); font-weight:600; font-size:11px; letter-spacing:.07em; text-transform:uppercase; color:var(--ink-2)
+  font-family:inherit; font-weight:500; font-size:11px; letter-spacing:normal; color:var(--ink-2)
 }
 .drawing-workspace .drawing-number input,
 .drawing-workspace .drawing-properties .drawing-property-field input[type="number"]{
@@ -166,31 +149,9 @@ html[data-canvas] .drawing-workspace .drawing-ruler path{ stroke-width:.75 }
 }
 .drawing-workspace .drawing-divider{ background:var(--border) }
 
-/* Docker (Properties, Text, Pen, Arrange, Measure, Guidelines, Snap, Objects) */
-.drawing-workspace .drawing-docker{ background:var(--bg-1) }
-.drawing-workspace .drawing-docker-title{ min-height:40px }
-.drawing-workspace .drawing-docker-title strong{ font-family:var(--font-display); font-weight:600; font-size:15px; letter-spacing:.06em; text-transform:uppercase }
-.drawing-workspace .drawing-docker-rail{ background:var(--bg-1) }
-.drawing-workspace .drawing-docker-tab span{ font-family:var(--font-display); font-weight:600; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-2) }
-.drawing-workspace .drawing-docker-tab[aria-pressed="true"]{ background:var(--bg-2); box-shadow:inset 3px 0 0 var(--ink-0) }
-.drawing-workspace .drawing-docker-tab[aria-pressed="true"] span{ color:var(--ink-0) }
-.drawing-workspace .drawing-style-fields > label, .drawing-workspace .drawing-style-fields .drawing-font-picker label{ font-size:12px; color:var(--ink-1) }
 .drawing-workspace .drawing-style-fields select{ border-radius:var(--radius-xs); border-color:var(--border-strong); background:var(--bg-1) }
 .drawing-workspace .drawing-help{ font-size:12px }
-.drawing-workspace .drawing-shortcuts summary, .drawing-workspace details > summary{ font-family:var(--font-display); font-weight:600; letter-spacing:.05em; text-transform:uppercase; font-size:12px }
-
-/* Colour column: square chips, hairline gaps, pressed = ink double ring. */
-.drawing-workspace .drawing-palette{ background:var(--bg-1) }
-.drawing-workspace .drawing-swatches{ gap:3px; padding:6px 4px }
-.drawing-workspace .drawing-swatches button{ width:20px; height:20px; min-height:20px; border-radius:2px; border:1px solid rgba(0,0,0,.18) }
-.drawing-workspace .drawing-swatches button[aria-pressed="true"]{ outline:2px solid var(--ink-0); outline-offset:2px }
-
-/* Status bar: coordinates and zoom in mono. */
-.drawing-workspace .drawing-status{ background:var(--bg-1) }
-.drawing-workspace .drawing-status-text{ font-family:var(--font-mono); font-size:11px; color:var(--ink-2) }
-.drawing-workspace .drawing-status > button{ font-family:var(--font-display); font-weight:600; font-size:12px; letter-spacing:.05em; text-transform:uppercase; border-radius:var(--radius-xs) }
-.drawing-workspace .drawing-status > button[aria-pressed="true"]{ background:var(--ink-0); color:var(--bg-0); border-color:var(--ink-0) }
-.drawing-workspace .drawing-zoom select{ font-family:var(--font-mono); border-radius:var(--radius-xs) }
+.drawing-workspace .drawing-shortcuts summary, .drawing-workspace .drawing-docker details > summary{ font-family:var(--font-display); font-weight:600; letter-spacing:.05em; text-transform:uppercase; font-size:12px }
 
 /* Objects panel + CAD panels */
 .drawing-workspace .drawing-object-row{ border-radius:var(--radius-xs) }

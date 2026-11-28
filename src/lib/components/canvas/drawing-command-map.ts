@@ -274,8 +274,9 @@ export type DrawingToolSection = 'selectTools' | 'drawTools' | 'annotateTools' |
 export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: ReadonlyArray<{ id: string; tools: readonly DrawingToolId[] }> }> = [
   { id: 'selectTools', groups: [
     { id: 'select', tools: ['select', 'free-transform'] },
-    { id: 'nodes', tools: ['nodes', 'knife', 'eraser'] },
-    { id: 'hand', tools: ['hand', 'zoom'] },
+    { id: 'nodes', tools: ['nodes'] },
+    { id: 'cut', tools: ['knife', 'eraser'] },
+    { id: 'hand', tools: ['zoom', 'hand'] },
   ] },
   { id: 'drawTools', groups: [
     { id: 'curves', tools: ['cad-freehand', 'line', 'cad-bezier', 'cad-polyline'] },

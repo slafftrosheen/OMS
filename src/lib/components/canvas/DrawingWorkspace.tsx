@@ -9,7 +9,7 @@ import { setCanvasSurface, useCanvasSurface } from './canvas-surface';
 import {cadConstruction} from './cad-construction';
 import { getSelectedCadNodes, isCadNodeEditing, selectAllCadNodes, setCadNodeEditing } from './cad-node-selection';
 import {CadPointEntry} from './CadPointEntry';
-import {newCadOutlineMeta,newCadOutlinePaint,useNativeCadOutlineColor} from './drawing-outline-defaults';
+import {newCadOutlineMeta} from './drawing-outline-defaults';
 import {RepeatGrid} from './RepeatGrid';
 import {DrawingAppearancePanel} from './DrawingAppearancePanel';
 import {useAppearanceText} from './appearance-copy';
@@ -39,7 +39,6 @@ import {useRotationPivotText} from './rotation-pivot-copy';
 import {drawingPickGuideSnap} from './drawing-pick-guide-snap';
 import {DrawingPenPanel} from './DrawingPenPanel';
 import {DrawingFreehandControls} from './DrawingFreehandControls';
-import {readCadFreehandOptions, setCadFreehandOptions} from './cad-freehand';
 import {cadFreehandHover, cadFreehandNotice, cadFreehandPreview} from './CadFreehandTool';
 import {drawingPenDiagnostics} from './drawing-pen-input';
 import {enPen, usePenText} from './pen-copy';
@@ -51,8 +50,6 @@ import {useObjectTreeText} from './object-tree-copy';
 import {captureDrawingObjectStack, prepareDrawingObjectOrder, applyDrawingObjectOrder} from './drawing-object-tree';
 import {RadialArrange} from './RadialArrange';
 import {useArrangeTaskText, type ArrangeTask} from './arrange-task-copy';
-import {cadPalettePatch} from './drawing-palette';
-import {useOutlineText} from './outline-copy';
 import {useOutlineToObjectText} from './outline-object-copy';
 import {useNodeArrangeText} from './node-arrange-copy';
 import {usePreflightText} from './preflight-copy';
@@ -71,20 +68,26 @@ import {ProductionSaveButton} from './ProductionSaveButton';
 import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowShapeArrowheadEndStyle, ArrowShapeArrowheadStartStyle, DefaultColorStyle, DefaultDashStyle,
+  ArrowShapeArrowheadEndStyle, ArrowShapeArrowheadStartStyle, DefaultDashStyle,
   DefaultFillStyle, DefaultFontStyle, DefaultHorizontalAlignStyle, DefaultSizeStyle, DefaultTextAlignStyle,
   DefaultVerticalAlignStyle, GeoShapeGeoStyle, LineShapeSplineStyle, createShapeId,
-  getDefaultColorTheme, useEditor, useIsDarkMode, useRelevantStyles, useValue,
-  type TLEventInfo, type EnumStyleProp, type TLDefaultColorStyle, type TLShapeId, type TLTextShape,
+  getDefaultColorTheme, useEditor, useRelevantStyles, useValue,
+  type TLEventInfo, type EnumStyleProp, type TLShapeId, type TLTextShape,
 } from '@tldraw/tldraw';
 import { captureToolkitControls } from './toolkit-controls';
-import { applyDrawingCommand, drawingTransaction, transformDrawingSelection, type DrawingTransformField } from './drawing-commands';
+import { applyDrawingCommand, drawingTransaction, type DrawingTransformField } from './drawing-commands';
 import { duplicateDrawingSelection } from './drawing-duplicate';
 import { useDrawingText, type DrawingLabel } from './drawing-copy';
+import { DrawingToolbox } from './DrawingToolbox';
+import { DrawingSnapMenu } from './DrawingSnapMenu';
+import { DrawingPickProperties } from './DrawingPickProperties';
+import { DrawingStatusBar } from './DrawingStatusBar';
+import { DrawingDocumentPalette } from './DrawingDocumentPalette';
+import { DrawingColourPalette } from './DrawingColourPalette';
 import { DrawingPageNavigator } from './DrawingPageSetup';
 import { CanvasModeContext } from './canvas-mode';
 import { createDrawingViewHistory } from './drawing-camera';
-import { drawingPageBounds, fitDrawingPage, switchDrawingPage } from './drawing-pages';
+import { addNumberedDrawingPage, drawingPageBounds, fitDrawingPage, switchDrawingPage } from './drawing-pages';
 import { fitDrawingArtwork, isDrawingArtwork, planDrawingExport, type DrawingExportOptions } from './drawing-operations';
 import { exportDrawingArtwork } from './drawing-artwork-export';
 import { applyCadCompound, type CadCompoundOperation } from './cad-compound';
@@ -105,7 +108,7 @@ import {
 } from './drawing-command-map';
 import { useDrawingCommandText } from './drawing-command-copy';
 import { DrawingMenuBar, DrawingQuickAccess, buildQuickAccessItems, type DrawingCommandState } from './DrawingCommandUi';
-import { summarizeDrawingSelection, type DrawingStatusPaint } from './drawing-status';
+import { summarizeDrawingSelection } from './drawing-status';
 import { useActions } from '@tldraw/tldraw';
 import { drawingMotion, drawingMoves } from './drawing-motion';
 import './drawing-workspace.css';
@@ -139,7 +142,7 @@ const arrowDelta = {
 } as const;
 const nudgeMultiplier = (event: KeyboardEvent) => event.shiftKey ? 10 : event.ctrlKey || event.metaKey ? 0.1 : 1;
 
-type Slot = 'commands' | 'standard' | 'properties' | 'tools' | 'docker' | 'dockerTabs' | 'palette' | 'status' | 'rulerX' | 'rulerY' | 'rulerOrigin';
+type Slot = 'commands' | 'standard' | 'properties' | 'tools' | 'docker' | 'dockerTabs' | 'palette' | 'status' | 'navigator' | 'rulerX' | 'rulerY' | 'rulerOrigin';
 type Panel = DrawingDocker | null;
 interface WorkspaceContext {
   hosts: Partial<Record<Slot, HTMLElement>>;
@@ -235,7 +238,7 @@ export function DrawingWorkspace({ children, order, hidden, onImport }: {
     } finally { fullscreenPending.current = false; }
   }
   const refs = useMemo(() => Object.fromEntries(
-    ['commands', 'standard', 'properties', 'tools', 'docker', 'dockerTabs', 'palette', 'status', 'rulerX', 'rulerY', 'rulerOrigin'].map(name => [name,
+    ['commands', 'standard', 'properties', 'tools', 'docker', 'dockerTabs', 'palette', 'status', 'navigator', 'rulerX', 'rulerY', 'rulerOrigin'].map(name => [name,
       (node: HTMLElement | null) => setHosts(previous => previous[name] === node ? previous : { ...previous, [name]: node })])
   ) as Record<Slot, (node: HTMLElement | null) => void>, []);
   useEffect(() => {
@@ -265,6 +268,7 @@ export function DrawingWorkspace({ children, order, hidden, onImport }: {
           <div className="drawing-ruler drawing-ruler-y" ref={refs.rulerY} />
         </>}
         <div className="drawing-viewport">{children}</div>
+        {!hidden && <div className="drawing-navigation" ref={refs.navigator} />}
       </div>
       {!hidden && <><aside className="drawing-docker" hidden={!panel} ref={refs.docker} />
         <div className="drawing-docker-rail" ref={refs.dockerTabs} />
@@ -296,32 +300,10 @@ function ToolButton({ label, icon, active, disabled, onClick, onDoubleClick, chi
 
 const toolCategories = drawingToolbox;
 const toolGroups = toolCategories.flatMap(category => category.groups);
-const usesCadOutline = (tool: string) => tool.startsWith('cad-') && !['cad-dimension', 'cad-dimension-angular', 'cad-freehand'].includes(tool);
 const toolKeys: Record<string, string> = { select: 'toolkit.draw.selectTitle', draw: 'toolkit.draw.drawTitle', text: 'toolkit.draw.textTitle', arrow: 'toolkit.draw.arrowTitle' };
 const shortcut: Record<string, string> = Object.fromEntries(Object.entries(drawingToolKeys).map(([tool, keys]) => [tool, formatDrawingKeys(keys)]));
 /** Tool name with its key, without repeating a key the name already carries. */
 const withKey = (name: string, tool: string) => shortcut[tool] && !name.endsWith(`(${shortcut[tool]})`) ? `${name} (${shortcut[tool]})` : name;
-
-function NumberField({ field, value, disabled, label }: { field: DrawingTransformField; value: number | undefined; disabled: boolean; label: string }) {
-  const editor = useEditor();
-  const [draft, setDraft] = useState('');
-  const cancelBlur = useRef(false);
-  const editingShape = useRef<TLShapeId | undefined>();
-  useEffect(() => { setDraft(value === undefined ? '' : String(Math.round(value * 100) / 100)); }, [value]);
-  function commit() {
-    if (cancelBlur.current) { cancelBlur.current = false; return; }
-    if (disabled || !editingShape.current || editor.getOnlySelectedShape()?.id !== editingShape.current) return;
-    if (value !== undefined && Number(draft) === Math.round(value * 100) / 100) return;
-    if (draft.trim() && transformDrawingSelection(editor, field, Number(draft))) return;
-    setDraft(value === undefined ? '' : String(Math.round(value * 100) / 100));
-  }
-  return <label className="drawing-number"><span>{field === 'rotation' ? '∠' : field.toUpperCase()}</span>
-    <input type="number" aria-label={label} value={draft} disabled={disabled || value === undefined}
-      step={field === 'rotation' ? 15 : 1} onFocus={() => { editingShape.current = editor.getOnlySelectedShape()?.id; }}
-      onChange={event => setDraft(event.target.value)} onBlur={commit}
-      onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { cancelBlur.current = true; setDraft(value === undefined ? '' : String(Math.round(value * 100) / 100)); event.currentTarget.blur(); } }} />
-  </label>;
-}
 
 function SelectedTextProperties({ shapes, disabled, onEdit, onOutlines, onFonts }: {
   shapes: TLTextShape[]; disabled: boolean; onEdit: () => void; onOutlines: () => void; onFonts: () => void;
@@ -339,16 +321,17 @@ function SelectedTextProperties({ shapes, disabled, onEdit, onOutlines, onFonts 
 
 function CadNumberField({ field, value, disabled, label, settings, anchor, proportional }: {
   field: DrawingTransformField; value: number | undefined; disabled: boolean; label: string;
-  settings: CadSettings; anchor: CadAnchor; proportional: boolean;
+  settings: CadSettings | null; anchor: CadAnchor; proportional: boolean;
 }) {
   const editor = useEditor(); const { label: cadLabel } = useCadText(); const errorId = useId();
-  const displayed = value === undefined ? '' : String(Number(value.toFixed(settings.precision)));
+  const precision = settings?.precision ?? 2, unit = settings?.unit ?? 'px';
+  const displayed = value === undefined ? '' : String(Number(value.toFixed(precision)));
   const [draft, setDraft] = useState(displayed); const [failed, setFailed] = useState(false);
   const [editedFor, setEditedFor] = useState<string | null>(null);
-  const editIdentity = JSON.stringify([value, settings.precision, settings.unit, settings.scale, anchor]);
+  const editIdentity = JSON.stringify([value, precision, unit, settings?.scale, anchor]);
   const cancelBlur = useRef(false);
   const editingShape = useRef<TLShapeId | undefined>();
-  useEffect(() => { setDraft(displayed); setFailed(false); setEditedFor(null); }, [value, settings.precision, settings.unit, settings.scale, anchor]);
+  useEffect(() => { setDraft(displayed); setFailed(false); setEditedFor(null); }, [value, precision, unit, settings?.scale, anchor]);
   const valid = !!draft.trim() && Number.isFinite(Number(draft)) && Math.abs(Number(draft)) <= 1_000_000 && (!['w', 'h'].includes(field) || Number(draft) > 0);
   // A horizontal or vertical line legitimately displays a zero extent. Validate
   // edited input only; selecting existing geometry must not announce an error.
@@ -362,9 +345,9 @@ function CadNumberField({ field, value, disabled, label, settings, anchor, propo
     setFailed(false);
   }
   return <label className="drawing-number"><span>{field === 'rotation' ? '∠' : field.toUpperCase()}</span>
-    <input type="number" aria-label={`${label} (${field === 'rotation' ? '°' : settings.unit})`} aria-invalid={hasError}
+    <input type="number" aria-label={settings ? `${label} (${field === 'rotation' ? '°' : unit})` : label} aria-invalid={hasError}
       aria-describedby={hasError ? errorId : undefined} title={hasError && failed ? cadLabel('failed') : label}
-      value={draft} disabled={disabled || value === undefined} step={field === 'rotation' ? 1 : settings.nudge}
+      value={draft} disabled={disabled || value === undefined} step={field === 'rotation' ? 1 : settings?.nudge ?? 1}
       onFocus={() => { editingShape.current = editor.getOnlySelectedShape()?.id; }}
       onChange={event => { setDraft(event.target.value); setFailed(false); setEditedFor(editIdentity); }} onBlur={commit}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { cancelBlur.current = true; setDraft(displayed); setFailed(false); setEditedFor(null); event.currentTarget.blur(); } }} />
@@ -419,11 +402,32 @@ function DrawingZoomOptions({ label, children, onChange }: { label: string; chil
   const steps = editor.getCameraOptions().zoomSteps.map(step => step * editor.getBaseZoom());
   const percent = (factor: number) => Number((factor * 100).toPrecision(4));
   const preset = steps.find(step => Math.abs(step - zoom) <= step * 1e-9);
-  return <select aria-label={label} value={preset ?? 'current'} onChange={event => onChange(event.target.value)}>
-    {preset === undefined && <option value="current" disabled>{percent(zoom)}%</option>}
-    {steps.map(value => <option key={value} value={value}>{percent(value)}%</option>)}
-    {children}
-  </select>;
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = `${percent(zoom)}%`;
+  function apply(text: string | null) {
+    setDraft(null);
+    if (text === null) return;
+    const match = /^\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*%?\s*$/.exec(text);
+    const factor = match ? Number(match[1].replace(',', '.')) / 100 : NaN;
+    if (!Number.isFinite(factor) || factor <= 0 || !steps.length) return;
+    const bounded = Math.min(Math.max(factor, Math.min(...steps)), Math.max(...steps));
+    if (Math.abs(bounded - zoom) > 1e-9) onChange(String(bounded));
+  }
+  return <div className="drawing-zoom-value">
+    <input type="text" inputMode="decimal" aria-label={label + ' (%)'} value={draft ?? shown}
+      onFocus={event => event.currentTarget.select()} onChange={event => setDraft(event.target.value)}
+      onBlur={() => apply(draft)} onKeyDown={event => {
+        if (event.key === 'Enter') { event.preventDefault(); apply(draft); event.currentTarget.select(); }
+        if (event.key === 'Escape') { event.preventDefault(); setDraft(null); event.currentTarget.select(); }
+      }}/>
+    <span className="drawing-zoom-presets"><span className="drawing-drop-arrow" aria-hidden="true"/>
+      <select aria-label={label} value={preset ?? 'current'} onChange={event => { setDraft(null); onChange(event.target.value); }}>
+        {preset === undefined && <option value="current" disabled>{percent(zoom)}%</option>}
+        {steps.map(value => <option key={value} value={value}>{percent(value)}%</option>)}
+        {children}
+      </select>
+    </span>
+  </div>;
 }
 
 function Ruler({ vertical = false, settings, onGuides }: { vertical?: boolean; settings: CadSettings | null; onGuides: () => void }) {
@@ -490,7 +494,6 @@ export function DrawingChrome() {
   const parametricShapeLabel = useParametricShapeText();
   const rectangleShapeLabel = useRectangleShapeText();
   const arrangeTaskLabel = useArrangeTaskText();
-  const outlineLabel = useOutlineText();
   const outlineObjectLabel = useOutlineToObjectText();
   const objectTreeLabel = useObjectTreeText();
   const guideLabel = useGuideText();
@@ -588,8 +591,7 @@ export function DrawingChrome() {
   const settings = useValue('drawing cad settings', () => readCadSettings(editor), [editor]);
   const [cadAnchor, setCadAnchor] = useState<CadAnchor>('bottom-left');
   const [proportional, setProportional] = useState(false);
-  const cadSelection = useValue('drawing cad transform', () => settings ? getCadSelection(editor, settings, cadAnchor) : null, [editor, settings, cadAnchor]);
-  const isDarkMode = useIsDarkMode();
+  const cadSelection = useValue('drawing cad transform', () => getCadSelection(editor, settings, cadAnchor), [editor, settings, cadAnchor]);
   const canvasSurface = useCanvasSurface();
   const styles = useRelevantStyles();
   const controls = useValue('drawing controls', () => captureToolkitControls(editor, editor.getStyleForNextShape(GeoShapeGeoStyle)), [editor]);
@@ -611,8 +613,6 @@ export function DrawingChrome() {
   const rotationNotice = useValue('Custom rotation notice', () => drawingRotationNotice(editor).get(), [editor]);
   const pickGuideSnap = useValue('Pick guideline target', () => drawingPickGuideSnap(editor).get(), [editor]);
   const rotationNoticeText = rotationNotice ? rotationLabel(rotationNotice) : '';
-  const freehandOptions = useValue('Next freehand stroke', () => readCadFreehandOptions(editor), [editor]);
-  const nextOutline = useValue('Next CAD outline', () => usesCadOutline(editor.getCurrentToolId()) ? newCadOutlinePaint(editor) : null, [editor]);
   const freehandStatus = useValue('Freehand gesture status', () => {
     const preview = cadFreehandPreview(editor).get();
     return preview ? preview.error ?? (preview.continuation ? preview.continuation.closing ? 'closing' : 'continuing' : 'drawing') : null;
@@ -697,7 +697,7 @@ export function DrawingChrome() {
     const toolboxBounds = context?.hosts.tools?.getBoundingClientRect();
     if (!rootBounds || !toolboxBounds) return;
     const maxHeight = Math.max(0, toolboxBounds.height - 8);
-    const flyoutHeight = Math.min(maxHeight, group.tools.length * 40 + 34);
+    const flyoutHeight = Math.min(maxHeight, group.tools.length * (window.matchMedia('(pointer: coarse)').matches ? 44 : 29) + 34);
     const top = Math.max(toolboxBounds.top + 4, Math.min(trigger.getBoundingClientRect().top, toolboxBounds.bottom - flyoutHeight - 4));
     flyoutTrigger.current = trigger;
     setFlyoutPosition({ left: toolboxBounds.right - rootBounds.left, top: top - rootBounds.top, maxHeight: Math.max(0, toolboxBounds.bottom - top - 4) });
@@ -890,8 +890,10 @@ export function DrawingChrome() {
     const guardControlKeys = (event: KeyboardEvent) => {
       // Custom page-space controls own their keyboard events. Mark the native
       // event before tldraw's container listener; let the control handle it.
-      if (isDrawingPointerGestureActive(editor) || event.target instanceof Element &&
-          event.target.closest('[data-drawing-guide-control],[data-drawing-skew-edge],[data-drawing-rotation-pivot],[data-drawing-rotate-corner][data-custom-pivot="true"]')) {
+      const target = event.target instanceof Element ? event.target : null;
+      const toolbarKey = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Escape', 'Enter', ' '].includes(event.key) &&
+        target?.closest('.drawing-snap-menu,.drawing-snap-trigger,.drawing-page-strip,.drawing-corel-tools,.drawing-corel-flyout,.drawing-colour-dock,.drawing-colour-variations,.drawing-document-palette,.drawing-pick-origin,.drawing-docker-tabs');
+      if (toolbarKey || isDrawingPointerGestureActive(editor) || target?.closest('[data-drawing-guide-control],[data-drawing-skew-edge],[data-drawing-rotation-pivot],[data-drawing-rotate-corner][data-custom-pivot="true"]')) {
         if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return false;
         (event as KeyboardEvent & { isKilled?: boolean }).isKilled = true;
         if (isDrawingPointerGestureActive(editor)) event.preventDefault();
@@ -1059,13 +1061,9 @@ export function DrawingChrome() {
   const activePanel = panel ?? lastPanel;
   function focusFonts() { setPanel('text'); setFontFocusRequest(value => value + 1); }
   function portal(slot: Slot, children: ReactNode) { const host = hosts[slot]; return host ? createPortal(children, host, slot) : null; }
-  const position = state.single ? editor.getShapePageTransform(state.single).point() : undefined;
-  const bounds = state.single ? editor.getShapeGeometry(state.single).bounds : undefined;
   const canResize = !!state.single && state.single.type !== 'group' && controls.canEditSelection && editor.getShapeUtil(state.single).canResize(state.single);
   const canRotate = !!state.single && controls.canEditSelection && (state.single.type === 'cad-arc' || !editor.getShapeUtil(state.single).hideRotateHandle(state.single));
   const protectedForm = !!state.single && ['order-details', 'order-address', 'profile-7st'].includes(state.single.type);
-  const theme = getDefaultColorTheme({ isDarkMode });
-  const color = styles?.get(DefaultColorStyle);
   const selectedText = controls.tool === 'select' && state.selectedShapes.length > 0 && state.selectedShapes.every(shape => shape.type === 'text')
     ? state.selectedShapes as TLTextShape[] : null;
   const nextText = controls.tool === 'text';
@@ -1076,22 +1074,9 @@ export function DrawingChrome() {
     ? styleFields.filter(field => ['fill', 'dash', 'size', 'spline', 'arrowheadStart', 'arrowheadEnd'].includes(field.id) && styles?.get(field.style)) : [];
 
   function styleChange(style: EnumStyleProp<string>, value: string) {
-    if (editor.getCurrentToolId() === 'cad-freehand' && style === DefaultColorStyle && style.values.includes(value)) {
-      if (!editor.getInstanceState().isReadonly && !cadFreehandPreview(editor).get()) setCadFreehandOptions(editor, { color: getDefaultColorTheme({ isDarkMode: false })[value as TLDefaultColorStyle].solid });
-      return;
-    }
     if (!style.values.includes(value) || !captureToolkitControls(editor).canStyle) return;
     const changed = drawingTransaction(editor, () => {
       if (style === DefaultFontStyle && editor.isIn('select')) clearSelectedDrawingFontOverrides(editor);
-      if (style === DefaultColorStyle && editor.isIn('select')) {
-        for (const id of editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])) {
-          const shape = editor.getShape(id);
-          const patch = shape && cadPalettePatch(shape, getDefaultColorTheme({ isDarkMode: false })[value].solid, 'fill');
-          if (patch) editor.updateShape(patch);
-        }
-      }
-      if (style === DefaultColorStyle && (usesCadOutline(editor.getCurrentToolId()) || editor.isIn('select') && !editor.getSelectedShapeIds().length)
-          && !useNativeCadOutlineColor(editor)) throw new Error('Outline color preference could not be changed');
       if (editor.isIn('select')) editor.setStyleForSelectedShapes(style, value);
       if (style === DefaultFontStyle) setNextDrawingFont(editor, value);
       else editor.setStyleForNextShapes(style, value);
@@ -1206,11 +1191,8 @@ export function DrawingChrome() {
     const name = inspector ? `${label('properties')} · ${fieldLabel}` : fieldLabel;
     const key = `${state.single?.id ?? ''}-${field}`;
     const disabled = protectedForm || (field === 'w' || field === 'h' ? !canResize : field === 'rotation' ? !canRotate : !controls.canEditSelection);
-    if (settings) return <CadNumberField key={key} field={field} label={name} value={cadSelection?.[field]}
+    return <CadNumberField key={key} field={field} label={name} value={cadSelection?.[field]}
       settings={settings} anchor={cadAnchor} proportional={proportional} disabled={disabled}/>;
-    const value = field === 'rotation' ? state.single && editor.getShapePageTransform(state.single).rotation() * 180 / Math.PI
-      : field === 'x' || field === 'y' ? position?.[field] : bounds?.[field];
-    return <NumberField key={key} field={field} label={name} value={value ?? undefined} disabled={disabled}/>;
   }
   const panelLabel = (mode: Exclude<Panel, null>) => mode === 'clipart' ? productionLabel('clipart') : mode === 'pen' ? penLabel('title') : mode === 'guides' ? guideLabel('title') : mode === 'snap' ? snapLabel('title') : mode === 'cad' ? cadLabel('cad') : mode === 'properties' || mode === 'objects' ? label(mode) : workbenchLabel(mode);
   function switchDocker(mode: Panel) {
@@ -1239,7 +1221,6 @@ export function DrawingChrome() {
     setToolGroup(null);
     void context?.toggleFullscreen().catch(() => setNotice(productionLabel('fullscreenFailed')));
   }
-  const activeToolGroup = toolGroups.find(group => group.id === toolGroup);
   /** Every menu, Quick access and shortcut resolves through here, so they never disagree. */
   function commandState(id: DrawingCommandId): DrawingCommandState {
     const spec: DrawingCommandSpec = drawingCommands[id];
@@ -1502,21 +1483,7 @@ export function DrawingChrome() {
   ];
   const propertyLink = (icon: string, name: string, open: () => void) =>
     <button type="button" onClick={open}><Icon name={icon}/><span>{name}</span><Icon name="chevron"/></button>;
-  const paintSwatch = (paint: DrawingStatusPaint | null, kind: 'fill' | 'outline') => {
-    const name = kind === 'fill' ? words.ui.fill : words.ui.outline;
-    const value = !paint ? '—' : paint.kind === 'none' ? (kind === 'fill' ? words.ui.noFill : words.ui.noOutline) : paint.kind === 'mixed' ? words.ui.mixed : paint.hex.toUpperCase();
-    const width = kind === 'outline' && paint?.kind === 'colour'
-      ? selectionSummary.outlineHairline ? ` · ${outlineLabel('hairline')}` : selectionSummary.outlineWidth !== null
-        ? ` · ${Number((settings ? canvasLengthToUnit(selectionSummary.outlineWidth, settings) : selectionSummary.outlineWidth).toFixed(settings?.precision ?? 2))} ${settings?.unit ?? 'px'}` : ''
-      : '';
-    return <button type="button" className={`drawing-status-paint drawing-status-paint--${kind}`} title={`${name}: ${value}${width}`} aria-label={`${name}: ${value}${width}`}
-      disabled={!paint} onClick={() => focusCad(kind === 'fill' ? 'paint' : 'outline')} data-testid={`drawing-status-${kind}`}>
-      <span className={`drawing-status-chip${paint?.kind === 'none' ? ' is-none' : paint?.kind === 'mixed' ? ' is-mixed' : ''}`}
-        style={paint?.kind === 'colour' ? { [kind === 'fill' ? 'background' : 'borderColor']: paint.hex } as React.CSSProperties : undefined} />
-      <span className="drawing-status-paint-text">{value}{width}</span>
-    </button>;
-  };
-  const statusText = freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : `${controls.selected} ${label('selected')} · ${state.shapes.length} ${label('items')}`);
+  const statusText = freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
 
   return <>
     {portal('commands', <>
@@ -1580,7 +1547,23 @@ export function DrawingChrome() {
       <ToolButton icon="fit" testId="drawing-fit" label={`${actionLabel('fit')} (F4)`} disabled={!actionEnabled('fit')} onClick={() => command('fit')} />
       <ToolButton icon="fit-selection" testId="drawing-fit-selection" label={`${actionLabel('fit-selection')} (Shift+F2)`} disabled={!actionEnabled('fit-selection')} onClick={() => command('fit-selection')} />
       <span className="drawing-divider" />
-      <ToolButton icon="snap" testId="drawing-standard-snap" label={`${words.commands.snap} (${formatDrawingKeys(drawingCommands.snap.keys)})`} active={!state.snap} onClick={() => command('snap')} />
+      <div className="drawing-zoom" aria-label={label('zoom')} title={label('zoomWheel')}>
+        <ToolButton label={label('zoomOut')} onClick={() => command('zoom-out')}>−</ToolButton>
+        <DrawingZoomOptions label={label('zoom')} onChange={value => { if (value === 'page') { if (!fitDrawingPage(editor)) setNotice(label('changedFailed')); } else if (value === 'previous') commandRef.current('previousView'); else if (value === 'artwork') commandRef.current('fitArtwork'); else if (value === 'fit') command('fit'); else if (value === 'selection') command('fit-selection'); else {
+          const center = editor.getViewportPageBounds().center, viewport = editor.getViewportScreenBounds();
+          const z = Number(value);
+          editor.setCamera({ x: viewport.w / (2 * z) - center.x, y: viewport.h / (2 * z) - center.y, z });
+        } }}>
+          <option value="previous" disabled={!hasPreviousView}>{words.commands.previousView}</option>
+          <option value="artwork" disabled={!hasArtwork}>{words.commands.fitArtwork}</option>
+          {pageBounds && <option value="page">{label('pageFit')}</option>}
+          <option value="fit" disabled={!controls.hasShapes}>{actionLabel('fit')}</option><option value="selection" disabled={!controls.canFitSelection}>{actionLabel('fit-selection')}</option>
+        </DrawingZoomOptions>
+        <ToolButton label={label('zoomIn')} onClick={() => command('zoom-in')}>+</ToolButton>
+      </div>
+      <span className="drawing-divider" />
+      <DrawingSnapMenu root={context.root} resolve={commandState}/>
+      <ToolButton icon="grid" testId="drawing-standard-grid" label={words.commands.grid} active={state.grid} onClick={() => command('grid')}/>
       <ToolButton icon="rulers" testId="drawing-standard-rulers" label={words.commands.rulers} active={context.rulers} onClick={() => context.setRulers(!context.rulers)} />
       <span className="drawing-divider" />
       <ToolButton icon="files" testId="drawing-files" label={vectorLabel('files')} onClick={() => focusCad('files')} />
@@ -1600,6 +1583,8 @@ export function DrawingChrome() {
       {textProperties ? <span className="drawing-property-caption">{label(nextText ? 'nextText' : 'selectedText')}{selectedText && selectedText.length > 1 ? ` · ${selectedText.length}` : ''}</span>
         : <span className="drawing-tool-name" title={controls.tool === 'select' ? label(nodeEditing ? 'nodeMarquee' : 'pickMarquee') : undefined}>
           {toolLabel(nodeEditing ? 'nodes' : drawingToolAlias(controls.tool))}</span>}<span className="drawing-divider" />
+      {controls.tool === 'select' && !nodeEditing && <DrawingPickProperties settings={settings} anchor={cadAnchor} onAnchor={setCadAnchor}
+        proportional={proportional} onProportional={() => setProportional(value => !value)} disabled={!controls.canEditSelection || protectedForm}/>}
       {selectedText ? <SelectedTextProperties key={state.selected.join('|')} shapes={selectedText} disabled={!controls.canEditSelection}
         onEdit={() => setPanel('text')} onOutlines={() => focusCad('convert')} onFonts={focusFonts} />
       : nextText ? <NextTextProperties disabled={!controls.canStyle} onFonts={focusFonts} />
@@ -1613,20 +1598,20 @@ export function DrawingChrome() {
           <ToolButton label={advancedLabel('reduceNodes')} disabled={!controls.canEditSelection} onClick={() => focusCad('nodeReduce')} testId="drawing-property-node-reduce">{advancedLabel('reduceNodes')}</ToolButton>
         </>}
       </div> : <>
-      {settings && <CadAnchorControl value={cadAnchor} onChange={setCadAnchor} />}
+      {controls.tool !== 'select' && <>{settings && <CadAnchorControl value={cadAnchor} onChange={setCadAnchor} />}
       <div className="drawing-property-pair">{transformField('x')}{transformField('y')}</div>
       <span className="drawing-divider" />
       <div className="drawing-property-pair">{transformField('w')}{transformField('h')}</div>
       {settings && <ToolButton icon={proportional ? 'lock' : 'unlock'} label={cadLabel('proportional')} active={proportional} onClick={() => setProportional(value => !value)} testId="drawing-cad-proportional" />}
       <span className="drawing-divider" />
-      {transformField('rotation')}
-      {controls.tool === 'select' && !nodeEditing && <ToolButton icon="skew" label={skewSelection.error ? `${pickSkewLabel('mode')}: ${skewErrorText(skewSelection.error)}` : pickSkewLabel('mode')}
+      {transformField('rotation')}</>}
+      {controls.tool === 'select' && controls.selected > 0 && !nodeEditing && <ToolButton icon="skew" label={skewSelection.error ? `${pickSkewLabel('mode')}: ${skewErrorText(skewSelection.error)}` : pickSkewLabel('mode')}
         active={skewMode} disabled={!skewMode && !!skewSelection.error} onClick={togglePickSkew} testId="drawing-skew-mode">{pickSkewLabel('mode')}</ToolButton>}
-      <span className="drawing-unit">{settings ? `${settings.unit} · 1:${settings.scale}` : label('units')}</span>
+      {controls.tool !== 'select' && <span className="drawing-unit">{settings ? `${settings.unit} · 1:${settings.scale}` : label('units')}</span>}
       {cadStyleSelection ? <div className="drawing-property-actions"><ToolButton icon="paint" label={vectorLabel('paint')}
         onClick={() => state.single && state.single.type !== 'group' ? focusCad('paint') : setPanel('properties')}
         testId="drawing-property-paint">{vectorLabel('paint')}</ToolButton></div>
-        : nativePropertyFields.length > 0 && <><span className="drawing-divider" /><fieldset className="drawing-context-properties" disabled={!controls.canStyle}
+        : !inspectingPage && nativePropertyFields.length > 0 && <><span className="drawing-divider" /><fieldset className="drawing-context-properties" disabled={!controls.canStyle}
           aria-label={label(controls.selected && controls.tool === 'select' ? 'selectionStyle' : 'nextObject')} data-testid="drawing-native-properties">
           {nativePropertyFields.map(field => renderStyleSelect(field, true))}
         </fieldset></>}
@@ -1634,23 +1619,12 @@ export function DrawingChrome() {
         <button type="button" key={kind} aria-label={label((['orderNote', 'orderWarning', 'orderExplain'] as const)[index])} disabled={controls.readOnly} onClick={() => annotation(kind)}>{['✎', '⚠', 'ℹ'][index]} {label((['orderNote', 'orderWarning', 'orderExplain'] as const)[index])}</button>)}</div>}
       </>}
     </>)}
-    {portal('tools', <div role="toolbar" aria-label={label('toolbox')} aria-orientation="vertical" className="drawing-tools">
-      {toolCategories.map(category => <div className="drawing-tool-section" key={category.id} role="group" aria-label={words.sections[category.id]}>
-      {category.groups.map(group => {
-        const active = group.tools.find(tool => tool === controls.tool && toolActive(tool)) ?? group.tools.find(toolActive);
-        const current = active ?? groupTools[group.id] ?? group.tools[0];
-        return <div className="drawing-tool-group" key={group.id} data-drawing-tool-group={group.tools.length > 1 ? group.id : undefined}>
-          <ToolButton icon={current} label={withKey(toolLabel(current), current)} active={toolActive(current)} disabled={!toolEnabled(current)} onClick={() => chooseTool(current)} onDoubleClick={() => toolDoubleClick(current)} testId={current === 'paint' ? 'drawing-paint' : `drawing-tool-${current}`} />
-          {group.tools.length > 1 && <button type="button" className="drawing-tool-expand" title={`${workbenchLabel('more')}: ${groupLabel(group)}`} aria-label={`${workbenchLabel('more')}: ${groupLabel(group)}`} aria-expanded={toolGroup === group.id} onClick={event => toggleToolGroup(group, event.currentTarget, event.detail === 0)}
-            onKeyDown={event => { if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); event.stopPropagation(); toggleToolGroup(group, event.currentTarget, true); } }} data-testid={`drawing-tools-${group.id}`}>▸</button>}
-        </div>;
-      })}
-      </div>)}
-    </div>)}
-    {activeToolGroup && hosts.tools && context.root.current && createPortal(<div className="drawing-tool-flyout" role="group" aria-label={groupLabel(activeToolGroup)} style={flyoutPosition}>
-      <h3>{groupLabel(activeToolGroup)}</h3>
-      {activeToolGroup.tools.map(tool => <button type="button" key={tool} disabled={!toolEnabled(tool)} aria-pressed={toolActive(tool)} title={withKey(toolLabel(tool), tool)} onClick={() => chooseTool(tool)} data-testid={`drawing-flyout-${tool}`}><Icon name={tool} /><span>{toolLabel(tool)}</span>{shortcut[tool] && <kbd>{shortcut[tool]}</kbd>}</button>)}
-    </div>, context.root.current, 'tool-flyout')}
+    {portal('tools', <DrawingToolbox name={label('toolbox')} moreLabel={workbenchLabel('more')}
+      sectionLabel={id => words.sections[id]} groupLabel={groupLabel} toolLabel={toolLabel}
+      buttonLabel={tool => withKey(toolLabel(tool), tool)} shortcuts={shortcut} currentTool={controls.tool}
+      remembered={groupTools} active={toolActive} enabled={toolEnabled} choose={chooseTool} doubleClick={toolDoubleClick}
+      openId={toolGroup} toggle={toggleToolGroup} close={() => setToolGroup(null)} root={context.root.current} position={flyoutPosition}/>)}
+
     {portal('rulerOrigin', settings?.unit ?? 'px')}
     {portal('rulerX', <Ruler settings={settings} onGuides={openGuides} />)}{portal('rulerY', <Ruler vertical settings={settings} onGuides={openGuides} />)}
     {portal('docker', <>
@@ -1703,11 +1677,11 @@ export function DrawingChrome() {
               {transformField('x', true)}{transformField('y', true)}
               {transformField('w', true)}{transformField('h', true)}
               {transformField('rotation', true)}
-              {settings && <ToolButton icon={proportional ? 'lock' : 'unlock'}
+              <ToolButton icon={proportional ? 'lock' : 'unlock'}
                 label={`${label('properties')} · ${cadLabel('proportional')}`} disabled={!canResize} active={proportional}
-                onClick={() => setProportional(value => !value)} testId="drawing-inspector-proportional"/>}
+                onClick={() => setProportional(value => !value)} testId="drawing-inspector-proportional"/>
             </div>
-            {settings && <CadAnchorControl value={cadAnchor} onChange={setCadAnchor} name={`${label('properties')} · ${cadLabel('anchor')}`}/>}
+            <CadAnchorControl value={cadAnchor} onChange={setCadAnchor} name={`${label('properties')} · ${cadLabel('anchor')}`}/>
           </fieldset>}
           <div className="drawing-inspector-links">
             {inspectingSelection && !protectedForm && propertyLink('transform', arrangeTaskLabel('transform'), openTransform)}
@@ -1743,60 +1717,17 @@ export function DrawingChrome() {
       </div>
     </>)}
     {portal('dockerTabs', <DrawingDockerTabs panel={panel} contentId={dockerContentId} label={label} panelLabel={panelLabel} onSelect={switchDocker}/>)}
-    {portal('palette', <div className="drawing-swatches" role="toolbar" aria-label={label('palette')} title={words.ui.paletteHint}>
-      <button type="button" className="drawing-swatch-none" title={`${words.ui.noColour} — ${words.ui.noColourHint}`} aria-label={`${words.ui.noColour}. ${words.ui.noColourHint}`}
-        disabled={!controls.canStyle || controls.tool !== 'select' || !state.selected.length} data-testid="drawing-colour-none"
-        onClick={() => styleChange(DefaultFillStyle, 'none')}
-        onContextMenu={event => {
-          event.preventDefault(); if (!captureToolkitControls(editor).canStyle || !editor.isIn('select')) return;
-          drawingTransaction(editor, () => {
-            for (const id of editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])) {
-              const shape = editor.getShape(id);
-              const patch = shape && cadPalettePatch(shape, 'none', 'stroke');
-              if (patch) editor.updateShape(patch);
-            }
-          });
-        }}><Icon name="no-color" /></button>
-      {DefaultColorStyle.values.map(value => <button key={value} type="button" title={`${label('palette')}: ${label(value)}`}
-        aria-label={`${label('palette')}: ${label(value)}`} aria-pressed={controls.tool === 'cad-freehand' ? freehandOptions.color.toLowerCase() === getDefaultColorTheme({ isDarkMode: false })[value].solid.toLowerCase() : nextOutline ? nextOutline.stroke.toLowerCase() === getDefaultColorTheme({ isDarkMode: false })[value].solid.toLowerCase() : color?.type === 'shared' && color.value === value}
-        disabled={controls.tool === 'cad-freehand' ? controls.readOnly || !!freehandStatus : !controls.canStyle || !color && !nextOutline}
-        onContextMenu={event => {
-          event.preventDefault(); if (!captureToolkitControls(editor).canStyle || !editor.isIn('select')) return;
-          drawingTransaction(editor, () => {
-            for (const id of editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])) {
-              const shape = editor.getShape(id);
-              const patch = shape && cadPalettePatch(shape, getDefaultColorTheme({ isDarkMode: false })[value].solid, 'stroke');
-              if (patch) editor.updateShape(patch);
-            }
-          });
-        }} onClick={() => styleChange(DefaultColorStyle, value)} style={{ backgroundColor: controls.tool === 'cad-freehand' ? getDefaultColorTheme({ isDarkMode: false })[value].solid : theme[value].solid }} data-testid={`drawing-colour-${value}`} />)}
-    </div>)}
-    {portal('status', <>
-      {multiplePages && pages.length > 1 && <DrawingPageNavigator pages={pages} active={editor.getCurrentPageId()}
-        onSelect={id => { if (!switchDrawingPage(editor, id)) setNotice(label('changedFailed')); else setNotice(''); }} />}
-      <DrawingStatusCursor settings={settings} label={words.ui.cursor} />
-      <span className="drawing-status-text" role="status" title={statusText}>{statusText}</span>
-      <span key={selectionText} className="drawing-status-object" data-testid="drawing-status-object" title={selectionText}>{selectionText}</span>
-      {paintSwatch(selectionSummary.fill, 'fill')}{paintSwatch(selectionSummary.outline, 'outline')}
-      <span className={`drawing-keyboard-hint${settings ? ' drawing-cad-status-unit' : ''}`} title={settings ? cadLabel('nudgeHelp') : label('keyboard')}>{settings ? <>{settings.unit} · 1:{settings.scale}<span className="drawing-cad-status-nudge"> · {cadLabel('nudge')}: {settings.nudge} {settings.unit}</span></> : label('units')}</span>
-      <button type="button" onClick={() => command('grid')} aria-pressed={state.grid}>{label('grid')}</button>
-      <button type="button" onClick={() => command('snap')} aria-pressed={state.snap}>{label('snap')}</button>
-      <button type="button" className="drawing-snap-options-shortcut" onClick={() => setPanel('snap')} aria-pressed={panel === 'snap'} data-testid="drawing-status-snap-options">{snapLabel('open')}</button>
-      <div className="drawing-zoom" aria-label={label('zoom')} title={label('zoomWheel')}>
-        <ToolButton label={label('zoomOut')} onClick={() => command('zoom-out')}>−</ToolButton>
-        <DrawingZoomOptions label={label('zoom')} onChange={value => { if (value === 'page') { if (!fitDrawingPage(editor)) setNotice(label('changedFailed')); } else if (value === 'previous') commandRef.current('previousView'); else if (value === 'artwork') commandRef.current('fitArtwork'); else if (value === 'fit') command('fit'); else if (value === 'selection') command('fit-selection'); else {
-          const center = editor.getViewportPageBounds().center, viewport = editor.getViewportScreenBounds();
-          const z = Number(value);
-          editor.setCamera({ x: viewport.w / (2 * z) - center.x, y: viewport.h / (2 * z) - center.y, z });
-        } }}>
-          <option value="previous" disabled={!hasPreviousView}>{words.commands.previousView}</option>
-          <option value="artwork" disabled={!hasArtwork}>{words.commands.fitArtwork}</option>
-          {pageBounds && <option value="page">{label('pageFit')}</option>}
-          <option value="fit" disabled={!controls.hasShapes}>{actionLabel('fit')}</option><option value="selection" disabled={!controls.canFitSelection}>{actionLabel('fit-selection')}</option>
-        </DrawingZoomOptions>
-        <ToolButton label={label('zoomIn')} onClick={() => command('zoom-in')}>+</ToolButton>
-      </div>
-    </>)}
+    {portal('palette', <DrawingColourPalette onFailure={() => setNotice(label('changedFailed'))}/>)}
+    {portal('navigator', <><DrawingPageNavigator pages={pages} active={state.page} multiple={multiplePages}
+      canAdd={!controls.readOnly && pages.length < editor.options.maxPages}
+      onSelect={id => { const ok = switchDrawingPage(editor, id); setNotice(ok ? '' : label('changedFailed')); return ok; }}
+      onAdd={() => { if (!addNumberedDrawingPage(editor, label('pageNew'))) setNotice(label('changedFailed')); }}
+      onSetup={() => focusCad('pageSetup')} />
+      <DrawingDocumentPalette onFailure={() => setNotice(label('changedFailed'))}/></>)}
+    {portal('status', <DrawingStatusBar cursor={<DrawingStatusCursor settings={settings} label={words.ui.cursor}/>}
+      settings={settings} selection={selectionSummary} selectionText={selectionText}
+      tool={nodeEditing ? 'nodes' : drawingToolAlias(controls.tool)} toolName={toolLabel(nodeEditing ? 'nodes' : drawingToolAlias(controls.tool))}
+      message={statusText} canSwitchHandles={!skewSelection.error} onPaint={kind => focusCad(kind === 'fill' ? 'paint' : 'outline')}/>)}
     {hud && context.root.current && createPortal(<div key={hud.serial} className="drawing-key-hud" role="status" aria-live="polite" data-testid="drawing-key-hud">
       <span>{hud.text}</span>{hud.keys && <kbd>{formatDrawingKeys(hud.keys)}</kbd>}
     </div>, context.root.current, 'key-hud')}

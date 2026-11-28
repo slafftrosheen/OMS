@@ -26,17 +26,19 @@ function anchorPoint(editor: Editor, shape: TLShape, anchor: CadAnchor): CadPoin
   const [x, y] = ANCHORS[anchor];
   return editor.getShapePageTransform(shape).applyToPoint({ x: b.x + b.w * x, y: b.y + b.h * y });
 }
-export function getCadSelection(editor: Editor, settings: CadSettings, anchor: CadAnchor) {
+export function getCadSelection(editor: Editor, settings: CadSettings | null, anchor: CadAnchor) {
   const shape = editor.getOnlySelectedShape();
-  if (!shape || !ANCHORS[anchor] || !validateCadSettings(settings)) return null;
+  if (!shape || !ANCHORS[anchor] || (settings !== null && !validateCadSettings(settings))) return null;
   const b = editor.getShapeGeometry(shape).bounds;
-  const point = canvasPointToCad(anchorPoint(editor, shape, anchor), settings);
-  return { ...point, w: canvasLengthToUnit(b.w, settings), h: canvasLengthToUnit(b.h, settings),
-    rotation: ((-editor.getShapePageTransform(shape).rotation() * 180 / Math.PI) % 360 + 360) % 360 };
+  const point = anchorPoint(editor, shape, anchor);
+  const angle = editor.getShapePageTransform(shape).rotation() * 180 / Math.PI;
+  if (!settings) return { x: point.x, y: point.y, w: b.w, h: b.h, rotation: angle };
+  return { ...canvasPointToCad(point, settings), w: canvasLengthToUnit(b.w, settings), h: canvasLengthToUnit(b.h, settings),
+    rotation: ((-angle % 360) + 360) % 360 };
 }
 export function transformCadSelection(editor: Editor, field: 'x' | 'y' | 'w' | 'h' | 'rotation', value: number,
-  settings: CadSettings, anchor: CadAnchor, proportional: boolean): boolean {
-  if (!validateCadSettings(settings) || !Number.isFinite(value) || Math.abs(value) > CAD_MAX_COORDINATE || !ANCHORS[anchor] || !permitted(editor)) return false;
+  settings: CadSettings | null, anchor: CadAnchor, proportional: boolean): boolean {
+  if ((settings !== null && !validateCadSettings(settings)) || !Number.isFinite(value) || Math.abs(value) > CAD_MAX_COORDINATE || !ANCHORS[anchor] || !permitted(editor)) return false;
   editor.complete(); editor.setCurrentTool('select');
   const shape = editor.getOnlySelectedShape();
   if (!shape || !permitted(editor)) return false;
@@ -47,19 +49,20 @@ export function transformCadSelection(editor: Editor, field: 'x' | 'y' | 'w' | '
   const origin = anchorPoint(editor, shape, anchor);
   return drawingTransaction(editor, () => {
     if (field === 'x' || field === 'y') {
-      const current = canvasPointToCad(origin, settings);
-      const destination = cadPointToCanvas({ ...current, [field]: value }, settings);
+      const current = settings ? canvasPointToCad(origin, settings) : origin;
+      const target = { ...current, [field]: value };
+      const destination = settings ? cadPointToCanvas(target, settings) : target;
       const old = editor.getShapePageTransform(shape).point();
       const next = { x: old.x + destination.x - origin.x, y: old.y + destination.y - origin.y };
       if (!validCadPoint(next)) throw new Error('Drawing bounds exceeded');
       const local = editor.getPointInParentSpace(shape, next);
       editor.updateShapes([{ id: shape.id, type: shape.type, x: local.x, y: local.y }]);
     } else if (field === 'rotation') {
-      editor.rotateShapesBy([shape.id], -value * Math.PI / 180 - editor.getShapePageTransform(shape).rotation());
+      editor.rotateShapesBy([shape.id], (settings ? -value : value) * Math.PI / 180 - editor.getShapePageTransform(shape).rotation());
     } else {
       const bounds = editor.getShapeGeometry(shape).bounds;
       const initial = field === 'w' ? bounds.w : bounds.h;
-      const wanted = unitLengthToCanvas(value, settings);
+      const wanted = settings ? unitLengthToCanvas(value, settings) : value;
       if (initial <= 0 || wanted > CAD_MAX_COORDINATE) throw new Error('Invalid dimensions');
       const ratio = wanted / initial;
       const uniform = proportional || util.isAspectRatioLocked(shape);

@@ -8,7 +8,8 @@ export function cadPalettePatch(shape: TLShape, color: string, target: 'fill' | 
   try {
     const geometry = cadAppearanceGeometry(shape);
     const paint = vectorPaint(shape.meta, (shape.props as { color?: string }).color);
-    if (target === 'fill' && geometry.closed) {
+    const changeFill = target === 'fill' && (geometry.closed || color === 'none');
+    if (changeFill) {
       paint.fill = color;
       delete paint.gradient;
       delete paint.raster;
@@ -16,7 +17,7 @@ export function cadPalettePatch(shape: TLShape, color: string, target: 'fill' | 
       // Keep latent fill data on open paths so closing the path restores it.
       paint.stroke = color;
     }
-    return { id: shape.id, type: shape.type, meta: { ...shape.meta, ...(target === 'fill' && geometry.closed ? { omsMaterialTexture: null } : {}), omsVectorPaint: paintMetadata(paint) } };
+    return { id: shape.id, type: shape.type, meta: { ...shape.meta, ...(changeFill ? { omsMaterialTexture: null } : {}), omsVectorPaint: paintMetadata(paint) } };
   } catch {
     // Legacy schema-valid shapes can have invalid geometry. Keep them editable
     // through their native colour property without corrupting their metadata.

@@ -32,7 +32,8 @@ async function canvasBounds(page: Page) {
 /** Move to empty space with the public Hand tool. No fixture camera setter or
  * direct document/editor mutation is used to prepare a freehand interaction. */
 async function panToEmptySpace(page: Page) {
-  await page.getByTestId('drawing-tool-hand').click();
+  await page.getByTestId('drawing-tools-hand').click();
+  await page.getByTestId('drawing-flyout-hand').click();
   const bounds = await canvasBounds(page), start = { x: bounds.x + 12, y: bounds.y + 12 };
   const end = { x: bounds.x + bounds.width - 24, y: start.y };
   expect(await page.evaluate(point => !!document.elementFromPoint(point.x, point.y)?.closest('.canvas-form-sheet'), start)).toBe(false);

@@ -30,7 +30,7 @@
 .drawing-workspace button:hover:not(:disabled), .drawing-workspace summary:hover { background: var(--bg-2); }
 .drawing-workspace .is-active, .drawing-workspace [aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); }
 .drawing-workspace .drawing-button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: var(--drawing-tool-size); min-height: var(--drawing-control-height); border: 1px solid transparent; border-radius: 2px; padding: 4px; background: transparent; }
-.drawing-workspace .drawing-button.is-active { background: var(--brand-soft); border-color: var(--brand); }
+.drawing-workspace .drawing-button.is-active { color: var(--ink-primary); background: color-mix(in srgb,var(--st-cad, #2f64b0) 14%,var(--bg-1)); border-color: var(--st-cad, #2f64b0); }
 .drawing-commands, .drawing-standard, .drawing-properties { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; background: var(--bg-1); border-bottom: 1px solid var(--border); padding: 4px 8px; min-width: 0; }
 .drawing-commands { grid-row: 1; min-height: var(--drawing-control-height); padding-block: 0; position: relative; z-index: 410; }
 .drawing-standard { grid-row: 2; padding-block: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
@@ -87,7 +87,7 @@
 .drawing-tool-flyout svg { flex: none; }
 .drawing-tool-flyout span { flex: 1; min-width: 0; }
 .drawing-tool-flyout kbd { font: inherit; color: var(--ink-secondary); }
-.drawing-page { grid-row: 4; grid-column: 2; display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: 20px minmax(0, 1fr); min-width: 0; min-height: 0; position: relative; }
+.drawing-page { grid-row: 4; grid-column: 2; display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: 20px minmax(0, 1fr) auto; min-width: 0; min-height: 0; position: relative; }
 /* Stock tldraw tools put their width on the path or its enclosing SVG group.
    Scope the floor to painted live shapes so selection chrome, masks, imported
    images and detached exports keep their own styling. */
@@ -199,10 +199,6 @@
 .drawing-export-options { border: 0; border-top: 1px solid var(--border); margin: 4px 0; padding: 8px; display: grid; gap: 8px; }
 .drawing-export-options label { display: grid; gap: 4px; font-size: 11px; }
 .drawing-palette { grid-column: 5; grid-row: 4; min-height: 0; background: var(--bg-1); border-left: 1px solid var(--border); overflow-y: auto; scrollbar-width: none; }
-.drawing-swatches { display: flex; flex-direction: column; align-items: center; padding: 4px; gap: 4px; }
-.drawing-swatches button { width: 20px; height: 24px; min-height: 24px; flex: none; border: 1px solid var(--border); border-radius: 0; padding: 0; }
-.drawing-swatches button[aria-pressed="true"] { outline: 2px solid var(--ink-primary); outline-offset: -4px; }
-.drawing-swatches button:hover:not(:disabled) { filter: brightness(1.15); }
 .drawing-status { grid-row: 5; grid-column: 1 / -1; display: flex; align-items: center; min-width: 0; gap: 8px; padding: 0 8px; border-top: 1px solid var(--border); background: var(--bg-1); }
 .drawing-status-text { flex: 1; min-width: 0; color: var(--ink-secondary); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawing-keyboard-hint { font-size: 10px; color: var(--ink-tertiary); white-space: nowrap; }
@@ -217,7 +213,6 @@
 .drawing-zoom select { min-width: 72px; max-width: 120px; height: 28px; border: 1px solid var(--border); background: var(--bg-0); border-radius: 2px; padding: 0 4px; }
 @container (max-width: 880px) {
   .drawing-tool-name, .drawing-keyboard-hint { display: none; }
-  .drawing-status > .drawing-snap-options-shortcut { display: none; }
   .drawing-keyboard-hint.drawing-cad-status-unit { display: inline; }
   .drawing-cad-status-nudge { display: none; }
 }
@@ -229,10 +224,8 @@
   .drawing-menu summary { padding: 4px; font-size: 11px; }
   .drawing-menu-popover, .drawing-menu:last-child .drawing-menu-popover { top: 100%; left: 4px; right: 4px; width: auto; }
   .drawing-status > button { display: none; }
-  .drawing-status .drawing-zoom { margin-left: auto; }
   .drawing-cad-anchor select { width: 96px; }
   .drawing-workspace .drawing-tools .drawing-button { min-height: 44px; }
-  .drawing-swatches button { height: 36px; }
 }
 @media (pointer: coarse) {
   .drawing-workspace { --drawing-rail: 52px; --drawing-docker-rail: 44px; --drawing-control-height: 44px; --drawing-tool-size: 44px; --drawing-tool-slot: 44px; --drawing-panel-padding: 12px; --drawing-field-gap: 8px; grid-template-rows: auto 52px 64px minmax(0, 1fr) 44px; }
@@ -425,7 +418,6 @@
 
 .drawing-page-sheet { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
 .drawing-page-sheet rect { fill: var(--bg-1); fill-opacity: .26; stroke: var(--ink-secondary); stroke-width: 1; }
-.drawing-status .drawing-page-navigator { width: clamp(76px, 17%, 184px); min-height: 28px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg-1); font-size: 11px; }
 
 .drawing-workspace:fullscreen,
 .drawing-workspace[data-expanded="true"] {
@@ -626,7 +618,7 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 .drawing-menu-embed--toolDirectory kbd { font: 500 11px/1 var(--font-mono, ui-monospace, monospace); color: var(--ink-tertiary); }
 @container (max-width: 520px) {
   .drawing-submenu-popover, .drawing-menu:nth-last-child(-n+3) .drawing-submenu-popover { position: static; width: auto; box-shadow: none; border: 0; border-left: 2px solid var(--brand-soft); margin-left: 20px; animation: none; }
-  .drawing-menu-popover--list { max-height: 70dvh; overflow: auto; }
+  .drawing-menu-popover--list { max-height: 70dvh; max-width: calc(100% - 8px); overflow: auto; }
   .drawing-menu-embed { padding-left: 8px; }
 }
 @media (pointer: coarse) { .drawing-workspace .drawing-menu-item { min-height: 44px; } }
@@ -685,11 +677,9 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 @container (max-width: 880px) { .drawing-status-cursor, .drawing-status-object { display: none; } }
 
 /* Palette: "no colour" well at the top, as in desktop vector suites */
-.drawing-swatches .drawing-swatch-none { display: grid; place-items: center; background: var(--bg-0); color: var(--error, #c33); }
-.drawing-swatches .drawing-swatch-none svg { width: 16px; height: 16px; }
 
 /* Rulers can be hidden (View › Rulers, Alt+Shift+R) */
-.drawing-workspace.no-rulers .drawing-page { grid-template-columns: 0 minmax(0, 1fr); grid-template-rows: 0 minmax(0, 1fr); }
+.drawing-workspace.no-rulers .drawing-page { grid-template-columns: 0 minmax(0, 1fr); grid-template-rows: 0 minmax(0, 1fr) auto; }
 .drawing-workspace.no-rulers .drawing-ruler, .drawing-workspace.no-rulers .drawing-ruler-origin { visibility: hidden; }
 
 /* Toolbox: flyout corner marker + section rhythm */
@@ -719,7 +709,7 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 /* Toolbox: active tool gets an accent edge that grows in; flyout corner nudges on hover */
 .drawing-tools .drawing-tool-group { position: relative; }
 .drawing-tools .drawing-tool-group > .drawing-button::before {
-  content: ""; position: absolute; left: -4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--brand);
+  content: ""; position: absolute; left: -4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--st-cad, #2f64b0);
   transform: scaleY(0); transition: transform var(--m-base) var(--m-spring);
 }
 .drawing-tools .drawing-tool-group > .drawing-button[aria-pressed="true"]::before { transform: scaleY(1); }
@@ -737,22 +727,19 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 .drawing-workspace .drawing-menu-item { box-shadow: inset 0 0 0 var(--brand); }
 .drawing-workspace .drawing-menu-item:hover:not(:disabled), .drawing-workspace .drawing-menu-item:focus-visible { box-shadow: inset 3px 0 0 var(--brand); }
 .drawing-menu > summary { position: relative; }
-.drawing-menu > summary::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 3px; height: 2px; border-radius: 1px; background: var(--brand); transform: scaleX(0); transition: transform var(--m-base) var(--m-out); }
+.drawing-menu > summary::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 3px; height: 2px; border-radius: 1px; background: var(--st-cad, #2f64b0); transform: scaleX(0); transition: transform var(--m-base) var(--m-out); }
 .drawing-menu > summary:hover::after, .drawing-menu[open] > summary::after { transform: scaleX(1); }
 .drawing-submenu-popover { transform-origin: left top; }
 .drawing-menu-popover--list > .drawing-menu-item, .drawing-menu-popover--list > details { animation: drawing-item-in var(--m-base) var(--m-out) both; }
 
 /* Dockers: tab marker slides; content is animated from script on switch */
 .drawing-docker-tab { position: relative; }
-.drawing-docker-tab::before { content: ""; position: absolute; right: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--brand); transform: scaleY(0); transition: transform var(--m-base) var(--m-spring); }
+.drawing-docker-tab::before { content: ""; position: absolute; right: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--st-cad, #2f64b0); transform: scaleY(0); transition: transform var(--m-base) var(--m-spring); }
 .drawing-docker-tab[aria-pressed="true"]::before { transform: scaleY(1); }
 .drawing-docker:not([hidden]) { animation: drawing-docker-in var(--m-slow) var(--m-out); }
 @keyframes drawing-docker-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 
 /* Palette: wells lift toward the canvas on hover and dip on click */
-.drawing-swatches button { transition: transform var(--m-fast) var(--m-out), box-shadow var(--m-fast) var(--m-out), filter var(--m-fast) var(--m-out); }
-.drawing-swatches button:hover:not(:disabled) { transform: translateX(-3px) scale(1.08); box-shadow: 0 2px 6px rgb(0 0 0 / .2); z-index: 1; }
-.drawing-swatches button:active:not(:disabled) { transform: translateX(-1px) scale(.94); }
 
 /* Status bar: changed values tick in; fill/outline wells ease their colour */
 .drawing-status-object { animation: drawing-tick var(--m-base) var(--m-out); }
@@ -783,12 +770,51 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 .drawing-quick-sheet dl > div { animation: drawing-item-in var(--m-base) var(--m-out) both; }
 
 @media (prefers-reduced-motion: reduce) {
-  .drawing-workspace, .drawing-page, .drawing-workspace button, .drawing-workspace summary, .drawing-swatches button, .drawing-status-chip,
+  .drawing-workspace, .drawing-page, .drawing-workspace button, .drawing-workspace summary, .drawing-status-chip,
   .drawing-tool-expand, .drawing-ruler, .drawing-ruler-origin, .drawing-quick-list li { transition: none !important; }
   .drawing-tool-flyout, .drawing-tool-flyout button, .drawing-menu-popover--list > .drawing-menu-item, .drawing-menu-popover--list > details,
   .drawing-docker:not([hidden]), .drawing-status-object, .drawing-quick-list li, .drawing-quick-sheet dl > div { animation: none !important; }
   .drawing-key-hud { animation: drawing-hud-still 1.3s linear both; }
-  .drawing-swatches button:hover:not(:disabled), .drawing-workspace .drawing-button:active:not(:disabled) { transform: none; }
+  .drawing-workspace .drawing-button:active:not(:disabled) { transform: none; }
   .drawing-tools .drawing-tool-group > .drawing-button::before, .drawing-docker-tab::before, .drawing-menu > summary::after { transition: none; }
 }
 @keyframes drawing-hud-still { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Document navigation sits against the drawing area, above the application status bar. */
+.drawing-navigation { grid-row: 3; grid-column: 1 / -1; min-width: 0; }
+.drawing-page-strip { display: flex; align-items: stretch; gap: 1px; min-width: 0; height: 27px; padding: 0 3px; background: var(--bg-2); border-top: 1px solid var(--border); }
+.drawing-page-strip button, .drawing-page-count { display: inline-flex; align-items: center; justify-content: center; font: inherit; color: inherit; border: 1px solid transparent; background: transparent; }
+.drawing-page-strip .drawing-page-step { flex: 0 0 25px; padding: 0; }
+.drawing-page-step.previous svg { transform: rotate(180deg); }
+.drawing-page-step.drawing-page-add { font-size: 17px; }
+.drawing-page-count { position: relative; padding: 0 4px; flex: none; font-variant-numeric: tabular-nums; }
+.drawing-page-count:focus-within { outline: 2px solid var(--focus, var(--brand)); outline-offset: -2px; }
+.drawing-page-count select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.drawing-page-tabs { display: flex; min-width: 0; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+.drawing-page-tabs::-webkit-scrollbar { display: none; }
+.drawing-page-strip .drawing-page-tab { flex: none; gap: 5px; max-width: 160px; padding: 0 9px; border-inline-end-color: var(--border); }
+.drawing-page-tab span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drawing-page-strip .drawing-page-tab[aria-current="page"] { color: var(--ink-primary); background: var(--bg-1); box-shadow: inset 0 -2px var(--st-cad, var(--brand)); }
+.drawing-workspace .drawing-snap-trigger { display: inline-flex; align-items: center; gap: 5px; min-height: var(--drawing-control-height); padding: 0 6px; flex: none; border: 1px solid transparent; background: transparent; white-space: nowrap; }
+.drawing-snap-trigger[aria-expanded="true"] { border-color: var(--border); }
+.drawing-drop-arrow { border: 4px solid transparent; border-bottom: 0; border-top-color: currentColor; }
+.drawing-snap-menu { position: absolute; z-index: 420; min-width: min(195px,100%); max-width: 100%; max-height: 100%; overflow: auto; padding: 3px; border: 1px solid var(--border-strong,var(--border)); background: var(--bg-1); color: var(--ink-primary); box-shadow: var(--glass-shadow-lg); }
+.drawing-snap-menu button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: var(--drawing-control-height); padding: 1px 6px; text-align: left; border: 0; background: transparent; }
+.drawing-snap-menu button > span { display: grid; place-items: center; width: 17px; }
+.drawing-snap-menu kbd { margin-left: auto; font: inherit; color: var(--ink-secondary); }
+.drawing-snap-menu hr { border: 0; border-top: 1px solid var(--border); margin: 2px 0; }
+@container (max-width: 650px) {
+  .drawing-workspace .drawing-title, .drawing-standard .drawing-quick-trigger kbd { display: none; }
+  .drawing-commands .drawing-menu > summary { padding-inline: 5px; }
+}
+@media (pointer: coarse) {
+  .drawing-page-strip { height: 44px; }
+  .drawing-page-strip .drawing-page-step, .drawing-page-count { min-width: 44px; }
+  .drawing-page-strip .drawing-page-tab { min-width: 44px; }
+}
+
+.drawing-zoom-value { display: flex; align-items: stretch; width: 88px; height: var(--drawing-control-height); border: 1px solid var(--border); border-radius: 2px; background: var(--bg-0); }
+.drawing-zoom-value input { width: 0; flex: 1; border: 0; padding: 0 4px; color: inherit; background: transparent; font-variant-numeric: tabular-nums; }
+.drawing-zoom-presets { display: grid; place-items: center; position: relative; width: 20px; }
+.drawing-workspace .drawing-zoom-presets select { position: absolute; inset: 0; width: 100%; min-width: 0; height: 100%; cursor: pointer; opacity: 0; }
+.drawing-zoom-presets:focus-within { outline: 2px solid var(--focus,var(--brand)); outline-offset: -2px; }

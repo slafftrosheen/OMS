@@ -37,6 +37,14 @@ describe('CAD palette fill and outline semantics',()=>{
       assert.deepEqual(paint(patch).gradient,gradient);
     }
   });
+  it('No Colour clears only the requested channel on open or closed artwork',()=>{
+    for (const original of [ellipse(),path(false),curve(false)]) {
+      const fill=paint(cadPalettePatch(original,'none','fill'));
+      assert.equal(fill.fill,'none');assert.equal(fill.stroke,'#aabbcc');assert.equal(fill.gradient,undefined);
+      const stroke=paint(cadPalettePatch(original,'none','stroke'));
+      assert.equal(stroke.stroke,'none');assert.equal(stroke.fill,'#113355');assert.deepEqual(stroke.gradient,gradient);
+    }
+  });
   it('mixed closed/open compounds use outline colour',()=>{
     const compound=curve(true) as any;
     compound.props.contours.push({closed:false,nodes:[node(10,5),node(30,20)]});

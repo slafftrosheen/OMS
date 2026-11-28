@@ -204,7 +204,8 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-guide-add-position').fill('80');
     await page.getByTestId('drawing-guide-add').click();
     const guide = (await scene(page)).page.meta.omsGuides.guides[0];
-    await page.getByTestId('drawing-status-snap-options').click();
+    await page.getByTestId('drawing-standard-snap').click();
+    await page.getByRole('menuitem', { name: 'Snap options…' }).click();
     await page.getByTestId('drawing-snap-master').check();
     await page.getByTestId('drawing-snap-guidelines').check();
     await page.getByTestId('drawing-snap-toggle').click();

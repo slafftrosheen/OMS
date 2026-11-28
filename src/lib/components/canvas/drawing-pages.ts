@@ -77,6 +77,14 @@ export function saveDrawingPage(editor: Editor, name: string, size: DrawingPageS
   return drawingTransaction(editor, () => editor.updatePage({ id: page.id, name: updatedName, meta }));
 }
 
+/** The page tabs and the Page setup docker share the same localized default naming. */
+export function addNumberedDrawingPage(editor: Editor, prefix: string): boolean {
+  const pages = editor.getPages(), used = new Set(pages.map(page => page.name));
+  let number = pages.length + 1;
+  while (used.has(`${prefix} ${number}`)) number++;
+  return addDrawingPage(editor, `${prefix} ${number}`);
+}
+
 export function addDrawingPage(editor: Editor, name: string): boolean {
   const value = name.trim();
   if (editor.getInstanceState().isReadonly || editor.getPages().length >= editor.options.maxPages ||

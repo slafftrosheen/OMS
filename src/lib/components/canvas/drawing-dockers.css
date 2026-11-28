@@ -1,0 +1,39 @@
+/* The rail is sized by its grid track. Its own height decides which tab captions fit. */
+.drawing-workspace .drawing-docker-rail { container: docker-rail / size; }
+.drawing-workspace .drawing-docker-tabs { gap: 2px; }
+.drawing-workspace .drawing-docker-group { padding-block: 2px; gap: 1px; }
+.drawing-workspace .drawing-docker-tab { min-height: var(--drawing-tool-slot); gap: 3px; color: var(--ink-secondary); }
+.drawing-workspace .drawing-docker-tab[aria-pressed="true"] { color: var(--ink-primary); font-weight: 600; }
+.drawing-workspace .drawing-docker-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.drawing-workspace .drawing-docker-tab .drawing-docker-tab-name {
+  display: none;
+  writing-mode: vertical-rl;
+  max-inline-size: 8.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0;
+}
+@container docker-rail (min-height: 350px) {
+  .drawing-workspace .drawing-docker-tab[aria-pressed="true"] .drawing-docker-tab-name { display: block; }
+}
+@container docker-rail (min-height: 475px) {
+  .drawing-workspace .drawing-docker-tab[data-primary] .drawing-docker-tab-name { display: block; }
+}
+/* Give every tab a stable strip of its own on taller workspaces. Long translations
+   and browser zoom can still reach every button through the scrollable rail. */
+@container docker-rail (min-height: 650px) {
+  .drawing-workspace .drawing-docker-tab { min-height: 52px; }
+  .drawing-workspace .drawing-docker-tab .drawing-docker-tab-name { display: block; max-inline-size: clamp(44px, 8cqh - 12px, 80px); }
+}
+.drawing-workspace .drawing-docker-heading { position: relative; display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; padding: 4px; }
+.drawing-workspace .drawing-docker-heading h2 {
+  margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: inherit; font-weight: 650; color: var(--ink-primary);
+}
+.drawing-workspace .drawing-docker-heading > svg { flex: none; transform: rotate(90deg); color: var(--ink-secondary); }
+.drawing-workspace .drawing-docker .drawing-docker-heading select.drawing-docker-switcher {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0;
+  opacity: 0; cursor: pointer;
+}
+.drawing-workspace .drawing-docker-heading:focus-within { outline: 2px solid var(--brand); outline-offset: -2px; }
+.drawing-workspace .drawing-docker-collapse { flex: none; }

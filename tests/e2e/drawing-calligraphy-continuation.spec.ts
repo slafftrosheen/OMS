@@ -28,7 +28,8 @@ async function prepare(page: Page, mode: string) {
   await expect.poll(async () => (await scene(page)).shapes.filter((shape: any) => shape.id.startsWith('shape:corel-')).length).toBe(3);
   // Prepare empty space through the public Hand tool. Fixture access throughout
   // this spec is read-only: no camera setter or document/editor mutation hook.
-  await page.getByTestId('drawing-tool-hand').click();
+  await page.getByTestId('drawing-tools-hand').click();
+  await page.getByTestId('drawing-flyout-hand').click();
   const b = await canvasBounds(page), start = { x: b.x + 12, y: b.y + 12 };
   expect(await page.evaluate(point => !!document.elementFromPoint(point.x, point.y)?.closest('.canvas-form-sheet'), start)).toBe(false);
   await page.mouse.move(start.x, start.y); await page.mouse.down();

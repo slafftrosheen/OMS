@@ -43,6 +43,35 @@ async function checkOverviewEdge(page: Page, id: string, zoom: number) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} switches Pick from page setup to numeric editing about the chosen object origin`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);
+    await page.getByRole('button', { name: 'Load Corel editing example' }).click();
+    const sheet = page.getByTestId('drawing-pick-page');
+    await sheet.getByRole('combobox', { name: 'Size preset' }).selectOption('A4');
+    await sheet.getByRole('button', { name: 'Swap width and height' }).click();
+    await expect(sheet.getByRole('spinbutton', { name: 'Page width (mm)' })).toHaveValue('297');
+    await expect(sheet.getByRole('spinbutton', { name: 'Page height (mm)' })).toHaveValue('210');
+    const location = await page.evaluate(() => (window as any).__drawingFixture.point('shape:corel-a', .05, .2));
+    await page.mouse.click(location.x, location.y);
+    const pick = page.getByTestId('drawing-pick-selection');
+    await expect(sheet).toHaveCount(0);
+    const centre = pick.getByRole('radio', { name: 'Centre', exact: true });
+    await centre.click();
+    await centre.press('ArrowRight');
+    await expect(pick.getByRole('radio', { name: 'Middle right' })).toHaveAttribute('aria-checked', 'true');
+    const x = pick.getByRole('spinbutton', { name: 'X position (mm)' });
+    const y = pick.getByRole('spinbutton', { name: 'Y position (mm)' });
+    const origin = [await x.inputValue(), await y.inputValue()];
+    const width = pick.getByRole('spinbutton', { name: 'Width (mm)' });
+    const height = pick.getByRole('spinbutton', { name: 'Height (mm)' });
+    await pick.getByTestId('drawing-cad-proportional').click();
+    const oldWidth = Number(await width.inputValue()), oldHeight = Number(await height.inputValue());
+    await width.fill(String(oldWidth * 2)); await width.press('Enter');
+    await expect.poll(async () => Number(await height.inputValue())).toBeCloseTo(oldHeight * 2, 1);
+    await expect(x).toHaveValue(origin[0]); await expect(y).toHaveValue(origin[1]);
+  });
+
   test(`${mode} edits vector paint in Properties and navigates the docker rail with one tab stop`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);
@@ -807,7 +836,7 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-colour-red').click();
     await page.getByTestId('drawing-style-fill').selectOption('solid');
     await expect.poll(async () => (await scene(page)).shapes.find((s: any) => s.type === 'geo').props.fill).toBe('solid');
-    const width = page.getByRole('spinbutton', { name: 'Width', exact: true });
+    const width = page.getByTestId('drawing-pick-selection').getByRole('spinbutton', { name: 'Width (px)', exact: true });
     const before = Number(await width.inputValue());
     await width.fill('280'); await width.press('Escape');
     await expect(width).toHaveValue(String(before));

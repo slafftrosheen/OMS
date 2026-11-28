@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useEditor, useValue, type TLPage, type TLPageId } from '@tldraw/tldraw';
 import {
-  addDrawingPage, drawingPageBounds, DRAWING_PAGE_NAME_LIMIT, DRAWING_PAGE_PRESETS, DRAWING_STOCK_PRESETS,
+  addNumberedDrawingPage, drawingPageBounds, DRAWING_PAGE_NAME_LIMIT, DRAWING_PAGE_PRESETS, DRAWING_STOCK_PRESETS,
   fitDrawingPage, readDrawingPageSize, saveDrawingPage,
 } from './drawing-pages';
 import { useDrawingText } from './drawing-copy';
+
+import { DrawingIcon } from './drawing-icons';
+import { useDrawingCommandText } from './drawing-command-copy';
 
 const pagePresets = { ...DRAWING_PAGE_PRESETS, ...DRAWING_STOCK_PRESETS };
 
@@ -17,14 +20,53 @@ export function DrawingPageSheet() {
   </svg>;
 }
 
-export function DrawingPageNavigator({ pages, active, onSelect }: {
-  pages: TLPage[]; active: TLPageId; onSelect: (id: TLPageId) => void;
+export function DrawingPageNavigator({ pages, active, multiple, onSelect, onAdd, onSetup, canAdd }: {
+  pages: TLPage[]; active: TLPageId; multiple: boolean; onSelect: (id: TLPageId) => boolean;
+  onSetup: () => void; onAdd: () => void; canAdd: boolean;
 }) {
-  const { label } = useDrawingText();
-  return <select className="drawing-page-navigator" aria-label={label('pageNavigator')} value={active}
-    data-testid="drawing-page-navigator" onChange={event => onSelect(event.target.value as TLPageId)}>
-    {pages.map((page, i) => <option key={page.id} value={page.id}>{i + 1}. {page.name}</option>)}
-  </select>;
+  const { label } = useDrawingText(), words = useDrawingCommandText();
+  const visible = multiple ? pages : pages.filter(page => page.id === active);
+  const index = visible.findIndex(page => page.id === active);
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = strip.current, tab = row?.querySelector<HTMLButtonElement>('[aria-current="page"]');
+    if (!row || !tab) return;
+    const tabBox = tab.getBoundingClientRect(), rowBox = row.getBoundingClientRect();
+    if (tabBox.left < rowBox.left) row.scrollLeft += tabBox.left - rowBox.left;
+    else if (tabBox.right > rowBox.right) row.scrollLeft += tabBox.right - rowBox.right;
+  }, [active]);
+  function go(next: number, focus = false) {
+    const page = visible[next];
+    if (page && onSelect(page.id) && focus) strip.current?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus({ preventScroll: true });
+  }
+  return <nav className="drawing-page-strip" aria-label={label('pageNavigator')}>
+    {multiple && <>
+      <button type="button" className="drawing-page-step previous" title={words.commands.previousPage} aria-label={words.commands.previousPage}
+        disabled={index <= 0} onClick={() => go(index - 1)}><DrawingIcon name="chevron" size={14}/></button>
+      <label className="drawing-page-count" title={label('pageNavigator')}>
+        <span aria-hidden="true">{index + 1} / {pages.length}</span>
+        <select aria-label={label('pageNavigator')} value={active} data-testid="drawing-page-navigator"
+          onChange={event => onSelect(event.target.value as TLPageId)}>
+          {pages.map((page, i) => <option key={page.id} value={page.id}>{i + 1}. {page.name}</option>)}
+        </select>
+      </label>
+      <button type="button" className="drawing-page-step" title={words.commands.nextPage} aria-label={words.commands.nextPage}
+        disabled={index < 0 || index === pages.length - 1} onClick={() => go(index + 1)}><DrawingIcon name="chevron" size={14}/></button>
+    </>}
+    <div ref={strip} className="drawing-page-tabs" onKeyDown={event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const move = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: visible.length - 1 };
+      if (!(event.key in move)) return;
+      event.preventDefault(); event.stopPropagation(); go(move[event.key as keyof typeof move], true);
+    }}>
+      {visible.map(page => <button key={page.id} type="button" className="drawing-page-tab" data-page={page.id} tabIndex={page.id === active ? 0 : -1}
+        aria-current={page.id === active ? 'page' : undefined} title={page.name} onDoubleClick={onSetup} onClick={() => onSelect(page.id)}>
+        <DrawingIcon name="page-setup" size={13}/><span>{page.name}</span>
+      </button>)}
+    </div>
+    {multiple && <button type="button" className="drawing-page-step drawing-page-add" disabled={!canAdd} aria-label={label('pageAdd')}
+      title={label('pageAdd')} onClick={onAdd}>+</button>}
+  </nav>;
 }
 
 export function DrawingPageSetup({ multiple, focus }: { multiple: boolean; focus?: number }) {
@@ -91,7 +133,7 @@ export function DrawingPageSetup({ multiple, focus }: { multiple: boolean; focus
           <button type="submit" disabled={!valid}>{label('pageApply')}</button>
           {size && <button type="button" onClick={() => report(saveDrawingPage(editor, name, null))}>{label('pageClear')}</button>}
           {multiple && <button type="button" disabled={count >= editor.options.maxPages}
-            onClick={() => { if (!addDrawingPage(editor, label('pageNew'))) report(false); }}>{label('pageAdd')}</button>}
+            onClick={() => { if (!addNumberedDrawingPage(editor, label('pageNew'))) report(false); }}>{label('pageAdd')}</button>}
         </div>
       </fieldset>
     </form>
