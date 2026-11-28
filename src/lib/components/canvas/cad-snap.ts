@@ -226,8 +226,8 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
   return best;
 }
 
-export function snapCadPoint(editor: Editor, point: CadPoint, exclude: TLShapeId | null, anchor?: CadPoint | null): CadPoint {
-  const result = findCadSnap(editor, point, exclude, anchor);
+export function snapCadPoint(editor: Editor, point: CadPoint, exclude: TLShapeId | null, anchor?: CadPoint | null, query?: CadSnapQuery): CadPoint {
+  const result = findCadSnap(editor, point, exclude, anchor, query);
   if (!result) { clearCadSnap(editor); return { x: point.x, y: point.y }; }
   cadSnapIndicator(editor).set(result);
   editor.snaps?.setIndicators([{ id: 'oms-cad-snap', type: 'points', points: [result.point] }]);

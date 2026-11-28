@@ -153,13 +153,15 @@ describe('Pick rotate/skew with native tldraw and DOM events', () => {
     });
   });
 
-  it('updates Shift snapping live and cancels Escape without a document/history mutation', async () => {
+  it('updates Ctrl and Shift skew constraints live and cancels Escape without a document/history mutation', async () => {
     await harness(async ({ editor, container, pointer, key, add, enable, edge, screen, skew, pointerClaim }) => {
       const id = await add(); await enable(); const before = structuredClone(editor.getShape(id));
       const press = screen({ x: 150, y: 100 }), move = { x: press.x + 50, y: press.y };
       await pointer(edge(), 'pointerdown', press); await pointer(document.body, 'pointermove', move);
       await key(container, 'keydown', 'Shift', { shiftKey: true }); assert.equal(skew.drawingSkewGesture(editor).get().angle, 30);
-      await key(container, 'keyup', 'Shift'); assert.ok(Math.abs(skew.drawingSkewGesture(editor).get().angle - 32.005383208083494) < 1e-8);
+      await key(container, 'keydown', 'Control', { shiftKey: true, ctrlKey: true });
+      await key(container, 'keyup', 'Shift', { ctrlKey: true }); assert.equal(skew.drawingSkewGesture(editor).get().angle, 30);
+      await key(container, 'keyup', 'Control'); assert.ok(Math.abs(skew.drawingSkewGesture(editor).get().angle - 32.005383208083494) < 1e-8);
       const stop = await key(container, 'keydown', 'Delete'); assert.equal(stop.defaultPrevented, true); assert.ok(editor.getShape(id));
       await key(container, 'keydown', 'Escape');
       assert.equal(skew.drawingSkewGesture(editor).get(), null); assert.equal(pointerClaim.isDrawingPointerGestureActive(editor), false);

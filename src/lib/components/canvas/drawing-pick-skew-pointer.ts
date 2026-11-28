@@ -18,7 +18,8 @@ export function startDrawingSkewPointer(editor: Editor, edge: DrawingSkewEdge, e
   if (!win || !beginDrawingSkew(editor, edge, editor.screenToPage({ x: event.clientX, y: event.clientY }), event.pointerId)) return null;
   kill(event); editor.focus();
   const pointerId = event.pointerId;
-  let last = { x: event.clientX, y: event.clientY }, snap = event.shiftKey, frame = 0, closed = false, moved = false;
+  const constrained = (e: MouseEvent | KeyboardEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
+  let last = { x: event.clientX, y: event.clientY }, snap = constrained(event), frame = 0, closed = false, moved = false;
   const enoughMovement = (point: { x: number; y: number }) => Math.abs(edge === 'top' || edge === 'bottom' ? point.x - event.clientX : point.y - event.clientY) >= 3;
   let stopGuard = () => {};
   const update = () => {
@@ -53,14 +54,14 @@ export function startDrawingSkewPointer(editor: Editor, edge: DrawingSkewEdge, e
   const cancel = () => { if (closed) return; cleanup(); cancelDrawingSkew(editor); };
   const move = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
-    kill(next); last = { x: next.clientX, y: next.clientY }; snap = next.shiftKey;
+    kill(next); last = { x: next.clientX, y: next.clientY }; snap = constrained(next);
     if (!frame) frame = win.requestAnimationFrame(update);
   };
   const up = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
     kill(next); cleanup();
     const point = { x: next.clientX, y: next.clientY };
-    if (moved || enoughMovement(point)) finishDrawingSkew(editor, editor.screenToPage(point), next.shiftKey);
+    if (moved || enoughMovement(point)) finishDrawingSkew(editor, editor.screenToPage(point), constrained(next));
     else cancelDrawingSkew(editor, null);
   };
   const pointerCancel = (next: PointerEvent) => { if (next.pointerId === pointerId) { kill(next); cancel(); } };
@@ -73,7 +74,8 @@ export function startDrawingSkewPointer(editor: Editor, edge: DrawingSkewEdge, e
   const key = (next: KeyboardEvent) => {
     if (editable(next.target)) { cancel(); return; }
     if (['Shift', 'Control', 'Alt', 'Meta'].includes(next.key)) {
-      if (next.key === 'Shift') { snap = next.type === 'keydown'; update(); }
+      const nextSnap = constrained(next);
+      if (snap !== nextSnap) { snap = nextSnap; update(); }
       return;
     }
     kill(next);

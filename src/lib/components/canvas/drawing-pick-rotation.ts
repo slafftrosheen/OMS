@@ -1,5 +1,6 @@
 import { atom, react, type Editor } from '@tldraw/tldraw';
-import { cadRevision } from './cad-plans';
+import { clearCadSnap, snapCadPoint } from './cad-snap';
+import { isCadSnapSuppressed, setCadSnapSuppressed } from './cad-snap-settings';
 import { CAD_PLAN_GEOMETRY_LIMITS, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { applyRadialPlan, prepareRadialPlan, prepareRadialPointerPreview, type RadialPlan } from './drawing-radial';
@@ -73,14 +74,19 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
   if (!validCadPoint(startPoint) || kind === 'rotate' && Math.hypot(startPoint.x - pivot.point.x, startPoint.y - pivot.point.y) * editor.getZoomLevel() < 4) return null;
   const release = claimDrawingPointerGesture(editor, kind === 'pivot' ? 'pivot' : 'rotation', event.pointerId);
   if (!release) return null;
-  const pointerId = event.pointerId, revision = cadRevision(editor), initialViewport = viewport(editor);
+  const pointerId = event.pointerId, page = editor.getCurrentPage(), shapes = editor.getCurrentPageShapesSorted();
+  const initialViewport = viewport(editor);
   const source = kind === 'rotate' ? rotationOutline(editor) : [];
   const offset = { x: startPoint.x - pivot.point.x, y: startPoint.y - pivot.point.y };
-  let last = { x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey };
+  const pointer = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey || e.metaKey });
+  let last = pointer(event), qHeld = false;
   let closed = false, moved = false, frame = 0, plan: RadialPlan | null = null, total = 0;
   let previousAngle = Math.atan2(startPoint.y - pivot.point.y, startPoint.x - pivot.point.x);
   let stopGuard = () => {};
-  const fresh = () => available(editor) && cadRevision(editor) === revision && viewport(editor) === initialViewport;
+  // tldraw caches both snapshots. Checking identity avoids serializing every
+  // imported curve on every preview frame while still invalidating external edits.
+  const fresh = () => available(editor) && editor.getCurrentPage() === page &&
+    editor.getCurrentPageShapesSorted() === shapes && viewport(editor) === initialViewport;
   const cleanup = () => {
     if (closed) return;
     closed = true;
@@ -92,7 +98,9 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
     target.removeEventListener('lostpointercapture', lostCapture);
     target.ownerDocument.removeEventListener('focusin', focus, true);
     target.ownerDocument.removeEventListener('visibilitychange', visibility);
-    stopGuard(); sessions.delete(editor); drawingRotationPreview(editor).set(null); release();
+    stopGuard(); sessions.delete(editor); drawingRotationPreview(editor).set(null);
+    if (kind === 'pivot') clearCadSnap(editor);
+    release();
     try { if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId); } catch { /* A detached handle already lost capture. */ }
   };
   const cancel = () => { if (!closed) { cleanup(); drawingRotationNotice(editor).set('canceled'); } };
@@ -103,7 +111,11 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
     moved ||= Math.hypot(last.x - event.clientX, last.y - event.clientY) >= 3;
     const point = editor.screenToPage(last);
     if (kind === 'pivot') {
-      const result = { x: point.x - offset.x, y: point.y - offset.y };
+      const candidate = { x: point.x - offset.x, y: point.y - offset.y };
+      const enabled = editor.user.getIsSnapMode() !== last.ctrlKey && !qHeld && !isCadSnapSuppressed(editor);
+      // Snap the pivot itself, not the pointer's offset inside the handle.
+      // No shape is excluded: even vertices on the selected artwork are valid.
+      const result = moved ? snapCadPoint(editor, candidate, null, pivot.point, { enabled }) : pivot.point;
       drawingRotationPreview(editor).set({ kind, point: result, angle: 0, source, result: [], error: validCadPoint(result) ? null : 'invalid' });
       return;
     }
@@ -123,12 +135,12 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
   };
   const move = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
-    consume(next); last = { x: next.clientX, y: next.clientY, shiftKey: next.shiftKey, ctrlKey: next.ctrlKey };
+    consume(next); last = pointer(next);
     if (!frame) frame = win.requestAnimationFrame(update);
   };
   const up = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
-    consume(next); last = { x: next.clientX, y: next.clientY, shiftKey: next.shiftKey, ctrlKey: next.ctrlKey }; update();
+    consume(next); last = pointer(next); update();
     if (closed) return;
     const preview = drawingRotationPreview(editor).get(), prepared = plan;
     cleanup();
@@ -147,9 +159,16 @@ function start(editor: Editor, kind: 'pivot' | 'rotate', event: PointerEvent, ta
   const visibility = () => { if (target.ownerDocument.visibilityState === 'hidden') cancel(); };
   const keys = (next: KeyboardEvent) => {
     if (['Shift', 'Control', 'Alt', 'Meta'].includes(next.key)) {
-      last.shiftKey = next.shiftKey; last.ctrlKey = next.ctrlKey; update(); return;
+      last.shiftKey = next.shiftKey; last.ctrlKey = next.ctrlKey || next.metaKey; update(); return;
     }
     consume(next);
+    if (kind === 'pivot' && (next.code === 'KeyQ' || next.key.toLowerCase() === 'q') &&
+        (next.type === 'keyup' || !next.ctrlKey && !next.altKey && !next.metaKey)) {
+      qHeld = next.type === 'keydown';
+      // The normal workspace listener may have received Q before this drag.
+      if (!qHeld && isCadSnapSuppressed(editor)) setCadSnapSuppressed(editor, false);
+      update(); return;
+    }
     if (next.type === 'keydown' && next.key === 'Escape') { suppressDrawingKeyRelease(editor, next.key); cancel(); }
   };
   consume(event); editor.focus(); drawingRotationNotice(editor).set(null); sessions.set(editor, cancel);

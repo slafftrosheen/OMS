@@ -184,10 +184,34 @@ export function finishDrawingSkew(editor: Editor, point: CadPoint, snap = false)
   return applied;
 }
 
+/** Native Rotating uses Shift for its 15-degree stops. For a Pick corner
+ * accept Ctrl as well, for preview and release. Native transforms keep their
+ * callbacks, history mark, and physical modifiers outside each invocation. */
+function installPickRotationConstraint(editor: Editor, ownsRotation: () => boolean): () => void {
+  const rotating = editor.getStateDescendant('select.rotating');
+  if (!rotating) return () => {};
+  const originals = { onEnter: rotating.onEnter, onPointerMove: rotating.onPointerMove, onKeyDown: rotating.onKeyDown,
+    onKeyUp: rotating.onKeyUp, onPointerUp: rotating.onPointerUp, onComplete: rotating.onComplete };
+  const invoke = (action: () => void, keys: { shiftKey: boolean; ctrlKey: boolean } = editor.inputs) => {
+    if (!ownsRotation()) { action(); return; }
+    const previous = editor.inputs.shiftKey;
+    editor.inputs.shiftKey = keys.shiftKey || keys.ctrlKey;
+    try { action(); } finally { editor.inputs.shiftKey = previous; }
+  };
+  rotating.onEnter = (info, from) => invoke(() => originals.onEnter?.call(rotating, info, from));
+  rotating.onPointerMove = info => invoke(() => originals.onPointerMove?.call(rotating, info), info);
+  rotating.onKeyDown = info => invoke(() => originals.onKeyDown?.call(rotating, info), info);
+  rotating.onKeyUp = info => invoke(() => originals.onKeyUp?.call(rotating, info), info);
+  rotating.onPointerUp = info => invoke(() => originals.onPointerUp?.call(rotating, info), info);
+  rotating.onComplete = info => invoke(() => originals.onComplete?.call(rotating, info));
+  return () => { Object.assign(rotating, originals); };
+}
+
 /** Lifecycle protection is independent of React's render schedule, so an
  * external edit, page switch or readonly transition clears a preview at once. */
 export function installDrawingSkewMode(editor: Editor): () => void {
   const value = state(editor);
+  const stopConstraint = installPickRotationConstraint(editor, () => value.rotation !== null);
   const nativeRotationEvent = () => {
     const rotation = value.rotation;
     if (!rotation) return;
@@ -207,5 +231,5 @@ export function installDrawingSkewMode(editor: Editor): () => void {
     }
     if (value.session) validSession(editor);
   });
-  return () => { stop(); editor.off('event', nativeRotationEvent); value.mode.set(false); cancelDrawingSkew(editor, null); cancelDrawingSkewRotation(editor); };
+  return () => { stop(); editor.off('event', nativeRotationEvent); value.mode.set(false); cancelDrawingSkew(editor, null); cancelDrawingSkewRotation(editor); stopConstraint(); };
 }

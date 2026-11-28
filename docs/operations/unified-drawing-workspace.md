@@ -18,7 +18,7 @@ The rail beside the colour palette groups ten dockers by object editing, precisi
 | Drag an outer square | A corner scales proportionally. A side changes one dimension. Hold Shift to size from the center or Alt to resize a corner freely. |
 | Drag the center X or a geometric corner, node or midpoint | Move the selection using the grabbed point as the snap source. |
 | Right-click while moving artwork with the left mouse button held | Leave the original in place and move one copy. Release to drop it. Escape cancels the drag. Ctrl+D repeats the drop displacement. |
-| Drag a curved arrow or the center bullseye in rotation mode | Rotate the selection or reposition its pivot. Double-click the bullseye to reset it. On shearable artwork, side arrows skew. |
+| Drag a curved arrow or the center bullseye in rotation mode | Rotate the selection or snap its pivot to artwork, guides, the page or the grid. Hold Q for free placement. Double-click the bullseye to reset it. Side arrows skew supported artwork. Hold Ctrl or Shift for 15° rotation or skew increments. |
 | Alt-click overlapping artwork | Cycle through the stack. Add Shift to extend the selection or Ctrl to target a group member. Ctrl-click alone selects a member of a group. |
 
 Snapping starts enabled for new users. All object, construction, guide, page and grid targets start enabled on pages with no saved choices. Use the **Snap** docker to change individual targets.

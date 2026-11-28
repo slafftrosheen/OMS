@@ -122,6 +122,48 @@ for (const mode of ['idea', 'order']) {
     expect(await artwork(page)).toEqual(before);
   });
 
+  test(`${mode} rotation center snaps to another shape and releases the target while Q is held`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => { const fixture = (window as any).__drawingFixture; fixture.emptyArea(); fixture.pickMoveSample(); });
+    await page.getByTestId('drawing-skew-mode').click();
+    const handle = page.getByTestId('drawing-rotation-pivot');
+    const start = await center(handle), before = await scene(page);
+    const original = before.shapes.find((shape: any) => shape.id === 'shape:pick-source');
+    const target = before.shapes.find((shape: any) => shape.id === 'shape:pick-target');
+    const end = await screenPoint(page, target);
+    const x = async () => Number(await handle.getAttribute('data-page-x'));
+    await page.mouse.move(start.x, start.y); await page.mouse.down();
+    await page.mouse.move(end.x + 3, end.y + 2, { steps: 8 });
+    await expect.poll(x).toBeCloseTo(target.x, 5);
+    await page.keyboard.down('q');
+    await expect.poll(x).toBeGreaterThan(target.x + .1);
+    await page.keyboard.up('q');
+    await expect.poll(x).toBeCloseTo(target.x, 5);
+    await page.mouse.up();
+    await expect(handle).toHaveAttribute('data-custom', 'true');
+    expect(Number(await handle.getAttribute('data-page-y'))).toBeCloseTo(target.y, 5);
+    expect((await scene(page)).shapes.find((shape: any) => shape.id === original.id)).toEqual(original);
+  });
+
+  test(`${mode} Ctrl constrains a default-center corner rotation during preview and drop`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => { const fixture = (window as any).__drawingFixture; fixture.emptyArea(); fixture.pickMoveSample(); });
+    await page.getByTestId('drawing-skew-mode').click();
+    const pivot = await center(page.getByTestId('drawing-rotation-pivot'));
+    const corner = await center(page.locator('[data-drawing-rotate-corner="top_right_rotate"]'));
+    const angle = 21 * Math.PI / 180, dx = corner.x - pivot.x, dy = corner.y - pivot.y;
+    const end = { x: pivot.x + dx * Math.cos(angle) - dy * Math.sin(angle), y: pivot.y + dx * Math.sin(angle) + dy * Math.cos(angle) };
+    const rotation = async () => (await scene(page)).shapes.find((s: any) => s.id === 'shape:pick-source').rotation * 180 / Math.PI;
+    await page.mouse.move(corner.x, corner.y); await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 6 });
+    await expect.poll(rotation).toBeGreaterThan(18);
+    await page.keyboard.down('Control'); await expect.poll(rotation).toBeCloseTo(15, 5);
+    await page.keyboard.up('Control'); await expect.poll(rotation).toBeGreaterThan(18);
+    await page.keyboard.down('Control'); await page.mouse.up(); await page.keyboard.up('Control');
+    await expect.poll(rotation).toBeCloseTo(15, 5);
+    await page.getByTestId('drawing-undo').click(); await expect.poll(rotation).toBeCloseTo(0, 5);
+  });
+
   test(`${mode} moved rotation center previews a quarter turn with one undo`, async ({ page }) => {
     await load(page, mode); await pick(page);
     await page.getByTestId('drawing-skew-mode').click();

@@ -206,6 +206,33 @@ describe('Pick rotation pivot with real editor and DOM events', () => {
     });
   });
 
+  it('snaps the actual pivot to selected artwork and updates Q and Ctrl without moving the mouse', async () => {
+    await harness(async ({ editor, add, enable, pointer, key, pivotControl, rotation, pivot, screen, snapshot, act }) => {
+      const { cadSnapIndicator } = await import('../../src/lib/components/canvas/cad-snap');
+      const prior = editor.user.getIsSnapMode();
+      try {
+        await act(async () => editor.user.updateUserPreferences({ isSnapMode: true }));
+        const id = await add(); await enable(); const before = snapshot();
+        await pointer(pivotControl(), 'pointerdown', screen({ x: 153, y: 142 }));
+        // Pressed 3,2 from the crosshair. Its free center will be 201,101.
+        await pointer(document.body, 'pointermove', screen({ x: 204, y: 103 }));
+        const preview = () => rotation.drawingRotationPreview(editor).get().point;
+        nearPoint(preview(), { x: 200, y: 100 });
+        assert.equal(cadSnapIndicator(editor).get()?.kind, 'endpoints');
+        for (const held of ['q', 'Control']) {
+          await key(editor.getContainer(), 'keydown', held, { ctrlKey: held === 'Control' });
+          nearPoint(preview(), { x: 201, y: 101 }); assert.equal(cadSnapIndicator(editor).get(), null);
+          await key(editor.getContainer(), 'keyup', held);
+          nearPoint(preview(), { x: 200, y: 100 });
+        }
+        await pointer(document.body, 'pointerup', screen({ x: 204, y: 103 }));
+        nearPoint(pivot.readDrawingRotationPivot(editor).point, { x: 200, y: 100 });
+        assert.equal(cadSnapIndicator(editor).get(), null);
+        assert.deepEqual(snapshot(), before); assert.deepEqual(editor.getSelectedShapeIds(), [id]);
+      } finally { await act(async () => editor.user.updateUserPreferences({ isSnapMode: prior })); }
+    });
+  });
+
   for (const name of ['top_left_rotate', 'top_right_rotate', 'bottom_right_rotate', 'bottom_left_rotate'])
     it(`rotates exact curve geometry from the ${name} corner around a custom pivot in one Undo`, async () => {
       await harness(async ({ editor, add, enable, setPivot, pivot, rotation, gesture, corner, pointer, screen, snapshot, points, act }) => {

@@ -4,7 +4,7 @@ import { locale } from 'svelte-i18n';
 
 export const enRotationPivot = {
   center: 'Rotation center',
-  help: 'Drag the center, then drag a corner to rotate around it. Arrow keys move the center. Home, Enter or double-click resets it.',
+  help: 'Drag the center to a snap target. Hold Q for free placement. Drag a corner to rotate. Arrow keys move the center. Home, Enter or double-click resets it.',
   rotate: 'Rotate around the custom center. Shift or Ctrl: 15° steps. Escape: cancel. Left/Right: 1° steps.',
   resetCenter: 'Reset rotation center', moved: 'Rotation center moved.', reset: 'Rotation center reset.',
   rotated: 'Selection rotated.', canceled: 'Rotation change canceled.',
@@ -15,7 +15,7 @@ export const enRotationPivot = {
 type Copy = Record<keyof typeof enRotationPivot, string>;
 const ru: Copy = {
   center: 'Центр вращения',
-  help: 'Переместите центр, затем тяните угловую ручку для поворота вокруг него. Стрелки перемещают центр. Home, Enter или двойной щелчок возвращают его в середину.',
+  help: 'Перетащите центр к точке привязки. Удерживайте Q для свободного перемещения. Тяните угловую ручку для поворота. Стрелки перемещают центр. Home, Enter или двойной щелчок возвращают его в середину.',
   rotate: 'Поворот вокруг заданного центра. Shift или Ctrl: шаг 15°. Escape: отмена. Влево/вправо: шаг 1°.',
   resetCenter: 'Сбросить центр вращения', moved: 'Центр вращения перемещён.', reset: 'Центр вращения сброшен.',
   rotated: 'Выделение повёрнуто.', canceled: 'Изменение вращения отменено.',
@@ -25,7 +25,7 @@ const ru: Copy = {
 };
 const lv: Copy = {
   center: 'Rotācijas centrs',
-  help: 'Pārvietojiet centru, pēc tam velciet stūra turi, lai pagrieztu ap to. Bulttaustiņi pārvieto centru. Home, Enter vai dubultklikšķis to atiestata.',
+  help: 'Velciet centru uz piesaistes punktu. Turiet Q, lai to pārvietotu brīvi. Velciet stūra turi, lai pagrieztu objektu. Bulttaustiņi pārvieto centru. Home, Enter vai dubultklikšķis to atiestata.',
   rotate: 'Pagriezt ap norādīto centru. Shift vai Ctrl: 15° soļi. Escape: atcelt. Pa kreisi/pa labi: 1° soļi.',
   resetCenter: 'Atiestatīt rotācijas centru', moved: 'Rotācijas centrs pārvietots.', reset: 'Rotācijas centrs atiestatīts.',
   rotated: 'Atlase pagriezta.', canceled: 'Rotācijas izmaiņas atceltas.',
