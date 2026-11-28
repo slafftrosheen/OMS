@@ -30,6 +30,24 @@ export async function fetchOrderFilePage<T extends {id: string}>(
   return {files:payload as T[],total};
 }
 
+/** Fetch one screenful. Concurrent deletions can move the last page back. */
+export async function fetchOrderFileWindow<T extends {id: string}>(
+  orderId: string, offset: number, fetcher: typeof fetch = fetch
+): Promise<{files: T[]; total: number; offset: number}> {
+  const limit = ORDER_FILE_PAGE_SIZE;
+  let page = await fetchOrderFilePage<T>(orderId, offset, limit, fetcher);
+  const lastOffset = Math.max(0, Math.floor((page.total - 1) / limit) * limit);
+  if (offset > lastOffset) {
+    offset = lastOffset;
+    page = await fetchOrderFilePage<T>(orderId, offset, limit, fetcher);
+  }
+  if (offset > 0 && offset >= page.total || page.files.length !== Math.min(limit, page.total - offset) ||
+      new Set(page.files.map(file => file.id)).size !== page.files.length) {
+    throw new Error('Order attachment list changed while reading');
+  }
+  return {...page, offset};
+}
+
 export async function fetchAllOrderFiles<T extends {id: string}>(
   orderId: string, fetcher: typeof fetch = fetch
 ): Promise<T[]> {

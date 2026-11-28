@@ -44,13 +44,16 @@ describe('OMS-R37 — native production packet and manufacturing status',()=>{
    const draft=read('src/routes/api/draft-orders/[id]/+server.ts');
    const fileApi=read('src/routes/api/files/+server.ts');
    expect(packet).toContain('/api/draft-orders/');
-   expect(packet).toContain('fetchOrderFilePage<FileRow>(requestedId,0,50');
+   expect(packet).toContain('fileWindow(requestedId,0,signal)');
    expect(packet).toContain('readOrderSheetSnapshot');
    expect(packet).toContain('<OrderProfileSheet profiles={order.profiles} />');
    expect(packet).not.toContain('summarizeNativeProfileConfiguration(profile.configuration)');
    expect(read('src/lib/order/OrderProfileSheet.svelte')).toContain('editable = false');
    expect(packet).toContain('/api/files/');
-   expect(packet).toContain('?download=true');
+   expect(packet).toContain("downloadUrl(previewFile.id)+'?inline=true'");
+   expect(packet).toContain('downloadUrl={downloadUrl(previewFile.id)}');
+   expect(packet).toContain('fetchOrderFileWindow<FileRow>');
+   expect(packet).toContain('showFilePage(fileOffset+ORDER_FILE_PAGE_SIZE)');
    expect(packet).toContain('/stages');
    expect(packet).toContain('row.draft_order_id===requestedId');
    expect(packet).toContain('currentStage={state:found.state');

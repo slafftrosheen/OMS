@@ -73,7 +73,7 @@ describe('chat and station attachment views', () => {
   it('accepts generic browser MIME for PDF and rejects a conflicting image type before storage', async () => {
     const inserts: any[] = [], uploads: any[] = [];
     const locals = { user: { id: 'actor' }, supabase: {
-      storage: { from: () => ({ upload: async (path: string, _data: unknown, options: any) => { uploads.push({ path, ...options }); return {}; } }) },
+      storage: { from: () => ({ upload: async (path: string, _data: unknown, options: any) => { uploads.push({ path, payload: _data, ...options }); return {}; } }) },
       from: () => ({ insert: (row: any) => { inserts.push(row); return { select: () => ({ single: async () => ({ data: { id: 'file', ...row } }) }) }; } })
     } };
     const submit = (type: string) => {
@@ -84,6 +84,9 @@ describe('chat and station attachment views', () => {
     };
     assert.equal((await submit('application/octet-stream')).status, 201);
     assert.equal(uploads[0].contentType, 'application/pdf');
+    assert.ok(uploads[0].payload instanceof Blob);
+    assert.equal(uploads[0].payload.type,'application/pdf');
+    assert.equal(await uploads[0].payload.text(),'%PDF-1.7');
     assert.ok(uploads[0].path.endsWith('.pdf'));
     assert.equal(inserts[0].file_type, 'application/pdf');
     await assert.rejects(() => submit('image/png'), (err: any) => err.status === 400);

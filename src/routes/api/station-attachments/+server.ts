@@ -97,8 +97,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   if (file.size > MAX_FILE_SIZE) {
     throw error(400, `File too large. Maximum size: ${MAX_FILE_SIZE / 1024 / 1024}MB`);
   }
-  const fileBuffer = Buffer.from(await file.arrayBuffer());
-  const recognized = Object.entries(stationTypes).find(([ext]) => matchesOrderFileSignature(ext, fileBuffer));
+  // The longest accepted signature is WebP (12 bytes). A PDF can pass
+  // straight from the multipart file to Storage without a full Buffer copy.
+  const signature = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const recognized = Object.entries(stationTypes).find(([ext]) => matchesOrderFileSignature(ext, signature));
   const declared = file.type.toLowerCase().split(';')[0].trim();
   if (!recognized || (declared && declared !== 'application/octet-stream' && declared !== recognized[1])) {
     throw error(400, 'Invalid file type. Allowed: JPEG, PNG, WebP, PDF');
@@ -120,7 +122,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
       // resolved by Node, not bundled by adapter-node — avoids the
       // "Could not dynamically require sharp-linux-arm64.node" build error.
       const sharp = (await import('sharp')).default;
-      const image = sharp(fileBuffer);
+      const image = sharp(Buffer.from(await file.arrayBuffer()));
       const metadata = await image.metadata();
       const swapAxes = (metadata.orientation ?? 1) >= 5;
       width = (swapAxes ? metadata.height : metadata.width) || null;
@@ -151,7 +153,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     // Upload original file
     const { error: uploadError } = await supabase.storage
       .from('station-attachments')
-      .upload(filePath, fileBuffer, {
+      .upload(filePath, file.type === mime ? file : file.slice(0, file.size, mime), {
         contentType: mime,
         upsert: false
       });

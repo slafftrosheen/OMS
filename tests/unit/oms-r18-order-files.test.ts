@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {fetchAllOrderFiles,fetchOrderFilePage,fetchOrderFilesCount,orderFilePageUrl} from '../../src/lib/order/order-files-client';
+import {fetchAllOrderFiles,fetchOrderFilePage,fetchOrderFileWindow,fetchOrderFilesCount,orderFilePageUrl} from '../../src/lib/order/order-files-client';
 
 const read=(path:string)=>readFileSync(path,'utf8');
 const records=Array.from({length:237},(_,i)=>({id:`file-${i}`,mimeType:'application/pdf'}));
@@ -20,6 +20,20 @@ describe('OMS-R18 canonical attachment pagination',()=>{
     expect(result.files).toHaveLength(50);
     expect(result.files[0].id).toBe('file-50');
     expect(await fetchOrderFilesCount('order-1',mockFetch())).toBe(237);
+  });
+  it('opens a bounded file window and returns to the final surviving page after deletions',async()=>{
+    const calls:number[]=[];
+    const fetcher:typeof fetch=(input,init)=>{
+      calls.push(Number(new URL(String(input),'https://localhost').searchParams.get('offset')));
+      return mockFetch(records.slice(0,62))(input,init);
+    };
+    const page=await fetchOrderFileWindow('order-1',200,fetcher);
+    expect(calls).toEqual([200,50]);
+    expect(page.offset).toBe(50);
+    expect(page.files).toHaveLength(12);
+    expect(page.files[11].id).toBe('file-61');
+    await expect(fetchOrderFileWindow('order-1',0,mockFetch(records.slice(0,2),3))).rejects.toThrow();
+    await expect(fetchOrderFileWindow('order-1',0,mockFetch([records[0],records[0]]))).rejects.toThrow();
   });
   it('loads all pages, including files beyond both historical limits',async()=>{
     const all=await fetchAllOrderFiles('order-1',mockFetch());

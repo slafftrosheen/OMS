@@ -6,7 +6,9 @@
   import OrderProfileSheet from '$lib/order/OrderProfileSheet.svelte';
   import {orderSheetAccountKey, readOrderSheetSnapshot, type OrderSheetSnapshot} from '$lib/order/order-sheet';
   import {currentUser} from '$lib/auth/authState.svelte';
-  import {fetchOrderFilePage} from '$lib/order/order-files-client';
+  import {fetchOrderFileWindow, ORDER_FILE_PAGE_SIZE} from '$lib/order/order-files-client';
+  import FilePreviewDialog from '$lib/files/FilePreviewDialog.svelte';
+  import {filePreviewKind} from '$lib/files/file-preview';
   import {stageStateLabel} from '$lib/order/operator-ui';
 
   type FileRow={id:string;originalName?:string;mimeType?:string;size?:number};
@@ -26,6 +28,30 @@
     !!ownerKey && loadedAccount===ownerKey);
   let files=$state<FileRow[]>([]);
   let fileTotal=$state<number|null>(null);
+  let fileOffset=$state(0), loadingFiles=$state(false), failedOffset=$state<number|null>(null);
+  let previewFile=$state<FileRow|null>(null);
+  const downloadUrl=(id:string)=>`${base}/api/files/${encodeURIComponent(id)}/download`;
+
+  function fileWindow(id:string, offset:number, signal:AbortSignal) {
+    return fetchOrderFileWindow<FileRow>(id,offset,(path,options)=>fetch(`${base}${path}`,{...options,signal}));
+  }
+  async function showFilePage(offset:number) {
+    if (busy || loadingFiles || !currentOrderVisible) return;
+    const version=requestVersion, signal=controller.signal;
+    const id=orderId, account=ownerKey, fromStation=station;
+    const current=()=>version===requestVersion && !signal.aborted && account===ownerKey &&
+      id===orderId && fromStation===station;
+    loadingFiles=true;failedOffset=null;
+    try {
+      const page=await fileWindow(id,offset,signal);
+      if (!current()) return;
+      files=page.files;fileOffset=page.offset;fileTotal=page.total;
+    } catch {
+      if (current()) failedOffset=offset;
+    } finally {
+      if (current()) loadingFiles=false;
+    }
+  }
   let currentStage=$state<{state:string;blocked_reason?:string|null;notes?:string|null;
     consumption_skipped?:boolean;consumption_skipped_reason?:string|null}|null>(null);
   let consumed=$state<ConsumptionRow[]>([]);
@@ -41,15 +67,16 @@
     const isCurrent=()=>version===requestVersion && !signal.aborted && orderId===requestedId &&
       station===requestedStation && ownerKey===account;
     busy=true;issue='';
+    fileOffset=0;loadingFiles=false;failedOffset=null;previewFile=null;
     order=null;files=[];fileTotal=null;currentStage=null;
     consumed=[];consumptionUnavailable=false;
     if(!account){busy=false;issue=$t('orderSheet.accessDenied');return;}
     try{
       // These are existing authenticated RLS-backed endpoints, never
       // model-created specifications or caller-supplied profile JSON.
-      const [orderResponse,filePage,stagesResponse,consumptionResponse]=await Promise.all([
+      const firstFiles=fileWindow(requestedId,0,signal).catch(()=>null);
+      const [orderResponse,stagesResponse,consumptionResponse]=await Promise.all([
         fetch(`${base}/api/draft-orders/${encodeURIComponent(requestedId)}`,{cache:'no-store',signal}),
-        fetchOrderFilePage<FileRow>(requestedId,0,50,(input,options)=>fetch(input,{...options,signal})),
         fetch(`${base}/api/orders/${encodeURIComponent(requestedId)}/stages`,{cache:'no-store',signal}),
         fetch(`${base}/api/orders/${encodeURIComponent(requestedId)}/consumption`,{cache:'no-store',signal})
       ]);
@@ -83,8 +110,13 @@
         consumption_skipped_reason:found.consumption_skipped_reason};
       consumed=ledger;consumptionUnavailable=ledgerError;
       order=snapshot;loadedAccount=account;loadedStation=requestedStation;
-      files=filePage.files;
-      fileTotal=filePage.total;
+      busy=false;loadingFiles=true;
+      const filePage=await firstFiles;
+      if (!isCurrent()) return;
+      loadingFiles=false;
+      if (filePage) {
+        files=filePage.files;fileTotal=filePage.total;fileOffset=filePage.offset;
+      } else failedOffset=0;
     }catch(error){
       if(isCurrent()){
         // Never present an old production profile as current after a failed refresh.
@@ -155,23 +187,43 @@
       <OrderProfileSheet profiles={order.profiles} />
     {/key}
     <h3>{$t('productionPacket.drawings')} ({fileTotal??'—'})</h3>
+    {#if failedOffset!==null}
+      <p class="alert" role="alert">{$t('orderFiles.loadError')}
+        <button type="button" onclick={()=>void showFilePage(failedOffset ?? 0)}>{$t('common.retry')}</button>
+      </p>
+    {/if}
     {#if fileTotal===0}
       <p class="alert" role="alert">{$t('productionPacket.noFiles')}</p>
-    {:else}
-      <ul class="files">
+    {:else if files.length}
+      <ul class="files packet-files" aria-busy={loadingFiles}>
         {#each files as file (file.id)}
+          {@const name=file.originalName || file.id}
           <li>
-            <a href={`${base}/api/files/${encodeURIComponent(file.id)}?download=true`}
-               target="_blank" rel="noopener noreferrer">
-              {file.originalName??file.id}
-            </a>
+            {#if filePreviewKind(name,file.mimeType)!=='other'}
+              <button class="file-name" type="button" onclick={()=>previewFile=file}
+                aria-label={`${$t('common.preview')} · ${name}`}>{name}</button>
+            {:else}<span class="file-name">{name}</span>{/if}
             <small>{fileSize(file.size)}</small>
+            <a href={downloadUrl(file.id)} download={name} aria-label={`${$t('orderFiles.download')} · ${name}`}>
+              {$t('orderFiles.download')}
+            </a>
           </li>
         {/each}
       </ul>
-      {#if fileTotal!==null && fileTotal>files.length}
-        <p class="muted">{$t('productionPacket.moreFiles',{values:{shown:files.length,total:fileTotal}})}</p>
+      {#if fileTotal!==null && fileTotal>ORDER_FILE_PAGE_SIZE}
+        <nav class="packet-pages" aria-label={$t('productionPacket.drawings')}>
+          <button type="button" disabled={loadingFiles || !fileOffset}
+            onclick={()=>void showFilePage(Math.max(0,fileOffset-ORDER_FILE_PAGE_SIZE))}>{$t('common.previous_page')}</button>
+          <small>{fileOffset+1}–{fileOffset+files.length} / {fileTotal}</small>
+          <button type="button" disabled={loadingFiles || fileOffset+files.length>=fileTotal}
+            onclick={()=>void showFilePage(fileOffset+ORDER_FILE_PAGE_SIZE)}>{$t('common.next_page')}</button>
+        </nav>
       {/if}
+    {/if}
+    {#if loadingFiles}<p role="status">{$t('orderFiles.loading')}</p>{/if}
+    {#if previewFile}
+      <FilePreviewDialog src={downloadUrl(previewFile.id)+'?inline=true'} downloadUrl={downloadUrl(previewFile.id)}
+        name={previewFile.originalName || previewFile.id} mime={previewFile.mimeType} onClose={()=>previewFile=null}/>
     {/if}
     <h3>{$t('productionExecution.ledger')}</h3>
     {#if consumptionUnavailable}
@@ -220,6 +272,10 @@
   .files li{display:flex;justify-content:space-between;gap:.8rem;
     flex-wrap:wrap;font-size:.84rem;overflow-wrap:anywhere}
   .files a{color:var(--brand);min-width:0}
+  .packet-files li,.packet-pages{align-items:center}
+  .packet-files .file-name{flex:1 1 12rem;text-align:start;overflow-wrap:anywhere}
+  .packet-files button.file-name{border:0;background:transparent;color:var(--brand);padding:0;text-decoration:underline}
+  .packet-pages{display:flex;gap:.65rem;flex-wrap:wrap}
   .files small{color:var(--muted)}
   @media(max-width:640px){.packet{min-width:0;width:100%;padding:.65rem}}
 </style>
