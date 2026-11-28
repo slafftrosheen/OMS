@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
+import { base } from '$app/paths';
 import { useToolkitText } from '../use-toolkit-text';
 import { PdfPreview } from './PdfPreview';
 import {DxfDocumentPreview} from './DxfDocumentPreview';
 import {isDxfFile} from '$lib/order/dxf-preview';
-import { BaseBoxShapeUtil, HTMLContainer, type TLBaseShape } from '@tldraw/tldraw';
+import { BaseBoxShapeUtil, HTMLContainer, useValue, type TLBaseShape } from '@tldraw/tldraw';
 import { canvasLinkDescriptor, normalizeCanvasMediaUrl, safeCanvasDocumentUrl } from '../toolkit-media-url';
 import { readOrderCanvasScale } from '$lib/order/canvas-layout-scale';
 
@@ -56,13 +57,18 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
 
     override component(shape: DocumentShape) {
         const tn = useToolkitText();
-        const { w, h, title, content, status, url, kind, mime } = shape.props;
+        const { w, h, title, content, status, url: savedUrl, kind, mime } = shape.props;
+        const url = savedUrl && (safeCanvasDocumentUrl(savedUrl, base) ?? savedUrl);
+        const readonly = useValue('document editing permission', () =>
+            this.editor.getInstanceState().isReadonly || this.editor.isShapeOrAncestorLocked(shape), [this.editor, shape]);
         // File cards share the order template's physical scale. Their controls
         // and preview render at the original layout size, then scale together.
         const layoutScale = readOrderCanvasScale(shape);
         const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-        const edit = (props: Partial<DocumentShape['props']>) =>
-            this.editor.updateShape<DocumentShape>({ id: shape.id, type: 'document', props });
+        const edit = (props: Partial<DocumentShape['props']>) => {
+            if (!this.editor.getInstanceState().isReadonly && !this.editor.isShapeOrAncestorLocked(shape))
+                this.editor.updateShape<DocumentShape>({ id: shape.id, type: 'document', props });
+        };
         const editable = !kind || kind === 'note';
 
         const renderBody = () => {
@@ -73,7 +79,7 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
                 </div>;
             }
             if ((kind === 'video' || kind === 'audio') && url) {
-                const source = safeCanvasDocumentUrl(url);
+                const source = safeCanvasDocumentUrl(savedUrl, base);
                 if (!source) return <p style={{ padding: 14 }}>{tn('mediaUnavailable')}</p>;
                 return <div onPointerDown={stop} onKeyDown={stop} onDoubleClick={stop}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1,
@@ -101,8 +107,8 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
                 );
             }
             if (kind === 'pdf' && url) {
-                return <PdfPreview url={url} page={shape.props.pdfPage || 1} width={w / layoutScale}
-                    onPageChange={page => edit({ pdfPage: page })} />;
+                return <PdfPreview key={url} url={url} page={shape.props.pdfPage || 1} width={w / layoutScale}
+                    onPageChange={readonly ? undefined : page => edit({ pdfPage: page })} />;
             }
             if (kind === 'file' && url) {
                 return (
@@ -116,7 +122,7 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
                 );
             }
             return editable ? (
-                <textarea aria-label={tn('documentNotes')} value={content || ''}
+                <textarea readOnly={readonly} aria-label={tn('documentNotes')} value={content || ''}
                     onChange={e => edit({ content: e.target.value })}
                     onPointerDown={stop} onKeyDown={stop}
                     placeholder={tn('notesPlaceholder')}
@@ -155,7 +161,7 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
                     gap: 6,
                     flexShrink: 0,
                 }}>
-                    {editable ? <input aria-label={tn('documentTitle')} value={title}
+                    {editable ? <input readOnly={readonly} aria-label={tn('documentTitle')} value={title}
                         maxLength={120} onChange={e => edit({ title: e.target.value })}
                         onPointerDown={stop} onKeyDown={stop}
                         style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 12,
@@ -163,13 +169,13 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
                     /> : <strong style={{ fontSize: 12, textOverflow: 'ellipsis',
                         overflow: 'hidden', whiteSpace: 'nowrap', flex: 1 }}>{title}</strong>}
                     {kind === 'image' && url && <>
-                        <button type="button" title={tn('imageCrop')} aria-label={tn('imageFit')}
+                        <button type="button" disabled={readonly} title={tn('imageCrop')} aria-label={tn('imageFit')}
                             onPointerDown={stop} onKeyDown={stop}
                             onClick={() => edit({ fit: shape.props.fit === 'cover' ? 'contain' : 'cover' })}
                             style={{ fontSize: 10, padding: '3px 6px' }}>{shape.props.fit === 'cover' ? tn('fit') : tn('crop')}</button>
                         <label title={tn('imageOpacity')} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9 }}>
                             <span>{tn('opacity')}</span>
-                            <input type="range" aria-label={tn('imageOpacity')} min="15" max="100"
+                            <input type="range" disabled={readonly} aria-label={tn('imageOpacity')} min="15" max="100"
                                 value={shape.props.opacity ?? 100} onPointerDown={stop} onKeyDown={stop}
                                 onChange={e => edit({ opacity: Number(e.target.value) })}
                                 style={{ width: 50 }} />

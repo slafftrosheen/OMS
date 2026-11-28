@@ -38,6 +38,24 @@
         {:catch}
           <p role="alert">{labels.failed}</p>
         {/await}
+      {:else if kind === 'eps' || kind === 'cdr'}
+        {#await import('./VectorFilePreview.svelte')}
+          <p role="status">{labels.loading}</p>
+        {:then viewer}
+          <viewer.default source={file || source} {kind} {name} {download} />
+        {:catch}
+          <p role="alert">{labels.failed}</p>
+          {#if download}<a href={download} download={name}>{labels.download}</a>{/if}
+        {/await}
+      {:else if kind === 'text'}
+        {#await import('./TextFilePreview.svelte')}
+          <p role="status">{labels.loading}</p>
+        {:then viewer}
+          <viewer.default src={source} {name} {mime} {file} />
+        {:catch}
+          <p role="alert">{labels.failed}</p>
+          {#if download}<a href={download} download={name}>{labels.download}</a>{/if}
+        {/await}
       {:else if kind === 'image'}
         <div class="image-stage"><img src={source} alt={name} decoding="async"
           style:transform={`scale(${viewScale})`} onerror={() => { failed = true; }} /></div>

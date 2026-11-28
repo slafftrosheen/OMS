@@ -54,6 +54,7 @@
         shapes: editor?.getCurrentPageShapes(), initialIds,
         bridgePresent: !!getOrderBridge(editor), firstBridgePresent: !!getOrderBridge(firstEditor)
       }),
+      focusPocket:(pocket:string)=>{const shape=editor.getCurrentPageShapes().find((s:any)=>s.meta?.omsFilePocket===pocket && s.type==='frame');editor.select(shape.id);editor.zoomToSelection();},
       focusDetails:()=>{const shape=editor.getCurrentPageShapes().find((s:any)=>s.type==='order-details');editor.select(shape.id);editor.zoomToSelection();},
       focusProfile:()=>{const shape=editor.getCurrentPageShapes().find((s:any)=>s.type==='profile-7st');editor.select(shape.id);editor.zoomToSelection();},
       annotate: () => {

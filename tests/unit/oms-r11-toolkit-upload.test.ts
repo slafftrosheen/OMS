@@ -122,10 +122,10 @@ describe('OMS-R11 end-to-end upload readiness and recovery contracts', () => {
 
   it('exposes a manual recovery library in the UI, rather than losing upload on snapshot failure', () => {
     const ui = read('src/routes/toolkit/canvas/+page.svelte');
-    expect(ui).toContain('async function loadSavedFiles(id: string)');
+    expect(ui).toContain('onAttach={reattachSavedFile}');
     expect(ui).toContain('function reattachSavedFile(file: ToolkitStoredAsset)');
     expect(ui).toContain('placeToolkitAsset(editor, boardId, file)');
-    expect(ui).toContain('if (!currentBoard(id, token)) return;\n      await loadSavedFiles(id);');
+    expect(ui).toContain('if (result.stored.length) savedFileRevision++');
     expect(ui).toContain("tr('canvas.savedFileAttached')");
     const script = read('scripts/smoke-toolkit-upload.sh');
     expect(script).toContain('sha256sum');

@@ -2,6 +2,7 @@ import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { filePreviewKind, filePreviewUrl, previewFilename } from '../../src/lib/files/file-preview';
+import { previewFetchOptions } from '../../src/lib/files/preview-source';
 import { MAX_PDF_CANVAS_PIXELS, MAX_PDF_CANVAS_SIDE, pdfRasterSize } from '../../src/lib/pdf/raster-size';
 import { DXF_PREVIEW_MAX_BYTES, loadDxfPreview } from '../../src/lib/order/dxf-preview';
 import { decodeDxf } from '../../src/lib/components/canvas/cad-dxf-decode';
@@ -12,7 +13,12 @@ describe('file previews', () => {
       ['drawing.DXF', 'text/plain; charset=utf-8', 'dxf'], ['drawing', 'image/vnd.dxf', 'dxf'],
       ['sign.PDF', 'binary/octet-stream', 'pdf'], ['paint.tiff', 'image/tiff', 'other'],
       ['photo.AVIF', null, 'image'], ['download', 'video/mp4', 'video'],
-      ['memo.ogg', 'audio/ogg; codecs=opus', 'audio'], ['file.EPS', 'application/postscript', 'other'],
+      ['memo.ogg', 'audio/ogg; codecs=opus', 'audio'], ['file.EPS', 'application/postscript', 'eps'],
+      ['art.CDR', 'application/octet-stream', 'cdr'], ['asset', 'application/vnd.corel-draw', 'cdr'],
+      ['document.ps', 'application/postscript', 'other'], ['document.cdr', 'text/html', 'other'],
+      ['production.csv', 'application/octet-stream', 'text'], ['notes.txt', 'text/plain', 'text'],
+      ['notes.tsv', 'text/tab-separated-values', 'text'], ['download', 'text/csv', 'text'],
+      ['page.html', 'text/plain', 'other'], ['art.svg', 'text/csv', 'other'], ['a.csv', 'text/html', 'other'],
       ['photo.PNG', 'text/html', 'other'], ['x.constructor', null, 'other']
     ] as const) assert.equal(filePreviewKind(name, mime), kind, name);
   });
@@ -43,10 +49,16 @@ describe('file previews', () => {
     };
     try {
       const signal = new AbortController().signal;
-      for (const url of ['/mount/api/files/abc/download', '/mount/api/chat/attachments/abc', '/api/station-attachments/abc', '/mount/api/toolkit/assets/board/asset',
+      for (const url of ['/api/files/abc/download', '/api/chat/attachments/abc', '/api/station-attachments/abc', '/api/toolkit/assets/board/asset',
         'https://storage.test/files/shape.dxf?token=signed', '/private/file.dxf'])
         await assert.rejects(loadDxfPreview(url, signal, true), /limit/);
       assert.deepEqual(modes, ['same-origin', 'same-origin', 'same-origin', 'same-origin', 'omit', 'omit']);
+      for (const url of ['/mount/api/files/abc/download', '/mount/api/toolkit/assets/board/asset', '/api/files/abc/download']) {
+        assert.equal(previewFetchOptions(url, false, '/mount').credentials, 'same-origin');
+      }
+      const outside = '/other/api/files/abc/download';
+      assert.throws(() => previewFetchOptions(outside, false, '/mount'), /source/);
+      assert.equal(previewFetchOptions(outside, true, '/mount').credentials, 'omit');
       await assert.rejects(loadDxfPreview('https://storage.test/files/shape.dxf', signal), /source/);
       await assert.rejects(loadDxfPreview('javascript:void(0)', signal, true), /source/);
       assert.equal(modes.length, 6);

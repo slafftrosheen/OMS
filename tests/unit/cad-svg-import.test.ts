@@ -113,11 +113,53 @@ describe('editable SVG exchange', () => {
       <g transform="translate(5 5)" clip-path="url(#cut)"><rect width="20" height="20"/></g>
       <rect y="10" width="5" height="5" clip-path="url(#complex)"/>
       <rect x="90" y="5" width="20" height="20"/>`);
-    assert.equal(document.paths.length, 2);
+    assert.equal(document.paths.length, 3);
     const clipBounds = curveBounds(document.paths[0].paint.clips![0].contours);
     near(clipBounds.x, 5 * 96 / 25.4); near(clipBounds.w, 10 * 96 / 25.4);
-    assert.equal(document.paths[1].paint.clips?.length, 1);
+    assert.equal(document.paths[1].paint.clips, undefined);
+    assert.equal(document.paths[2].paint.clips?.length, 1);
+    assert.deepEqual(document.warnings, []);
+  });
+
+  it('scales object-bounding-box clips to the true local Bézier bounds before the owner transform', () => {
+    const { document } = load(`<defs><clipPath id="crop" clipPathUnits="objectBoundingBox" transform="translate(3 0)">
+      <rect x=".1%" y=".25" width=".5%" height=".5"/></clipPath></defs>
+      <path d="M10 20C10 60 30 60 30 20L30 10H10Z" transform="translate(65 5) rotate(90)"
+       fill="#990000" stroke="#000" stroke-width="3" clip-path="url(#crop)"/>`, 'width="100" height="70"');
+    assert.deepEqual(document.warnings, []);
+    const bounds = curveBounds(document.paths[0].paint.clips![0].contours);
+    near(bounds.x, 25); near(bounds.y, 20); near(bounds.w, 20); near(bounds.h, 10);
+    assert.equal(document.paths[0].contours[0].nodes[0].outX, -40);
+  });
+
+  it('shares one local clip across a transformed group, including unpainted members in its extent', () => {
+    const { document } = load(`<defs><path id="panel" d="M0 0h10v10H0Z"/>
+      <clipPath id="slots" clipPathUnits="objectBoundingBox"><rect width=".32" height="1"/>
+      <rect x=".6" width=".15" height="1"/></clipPath></defs>
+      <g transform="translate(20 5)" clip-path="url(#slots)">
+        <use href="#panel" x="2" y="10"/><g transform="translate(14 10)"><rect width="18" height="10"/></g>
+        <rect x="39" y="10" width="3" height="10" opacity="0"/><rect x="80" width="20" height="10" display="none"/>
+      </g>`, 'width="100" height="60"');
+    assert.deepEqual(document.warnings, []);
+    assert.equal(document.paths.length, 2);
+    for (const path of document.paths) {
+      const crop = path.paint.clips![0];
+      assert.equal(crop.contours.length, 2);
+      const first = curveBounds([crop.contours[0]]), second = curveBounds([crop.contours[1]]);
+      near(first.x, 22); near(first.y, 15); near(first.w, 12.8); near(first.h, 10);
+      near(second.x, 46); near(second.w, 6);
+    }
+  });
+
+  it('skips an unrepresentable clip without exposing its artwork or disturbing adjacent objects', () => {
+    const { document } = load(`<defs><clipPath id="overlap"><rect width="8" height="8"/>
+      <path d="M1 1V9H9V1Z"/></clipPath><clipPath id="box" clipPathUnits="objectBoundingBox">
+      <rect width=".5" height="1"/></clipPath></defs><g clip-path="url(#overlap)"><rect width="20" height="20"/></g>
+      <g clip-path="url(#box)"><rect width="10" height="10"/><text x="30">unknown width</text></g>
+      <rect x="35" width="10" height="10"/>`, 'width="100" height="60"');
     assert.deepEqual(document.warnings, ['svg-effects']);
+    assert.equal(document.paths.length, 1);
+    near(curveBounds(document.paths[0].contours).x, 35);
   });
 
   it('imports independent curve copies with the use transform and inherited paint', () => {

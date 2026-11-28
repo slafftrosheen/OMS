@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { t } from 'svelte-i18n';
+  import { locale, t } from 'svelte-i18n';
   import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
   import PdfAnnotationsLayer from './PdfAnnotationsLayer.svelte';
   import { pdfRasterSize } from './raster-size';
+  import { expandPdfViewer } from './expand-viewer';
 
   let { src = '', maxScale = 3, defaultScale = 1, po = '', revision = 'current' } = $props<{
     src?: string; maxScale?: number; defaultScale?: number; po?: string; revision?: string;
@@ -13,11 +14,15 @@
   let container = $state<HTMLDivElement>();
   let pageNum = $state(1), pageCount = $state(1);
   // A default is a mount-time seed; page/zoom buttons own the live viewport.
-  let scale = $state(untrack(() => defaultScale));
+  let manualScale = $state(untrack(() => defaultScale)), fittedScale = $state(1);
   const minZoom = .001;
   let fitMode = $state(true);
-  let fitGeneration = 0;
+  const scale = $derived(fitMode ? fittedScale : manualScale);
+  let fitWidth = $state(0);
   let mounted = $state(false), visible = $state(false), full = $state(false);
+  let restoreViewer: ((restore?: boolean) => void) | undefined;
+  const viewLabels = $derived($locale?.startsWith('ru') ? { fit: 'По ширине', full: 'Во весь экран' } :
+    $locale?.startsWith('lv') ? { fit: 'Ietilpināt platumā', full: 'Pilnekrāns' } : { fit: 'Fit to width', full: 'Full screen' });
   let pdfDoc = $state.raw<PDFDocumentProxy | null>(null);
   let documentLoading = $state(false), painting = $state(false), error = $state('');
   const loading = $derived(documentLoading || painting);
@@ -26,47 +31,31 @@
   const annotationsReady = $derived(paintSucceeded && !loading &&
     paintedView?.doc === pdfDoc && paintedView?.page === pageNum && paintedView?.zoom === boundedZoom(scale));
   const annotationPage = $derived(paintedView?.page ?? 1);
-  let pdfModule: Promise<typeof import('pdfjs-dist')> | undefined;
   let renderTask: RenderTask | undefined;
   let paintGeneration = 0;
 
-  function ensurePdf() {
-    return pdfModule ??= Promise.all([
-      import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
-      import('pdfjs-dist/legacy/build/pdf.mjs')
-    ]).then(([{ default: workerSrc }, module]) => {
-      module.GlobalWorkerOptions.workerSrc = workerSrc;
-      return module;
-    }).catch(err => { pdfModule = undefined; throw err; });
-  }
-  function boundedZoom(value: number) {
-    const maximum = Number.isFinite(maxScale) ? Math.max(.5, maxScale) : 3;
+  const maxZoom = $derived(Number.isFinite(maxScale) ? Math.max(.5, maxScale) : 3);
+  function boundedZoom(value: number, maximum = maxZoom) {
     return Math.min(maximum, Math.max(minZoom, Number.isFinite(value) ? value : 1));
   }
   function setZoom(value: number) {
-    fitMode = false; fitGeneration++;
-    scale = boundedZoom(Math.round(value * 10000) / 10000);
+    manualScale = boundedZoom(Math.round(value * 10000) / 10000);
+    fitMode = false;
     try {
-      localStorage.setItem('rf_pdf_zoom', String(scale));
+      localStorage.setItem('rf_pdf_zoom', String(manualScale));
       localStorage.setItem('rf_pdf_zoom_mode', 'manual');
     } catch { /* Preference storage is optional. */ }
-  }
-  async function fitToWidth() {
-    const doc = pdfDoc, currentPage = pageNum, token = ++fitGeneration;
-    if (!doc || !container) return;
-    try {
-      const page = await doc.getPage(currentPage);
-      if (!mounted || !fitMode || token !== fitGeneration || pdfDoc !== doc || pageNum !== currentPage || !container) return;
-      const width = container.clientWidth - 24;
-      if (width <= 0) return;
-      const fit = boundedZoom(width / page.getViewport({ scale: 1 }).width);
-      scale = fit;
-    } catch { /* A document switch can destroy an outstanding page read. */ }
   }
   function selectFit() {
     fitMode = true;
     try { localStorage.setItem('rf_pdf_zoom_mode', 'fit'); } catch { /* Preference storage is optional. */ }
-    void fitToWidth();
+  }
+  function closeViewer() {
+    restoreViewer?.(); restoreViewer = undefined; full = false;
+  }
+  function toggleExpanded() {
+    if (full) closeViewer();
+    else if (hostEl) { restoreViewer = expandPdfViewer(hostEl, closeViewer); full = true; }
   }
   const prev = () => { if (pageNum > 1) pageNum--; };
   const next = () => { if (pageNum < pageCount) pageNum++; };
@@ -74,24 +63,19 @@
   onMount(() => {
     try {
       const saved = localStorage.getItem('rf_pdf_zoom');
-      if (saved && localStorage.getItem('rf_pdf_zoom_mode') === 'manual') { scale = boundedZoom(Number(saved)); fitMode = false; }
+      if (saved && localStorage.getItem('rf_pdf_zoom_mode') === 'manual') { manualScale = boundedZoom(Number(saved)); fitMode = false; }
     }
     catch { /* Use the supplied default when storage is unavailable. */ }
-    scale = boundedZoom(scale);
+    manualScale = boundedZoom(manualScale);
     mounted = true;
-    const resize = new ResizeObserver(() => { if (fitMode) void fitToWidth(); });
-    if (container) resize.observe(container);
+    const measure = () => { fitWidth = Math.max(0, (container?.clientWidth ?? 0) - 24); };
+    const resize = new ResizeObserver(measure);
+    if (container) { measure(); resize.observe(container); }
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { visible = true; observer.disconnect(); }
     }, { threshold: .1 });
     if (hostEl) observer.observe(hostEl);
-    return () => { mounted = false; observer.disconnect(); resize.disconnect(); };
-  });
-
-  $effect(() => {
-    // Mixed-size documents need a new fit on each page. A manually chosen
-    // zoom is shared between pages and survives a resize of the host panel.
-    if (fitMode && pdfDoc && pageNum) void fitToWidth();
+    return () => { mounted = false; observer.disconnect(); resize.disconnect(); restoreViewer?.(false); restoreViewer = undefined; };
   });
 
   $effect(() => {
@@ -105,11 +89,11 @@
     documentLoading = !!source;
     if (source) void (async () => {
       try {
-        const library = await ensurePdf();
+        const { loadBrowserPdf, pdfPreviewSource } = await import('./browser-pdf');
         if (!active) return;
-        task = library.getDocument({ url: source,
-          cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/cmaps/', cMapPacked: true,
-          disableAutoFetch: true, disableStream: true });
+        const library = await loadBrowserPdf();
+        if (!active) return;
+        task = library.getDocument(pdfPreviewSource(source));
         const doc = await task.promise;
         if (!active) { await doc.destroy(); return; }
         loaded = doc;
@@ -128,17 +112,19 @@
   });
 
   $effect(() => {
-    const doc = pdfDoc, canvas = canvasEl, currentPage = pageNum, zoom = boundedZoom(scale);
+    const doc = pdfDoc, canvas = canvasEl, currentPage = pageNum;
+    const width = fitMode ? fitWidth : null, maximum = maxZoom;
+    const requestedZoom = width === null ? boundedZoom(manualScale, maximum) : 1;
     const token = ++paintGeneration;
     const previous = renderTask;
     previous?.cancel();
-    renderTask = undefined;
     painting = false; paintSucceeded = false;
-    if (!mounted || !doc || !canvas) {
+    if (!mounted || !doc || !canvas || width === 0) {
       if (canvas && !doc) { canvas.width = 0; canvas.height = 0; }
       return;
     }
     let active = true;
+    let ownRender: RenderTask | undefined;
     painting = true;
     void (async () => {
       try {
@@ -146,6 +132,10 @@
         await previous?.promise.catch(() => {});
         const page = await doc.getPage(currentPage);
         if (!active || token !== paintGeneration) return;
+        // Fit the page before allocating the backing canvas. A poster or a
+        // mixed-size page never paints once at the previous page's zoom.
+        const zoom = width === null ? requestedZoom : boundedZoom(width / page.getViewport({ scale: 1 }).width, maximum);
+        if (width !== null) fittedScale = zoom;
         const viewport = page.getViewport({ scale: zoom });
         const raster = pdfRasterSize(viewport.width, viewport.height, window.devicePixelRatio);
         const context = canvas.getContext('2d');
@@ -156,7 +146,7 @@
         canvas.style.height = `${viewport.height}px`;
         const task = page.render({ canvasContext: context, viewport,
           transform: [raster.scaleX, 0, 0, raster.scaleY, 0, 0] });
-        renderTask = task;
+        renderTask = ownRender = task;
         await task.promise;
         if (active && token === paintGeneration) {
           paintedView = { doc, page: currentPage, zoom };
@@ -165,14 +155,15 @@
       } catch (err: any) {
         if (active && token === paintGeneration && err?.name !== 'RenderingCancelledException') error = $t('pdf.error');
       } finally {
-        if (active && token === paintGeneration) { painting = false; renderTask = undefined; }
+        if (ownRender && renderTask === ownRender) renderTask = undefined;
+        if (active && token === paintGeneration) painting = false;
       }
     })();
     return () => { active = false; if (token === paintGeneration) renderTask?.cancel(); };
   });
 </script>
 
-<div class="pdf-host" class:overlay={full} bind:this={hostEl}>
+<div class="pdf-host" bind:this={hostEl}>
   <div class="pdf-controls" bind:this={container}>
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
       <strong>PDF</strong>
@@ -186,17 +177,17 @@
           <button
             class="tag"
             onclick={() => setZoom(scale - Math.min(.2, scale / 4))}
-            aria-label="Zoom out" disabled={scale <= minZoom}>-
+            aria-label={$t('common.zoom_out')} disabled={scale <= minZoom}>−
           </button>
           <div class="tag">{scale < .1 ? Number((scale * 100).toFixed(1)) : Math.round(scale * 100)}%</div>
           <button
             class="tag"
             onclick={() => setZoom(scale + Math.min(.2, scale / 4))}
-            aria-label="Zoom in" disabled={scale >= maxScale}>+
+            aria-label={$t('common.zoom_in')} disabled={scale >= maxZoom}>+
           </button>
-          <button class="tag" onclick={selectFit} aria-pressed={fitMode}>Fit</button>
+          <button class="tag" onclick={selectFit} aria-pressed={fitMode}>{viewLabels.fit}</button>
         </div>
-        <button class="tag" onclick={()=>full=!full}>{full?'Close':'Full screen'}</button>
+        <button class="tag" data-pdf-expand aria-expanded={full} onclick={toggleExpanded}>{full ? $t('common.close') : viewLabels.full}</button>
       </div>
     </div>
   </div>
@@ -230,26 +221,26 @@
   overflow: auto;
 }
 
-.overlay{
-  position:fixed; 
-  inset:auto 0 0 0; 
-  top:10%;
-  height:90%;
-  background:var(--bg-0); 
-  z-index:70; 
-  padding:12px 12px calc(12px + var(--rail-safe));
-  border:1px solid var(--border); 
-  border-radius:16px 16px 0 0;
-  overflow:auto;
+:global(.pdf-expanded-dialog) {
+  position:fixed;
+  inset:0;
+  margin:0;
+  width:100%;
+  height:100%;
+  max-width:none;
+  max-height:none;
+  box-sizing:border-box;
+  padding:0;
+  border:0;
+  background:var(--bg-0);
+  color:inherit;
 }
-
-@media (min-width:821px){ 
-  .overlay{ 
-    position:static; 
-    height:auto; 
-    border:none; 
-    border-radius:12px;
-  } 
+:global(.pdf-expanded-dialog) .pdf-host {
+  width:100%;
+  height:100%;
+  min-height:0;
+  padding:8px;
+  box-sizing:border-box;
 }
 
 .pdf-controls {
@@ -283,7 +274,8 @@
   max-width:none;
   height:auto;
   border-radius:12px;
-  border:1px solid color-mix(in oklab,var(--border) 85%, transparent);
+  border:0;
+  outline:1px solid color-mix(in oklab,var(--border) 85%, transparent);
   background:var(--bg-0);
   display: block;
 }

@@ -1,11 +1,22 @@
 import {describe,it} from 'vitest';
 import assert from 'node:assert/strict';
+import {safeCanvasDocumentUrl} from '../../src/lib/components/canvas/toolkit-media-url';
 import {fixture} from '../helpers/cad-editor';
 import {addOrderFileDocument,syncCreationFileDocuments} from '../../src/lib/components/canvas/order-file-documents';
 import {DEFAULT_CAD_SETTINGS,cadMmPerPixel} from '../../src/lib/components/canvas/cad-settings';
 import {defaultOrderCanvasScale} from '../../src/lib/components/canvas/shapes/form-shapes/form-layout';
 import {ORDER_CANVAS_SCALE_META_KEY,readOrderCanvasScale} from '../../src/lib/order/canvas-layout-scale';
 describe('canvas attachment placement',()=>{
+ it('resolves portable private attachment URLs once at the active deployment prefix',()=>{
+  for(const path of ['/api/files/proof/download','/api/toolkit/assets/board/proof?download=1']){
+   assert.equal(safeCanvasDocumentUrl(path),path);
+   assert.equal(safeCanvasDocumentUrl(path,'/factory'),'/factory'+path);
+   assert.equal(safeCanvasDocumentUrl('/factory'+path,'/factory'),'/factory'+path);
+  }
+  assert.equal(safeCanvasDocumentUrl('/factory-adjacent/api/files/proof/download','/factory'),null);
+  assert.equal(safeCanvasDocumentUrl('https://cdn.example.com/proof.pdf','/factory'),'https://cdn.example.com/proof.pdf');
+ });
+
  it('keeps a document inside its moved group when its pocket metadata catches up',()=>{
   const f=fixture();
   f.editor.reparentShapes=(ids:string[],parentId:string)=>ids.forEach(id=>f.editor.updateShape({id,parentId}));

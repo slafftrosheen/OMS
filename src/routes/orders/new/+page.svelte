@@ -957,7 +957,7 @@
         <module.default snapshot={creationSnapshot} onReady={editor=>creationEditor=editor} onSave={snapshot=>creationSnapshot=snapshot} onDocumentChange={()=>canvasRevision++}
           onError={message=>error=message} onFilesUpload={addCanvasFiles} onStoreCanvasFile={storeCanvasFile} toolkitReadOnly={saving||!!successMessage}
           orderSeed={{orderId:creationId,isRd,rdNotes,title,clientName,deadline,loadingDate,priority,notes,deliveryAddress,deliveryContact,deliveryPhone,deliveryEmail,profiles,
-            attachments:uploadedFiles.map(entry=>({id:entry.uploadId,originalName:entry.file.name,mimeType:entry.file.type,url:entry.url,file_type:entry.pocket,canvasDxfRelease:entry.release}))}}
+            attachments:uploadedFiles.map(entry=>({id:entry.uploadId,file:entry.file,originalName:entry.file.name,mimeType:entry.file.type,url:entry.url,file_type:entry.pocket,canvasDxfRelease:entry.release}))}}
           onOrderChange={(_id,patch)=>applyIntakeFields(patch)}
           onProfileQuantityChange={(_id,index,quantity)=>{if(!saving&&!successMessage)profiles=profiles.map((profile,i)=>i===index?{...profile,quantity}:profile);}}
           onProfileChange={(_id,index,configuration)=>{if(!saving&&!successMessage)profiles=profiles.map((profile,i)=>i===index?{...profile,configuration}:profile);}}/>

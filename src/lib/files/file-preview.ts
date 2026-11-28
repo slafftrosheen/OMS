@@ -1,9 +1,9 @@
-export type FilePreviewKind = 'image' | 'pdf' | 'dxf' | 'audio' | 'video' | 'other';
+export type FilePreviewKind = 'image' | 'pdf' | 'dxf' | 'eps' | 'cdr' | 'text' | 'audio' | 'video' | 'other';
 
 const extensions: Record<string, FilePreviewKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', jfif: 'image', gif: 'image', webp: 'image',
   avif: 'image', svg: 'image', bmp: 'image', ico: 'image', apng: 'image',
-  pdf: 'pdf', dxf: 'dxf',
+  pdf: 'pdf', dxf: 'dxf', eps: 'eps', cdr: 'cdr', txt: 'text', csv: 'text', tsv: 'text',
   mp3: 'audio', wav: 'audio', m4a: 'audio', aac: 'audio', oga: 'audio', ogg: 'audio', flac: 'audio', opus: 'audio',
   mp4: 'video', m4v: 'video', webm: 'video', ogv: 'video', mov: 'video'
 };
@@ -11,6 +11,9 @@ const extensions: Record<string, FilePreviewKind> = {
 export function filePreviewKind(name?: string | null, mime?: string | null): FilePreviewKind {
   const type = mime?.split(';')[0].trim().toLowerCase();
   if (type === 'application/pdf' || type === 'application/x-pdf') return 'pdf';
+  if (/^(?:application\/(?:vnd\.corel-draw|(?:x-)?coreldraw)|image\/x-coreldraw)$/.test(type ?? '')) return 'cdr';
+  if (/^(?:application|image)\/(?:x-)?eps$/.test(type ?? '') ||
+      type === 'application/postscript' && !/\.ps$/i.test(name ?? '')) return 'eps';
   if (/^(?:application|image)\/(?:vnd\.|x-)?(?:dxf|acad-dxf)$/.test(type ?? '')) return 'dxf';
   if (/^image\/(?:png|x-png|jpeg|pjpeg|gif|webp|avif|svg\+xml|bmp|x-icon|vnd\.microsoft\.icon|apng)$/.test(type ?? '')) return 'image';
   if (type?.startsWith('audio/')) return 'audio';
@@ -19,6 +22,9 @@ export function filePreviewKind(name?: string | null, mime?: string | null): Fil
   // media types for all other files, including an error page named drawing.pdf.
   const ext = (name ?? '').trim().toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
   if (type === 'text/plain' && ext === 'dxf') return 'dxf';
+  if (['text/plain', 'text/csv', 'application/csv', 'text/tab-separated-values'].includes(type ?? '')) {
+    return !ext || extensions[ext] === 'text' ? 'text' : 'other';
+  }
   if (type && !['application/octet-stream', 'binary/octet-stream', 'application/binary'].includes(type)) return 'other';
   return ext && Object.hasOwn(extensions, ext) ? extensions[ext] : 'other';
 }

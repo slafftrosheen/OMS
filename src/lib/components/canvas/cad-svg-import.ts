@@ -1,7 +1,7 @@
 import { multiplyMatrix, rectangularClipContainsBounds, type VectorClip, type VectorMatrix } from './cad-appearance';
-import { CAD_PLAN_GEOMETRY_LIMITS, curveBounds, nodeAt, validContours, type CadContour } from './cad-curves';
+import { CAD_CURVE_CONTOUR_LIMIT, CAD_CURVE_NODE_LIMIT, CAD_PLAN_GEOMETRY_LIMITS, curveBounds, nodeAt, validContours, type CadContour } from './cad-curves';
 import { VECTOR_DEFAULT_PAINT, validVectorPaint, type VectorDocument, type VectorPaint } from './cad-paint';
-import { SVG_MM_PER_PIXEL, SVG_NS, svgDiagonal, svgNestedViewport, svgRelativeLength, svgTransform,
+import { SVG_IDENTITY, SVG_MM_PER_PIXEL, SVG_NS, svgDiagonal, svgNestedViewport, svgRelativeLength, svgTransform,
   svgTranslate, svgViewport, type SvgViewportSize } from './cad-svg-coordinates';
 import { readSvgGradient, svgPaintReference, type SvgGradientFill } from './cad-svg-gradient';
 import { SVG_SHAPES, svgContours, svgTransformedContours } from './cad-svg-path';
@@ -28,6 +28,7 @@ type VisitState = {
   viewport: SvgViewportSize;
 };
 type InstanceSize = { width?: string; height?: string };
+type Bounds = ReturnType<typeof curveBounds>;
 const passive = new Set(['title', 'desc', 'metadata', 'defs', 'linearGradient', 'radialGradient']);
 const containers = new Set(['g', 'svg', 'symbol']);
 const unsupportedEffects = ['mask', 'filter', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode'];
@@ -186,32 +187,104 @@ export function readVectorSvg(source: string) {
     if (attributeWork > 4 * SVG_IMPORT_LIMIT) throw new Error('limit');
   }
 
-  function clip(value: string, transform: VectorMatrix, viewport: SvgViewportSize): VectorClip | null {
+  // Object-bounding-box clips use geometry in the owner's coordinate system.
+  // Invisible and unpainted group members contribute, strokes and clips do not.
+  function groupBounds(owner: Element, viewport: SvgViewportSize, transform: VectorMatrix): Bounds | null {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    const references = new Set<Element>();
+    function measure(child: Element, parent: VectorMatrix, depth: number): boolean {
+      if (++visited > MAX_EXPANDED_ELEMENTS || depth > 64) throw new Error('limit');
+      const tag = child.localName;
+      if (passive.has(tag) || tag === 'style' || tag === 'symbol') return true;
+      countAttributes(child);
+      const attr = styleReader(child);
+      if (attr('display') === 'none') return true;
+      if (child.namespaceURI !== root.namespaceURI) return false;
+      const m = multiplyMatrix(parent, svgTransform(attr('transform') ?? null));
+      if (tag === 'g') {
+        for (const member of child.children) if (!measure(member, m, depth + 1)) return false;
+        return true;
+      }
+      if (tag === 'use') {
+        const target = localTarget(svgLocalFragment(svgHref(child)));
+        if (!target || target.localName === 'symbol' || references.has(target)) return false;
+        references.add(target);
+        const measured = measure(target, multiplyMatrix(m, useTranslation(attr, viewport)), depth + 1);
+        references.delete(target);
+        return measured;
+      }
+      if (!SVG_SHAPES.has(tag)) return false;
+      const local = svgContours(child, multiplyMatrix(transform, m), viewport, warnings);
+      if (!local.length) return true;
+      const box = curveBounds(svgTransformedContours(local, m));
+      left = Math.min(left, box.x); top = Math.min(top, box.y);
+      right = Math.max(right, box.x + box.w); bottom = Math.max(bottom, box.y + box.h);
+      return true;
+    }
+    if (owner.localName === 'use') {
+      const target = localTarget(svgLocalFragment(svgHref(owner)));
+      if (!target || target.localName === 'symbol' || !measure(target, SVG_IDENTITY, 1)) return null;
+    } else {
+      for (const child of owner.children) if (!measure(child, SVG_IDENTITY, 1)) return null;
+    }
+    return Number.isFinite(left) ? { x: left, y: top, w: right - left, h: bottom - top } : null;
+  }
+
+  function clip(value: string, transform: VectorMatrix, viewport: SvgViewportSize, bounds: () => Bounds | null): VectorClip | null {
     const paintRef = svgPaintReference(value);
     const target = !paintRef?.fallback && localTarget(paintRef?.id);
-    if (!target || target.localName !== 'clipPath' ||
-        !['', 'userSpaceOnUse'].includes(target.getAttribute('clipPathUnits') ?? '') || target.children.length !== 1) return null;
+    if (!target || target.localName !== 'clipPath') return null;
     countAttributes(target);
-    const child = target.children[0], childStyle = styleReader(child), clipStyle = styleReader(target);
-    if (child.namespaceURI !== root.namespaceURI || childStyle('clip-path') || clipStyle('clip-path') || childStyle('display') === 'none') return null;
-    const isUse = child.localName === 'use';
-    const shape = isUse ? localTarget(svgLocalFragment(svgHref(child))) : child;
-    if (!shape || !SVG_SHAPES.has(shape.localName)) return null;
-    countAttributes(child);
-    if (isUse) countAttributes(shape);
-    const style = styleReader(shape), visibility = style('visibility') ?? childStyle('visibility') ?? clipStyle('visibility');
-    if (style('clip-path') || style('display') === 'none' || visibility === 'hidden' || visibility === 'collapse') return null;
-    let m = multiplyMatrix(transform, svgTransform(clipStyle('transform') ?? null));
-    if (isUse) {
-      m = multiplyMatrix(m, svgTransform(childStyle('transform') ?? null));
-      m = multiplyMatrix(m, useTranslation(childStyle, viewport));
+    const clipStyle = styleReader(target);
+    if (clipStyle('clip-path') && clipStyle('clip-path') !== 'none') return null;
+    let base = multiplyMatrix(transform, svgTransform(clipStyle('transform') ?? null));
+    const units = target.getAttribute('clipPathUnits') ?? 'userSpaceOnUse';
+    if (units === 'objectBoundingBox') {
+      const box = bounds();
+      if (!box || !box.w || !box.h) return null;
+      // The box adds a transform to the clip's content. It does not create a
+      // new SVG viewport for percentage lengths or scale the clipPath transform.
+      base = multiplyMatrix(base, [box.w, 0, 0, box.h, box.x, box.y]);
+    } else if (units !== 'userSpaceOnUse') return null;
+    const combined: CadContour[] = [], pieces: Bounds[] = [];
+    let rule: VectorClip['fillRule'] | undefined;
+    let clipNodes = 0;
+    for (const child of target.children) {
+      if (++visited > MAX_EXPANDED_ELEMENTS) throw new Error('limit');
+      if (['title', 'desc', 'metadata'].includes(child.localName)) continue;
+      if (child.namespaceURI !== root.namespaceURI) return null;
+      const childStyle = styleReader(child);
+      if (childStyle('display') === 'none') continue;
+      if (childStyle('clip-path') && childStyle('clip-path') !== 'none') return null;
+      const isUse = child.localName === 'use';
+      const shape = isUse ? localTarget(svgLocalFragment(svgHref(child))) : child;
+      if (!shape || !SVG_SHAPES.has(shape.localName)) return null;
+      countAttributes(child);
+      if (isUse) countAttributes(shape);
+      const style = styleReader(shape), visibility = style('visibility') ?? childStyle('visibility') ?? clipStyle('visibility');
+      if (style('display') === 'none' || visibility === 'hidden' || visibility === 'collapse') continue;
+      if (style('clip-path') && style('clip-path') !== 'none') return null;
+      let m = base;
+      if (isUse) {
+        m = multiplyMatrix(m, svgTransform(childStyle('transform') ?? null));
+        m = multiplyMatrix(m, useTranslation(childStyle, viewport));
+      }
+      m = multiplyMatrix(m, svgTransform(style('transform') ?? null));
+      const contours = svgTransformedContours(svgContours(shape, m, viewport, warnings), m);
+      if (!contours.length) continue;
+      if (!validContours(contours)) return null;
+      clipNodes += contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
+      if (clipNodes > CAD_CURVE_NODE_LIMIT || combined.length + contours.length > CAD_CURVE_CONTOUR_LIMIT) return null;
+      const nextRule = (style('clip-rule') ?? childStyle('clip-rule') ?? clipStyle('clip-rule')) === 'evenodd' ? 'evenodd' : 'nonzero';
+      // SVG unions sibling silhouettes. Combining contours under a single winding
+      // rule is exact for disjoint pieces. Overlap requires a true geometric union.
+      const box = curveBounds(contours);
+      if (pieces.length >= 128 || rule && rule !== nextRule || pieces.some(p =>
+        p.x < box.x + box.w && p.x + p.w > box.x && p.y < box.y + box.h && p.y + p.h > box.y)) return null;
+      pieces.push(box); rule = nextRule;
+      combined.push(...contours.map(c => ({ ...c, closed: true })));
     }
-    m = multiplyMatrix(m, svgTransform(style('transform') ?? null));
-    const contours = svgTransformedContours(svgContours(shape, m, viewport, warnings), m);
-    return validContours(contours) ? {
-      contours: contours.map(c => ({ ...c, closed: true })),
-      fillRule: (style('clip-rule') ?? childStyle('clip-rule') ?? clipStyle('clip-rule')) === 'evenodd' ? 'evenodd' : 'nonzero',
-    } : null;
+    return rule ? { contours: combined, fillRule: rule } : null;
   }
 
   function addClip(clips: ImportClip[], next: ImportClip) {
@@ -257,9 +330,14 @@ export function readVectorSvg(source: string) {
         transform = multiplyMatrix(placement, nested.matrix);
         viewport = nested.userViewport;
       }
+      let local: CadContour[] | undefined;
       const clipPath = attr('clip-path');
       if (clipPath && clipPath !== 'none') {
-        const next = clip(clipPath, transform, viewport);
+        const next = clip(clipPath, transform, viewport, () => {
+          if (!SVG_SHAPES.has(tag)) return groupBounds(element, viewport, transform);
+          local = svgContours(element, transform, viewport, warnings);
+          return local.length ? curveBounds(local) : null;
+        });
         if (!next) { warnings.add('svg-effects'); return; }
         clips = addClip(clips, { clip: next });
       }
@@ -281,7 +359,7 @@ export function readVectorSvg(source: string) {
         return;
       }
       if (resolved.visibility === 'hidden' || resolved.visibility === 'collapse') return;
-      const local = svgContours(element, transform, viewport, warnings);
+      local ??= svgContours(element, transform, viewport, warnings);
       let contours = svgTransformedContours(local, transform);
       if (!contours.length) return;
       if (!validContours(contours)) { warnings.add('svg-geometry'); return; }

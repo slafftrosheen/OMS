@@ -6,6 +6,7 @@
   import { t, locale } from 'svelte-i18n';
   import { get } from 'svelte/store';
   import TldrawWrapper from '$lib/components/canvas/TldrawWrapper.svelte';
+  import ToolkitSavedFiles from '$lib/components/canvas/ToolkitSavedFiles.svelte';
   import CanvasToolbar from '$lib/components/canvas/CanvasToolbar.svelte';
   import { canvasLinkShapeProps, normalizeCanvasMediaUrl } from '$lib/components/canvas/toolkit-media-url';
   import { ideaDefaults, type IdeaKind } from '$lib/components/canvas/idea-model';
@@ -92,9 +93,7 @@
   let running = $state(false);
   let importing = $state(false);
   let importStatus = $state('');
-  let savedFiles = $state<ToolkitStoredAsset[]>([]);
-  let savedFilesLoading = $state(false);
-  let savedFilesError = $state('');
+  let savedFileRevision = $state(0);
   let fileInput = $state<HTMLInputElement>();
   let canvasControls = $state(EMPTY_TOOLKIT_CONTROLS);
   let linking = $state(false);
@@ -434,9 +433,6 @@
     analyzedAssets = {};
     lastAnalyzedAsset = null;
     legacyThreads = {};
-    savedFiles = [];
-    savedFilesLoading = false;
-    savedFilesError = '';
     prompt = '';
     selectedCount = 0;
     pendingRecovery = null;
@@ -469,7 +465,6 @@
             typeof m.content === 'string').map((m: any) => ({ role: m.role, content: m.content.slice(0, 5000) }))
         : [];
       boardId = id;
-      void loadSavedFiles(id);
       dirty = false;
       discussionDirty = false;
       conflict = false;
@@ -1027,31 +1022,6 @@
     if (!image) { notice = tr('canvas.selectedImageFirst'); return; }
     addMaterial('photo', image.props.url);
   }
-  async function loadSavedFiles(id: string) {
-    if (!id || boardId !== id || destroyed) return;
-    const token = activeLoadToken;
-    return boardReads.run('files', async ({ signal, isCurrent }) => {
-      savedFilesLoading = true;
-      savedFilesError = '';
-      try {
-        const response = await fetch(`${base}/api/toolkit/assets/${encodeURIComponent(id)}/library`,
-          { cache: 'no-store', signal: requestSignal(20_000, signal) });
-        const data = await response.json().catch(() => ({}));
-        if (!isCurrent() || !currentBoard(id, token)) return;
-        if (!response.ok) throw new Error(
-          typeof data.error === 'string' ? data.error : tr('canvas.savedFilesError'));
-        savedFiles = Array.isArray(data.files)
-          ? data.files.filter((a: any) => a && typeof a.id === 'string' &&
-              typeof a.fileName === 'string' && typeof a.mime === 'string' &&
-              Number.isSafeInteger(a.bytes)).slice(0, 100)
-          : [];
-      } catch (e) {
-        if (isCurrent() && currentBoard(id, token)) savedFilesError = e instanceof Error ? e.message : tr('canvas.savedFilesError');
-      } finally {
-        if (isCurrent() && currentBoard(id, token)) savedFilesLoading = false;
-      }
-    });
-  }
   function reattachSavedFile(file: ToolkitStoredAsset) {
     if (!editor || !boardId || conflict || remoteUpdated || importing) return;
     const exists = (editor.getCurrentPageShapes?.() ?? []).some((shape: any) =>
@@ -1072,10 +1042,10 @@
     importStatus = 'Preparing files…';
     try {
       const result = await importToolkitFiles(activeEditor, id, files, point,
-        message => { if (currentBoard(id, token)) importStatus = message; });
+        message => { if (currentBoard(id, token)) importStatus = message; },
+        { base, signal: AbortSignal.any([boardController.signal, pageController.signal]) });
       if (!currentBoard(id, token)) return;
-      await loadSavedFiles(id);
-      if (!currentBoard(id, token)) return;
+      if (result.stored.length) savedFileRevision++;
       if (result.errors.length) {
         notice = result.errors.slice(0, 3).join(' | ');
         if (result.imported === 0) error = notice;
@@ -1271,26 +1241,10 @@
           {/each}
         </div>
         {#if boardId}
-          <details class="saved-file-library">
-            <summary>{$t('toolkit.canvas.savedFiles')} ({savedFiles.length})</summary>
-            <p>{$t('toolkit.canvas.savedFilesHelp')}</p>
-            <button onclick={() => { if (boardId) void loadSavedFiles(boardId); }} disabled={savedFilesLoading || importing}>
-              {savedFilesLoading ? $t('toolkit.canvas.loadingProjects') : $t('toolkit.canvas.refreshSavedFiles')}
-            </button>
-            {#if savedFilesError}<p role="alert">{savedFilesError}</p>{/if}
-            <div class="saved-file-list">
-              {#each savedFiles as asset (asset.id)}
-                <button title={asset.fileName} onclick={() => reattachSavedFile(asset)}
-                  disabled={!editor || conflict || remoteUpdated || importing}>
-                  <span aria-hidden="true">{asset.mime === 'application/pdf' ? '📄' : asset.mime.startsWith('video/') ? '▶' : asset.mime.startsWith('audio/') ? '♫' : '🖼️'}</span>
-                  <span>{asset.fileName}</span>
-                </button>
-              {/each}
-              {#if !savedFiles.length && !savedFilesLoading}
-                <p>{$t('toolkit.canvas.noSavedFiles')}</p>
-              {/if}
-            </div>
-          </details>
+          {#key boardId}
+            <ToolkitSavedFiles {boardId} revision={savedFileRevision} canAttach={!!editor && !conflict && !remoteUpdated && !importing}
+              onAttach={reattachSavedFile} />
+          {/key}
         {/if}
         <p class="library-tip">{$t('toolkit.canvas.sharingHelp')}</p>
       </aside>
@@ -1571,12 +1525,6 @@
   .project-open{flex:1;text-align:left;display:grid;gap:4px;border:0;background:transparent;min-width:0}.project-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.project-open span{font-size:10px;color:var(--ink-tertiary)}
   .delete{width:31px;min-height:34px;padding:2px;background:transparent;border:0;color:var(--ink-tertiary);font-size:18px}
   .library-tip{margin-top:auto;font-size:11px;color:var(--ink-tertiary);line-height:1.55}
-  .saved-file-library{border-top:1px solid var(--border);padding-top:10px;font-size:11px}
-  .saved-file-library summary{cursor:pointer;font-weight:750}
-  .saved-file-library p{font-size:11px;line-height:1.45;color:var(--ink-tertiary)}
-  .saved-file-list{display:grid;gap:4px;max-height:200px;overflow-y:auto;margin-top:6px}
-  .saved-file-list button{display:flex;gap:5px;align-items:center;min-width:0;text-align:left}
-  .saved-file-list button span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .board-area{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;background:var(--bg-0)}
   .drawing-surface{flex:1;min-height:0;position:relative;isolation:isolate;container-type:size}
   .empty-canvas{flex:1;display:grid;place-content:center;justify-items:center;text-align:center;gap:12px;padding:24px}.empty-symbol{font-size:66px;color:var(--brand)}.empty-canvas h2{font-size:24px;margin:0}.empty-canvas p{max-width:42ch;color:var(--ink-tertiary)}

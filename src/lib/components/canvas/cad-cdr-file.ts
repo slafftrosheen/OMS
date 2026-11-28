@@ -92,3 +92,82 @@ export function isCdrArchive(
     return !verifyEntry || verifyEntry(bytes.subarray(dataStart, dataStart + compressed), length, method);
   });
 }
+
+/** Return the saved first-page PNG from an X4+ CorelDRAW package. A missing
+ * or unsupported thumbnail leaves the original drawing available for conversion. */
+export async function readCdrThumbnail(source: { size: number; read(start: number, end: number): Promise<Blob> },
+  signal: AbortSignal): Promise<Blob | null> {
+  const read = async (start: number, end: number) => {
+    signal.throwIfAborted();
+    return new Uint8Array(await (await source.read(start, end)).arrayBuffer());
+  };
+  if (source.size < 22 || source.size > 0xffffffff) return null;
+  const prefix = await read(0, 4);
+  if (new DataView(prefix.buffer).getUint32(0, true) !== localSignature) return null;
+  const tailStart = Math.max(0, source.size - directoryTailSize);
+  const tail = await read(tailStart, source.size);
+  const archive = cdrDirectory(tail, source.size);
+  if (!archive || archive.end - archive.start > 1024 * 1024) return null;
+  const directory = archive.start >= tailStart ? tail.subarray(archive.start - tailStart, archive.end - tailStart)
+    : await read(archive.start, archive.end);
+  const candidates: CdrEntry[] = [];
+  if (!checkDirectory(directory, archive.count, archive.start, entry => {
+    if (/^previews\/(?:page1|thumbnail)\.png$/i.test(entry.name) &&
+        entry.length >= 45 && entry.length <= 4 * 1024 * 1024 && entry.compressed > 0 && entry.compressed <= 4 * 1024 * 1024)
+      candidates.push(entry);
+    return true;
+  })) return null;
+  candidates.sort((a, b) => Number(/thumbnail/i.test(a.name)) - Number(/thumbnail/i.test(b.name)));
+  for (const entry of candidates) {
+    const { local, nameLength, flags, method, compressed, length } = entry;
+    const header = await read(local, local + 30 + nameLength);
+    const view = new DataView(header.buffer);
+    if (view.getUint32(0, true) !== localSignature || view.getUint16(6, true) !== flags ||
+        view.getUint16(8, true) !== method || view.getUint16(26, true) !== nameLength ||
+        text.decode(header.subarray(30)) !== entry.name) continue;
+    const start = local + 30 + nameLength + view.getUint16(28, true);
+    if (start + compressed > archive.start) continue;
+    const part = await source.read(start, start + compressed);
+    let bytes: Uint8Array<ArrayBuffer>;
+    if (method === 0) {
+      if (part.size !== length) continue;
+      bytes = new Uint8Array(await part.arrayBuffer());
+    } else {
+      if (typeof DecompressionStream === 'undefined') continue;
+      const reader = part.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+      const cancel = () => { void reader.cancel().catch(() => {}); };
+      signal.addEventListener('abort', cancel, { once: true });
+      bytes = new Uint8Array(length);
+      let written = 0;
+      try {
+        for (;;) {
+          signal.throwIfAborted();
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (written + value.byteLength > length) { await reader.cancel(); written = -1; break; }
+          bytes.set(value, written); written += value.byteLength;
+        }
+      } catch { signal.throwIfAborted(); continue; }
+      finally { signal.removeEventListener('abort', cancel); reader.releaseLock(); }
+      if (written !== length) continue;
+    }
+    signal.throwIfAborted();
+    if (boundedPreviewPng(bytes)) return new Blob([bytes], { type: 'image/png' });
+  }
+  return null;
+}
+
+function boundedPreviewPng(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 45 || view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
+      view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) return false;
+  const w = view.getUint32(16), h = view.getUint32(20);
+  if (!w || !h || w > 4096 || h > 4096 || w * h > 4194304) return false;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const length = view.getUint32(offset), type = view.getUint32(offset + 4);
+    if (offset + 12 + length > bytes.length || type === 0x6163544c) return false; // Exclude animated PNG.
+    offset += 12 + length;
+    if (type === 0x49454e44) return length === 0 && offset === bytes.length;
+  }
+  return false;
+}

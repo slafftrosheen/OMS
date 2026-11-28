@@ -196,14 +196,14 @@ test('viewing and switching pages never truncates oversized legacy PDF annotatio
   expect(errors).toEqual([]);
 });
 
-function tinyPdf(colors: string[]) {
+function tinyPdf(colors: string[], width = 240, height = 320) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Kids [${colors.map((_,index)=>`${3+index*2} 0 R`).join(' ')}] /Count ${colors.length} >>`
   ];
   for(let index=0;index<colors.length;index++) {
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 320] /Resources << >> /Contents ${4+index*2} 0 R >>`);
-    const stream=`q ${colors[index]} rg 0 0 240 320 re f Q\n`;
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << >> /Contents ${4+index*2} 0 R >>`);
+    const stream=`q ${colors[index]} rg 0 0 ${width} ${height} re f Q\n`;
     objects.push(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}endstream`);
   }
   let data='%PDF-1.4\n', offsets=[0];
@@ -239,6 +239,51 @@ test('actual PDF viewer renders pages, serializes zoom painting and replaces the
   await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
   await expect(page.getByRole('button',{name:'Prev',exact:true})).toBeDisabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('wide PDFs fit on the first paint and retain their live notes when expanded on desktop', async ({page}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => {
+    const widths: number[] = [];
+    (window as any).__paintWidths = widths;
+    const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width')!;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'width', { ...width, set(value: number) {
+      if (this.matches('canvas.viewer') && value) widths.push(value);
+      width.set!.call(this, value);
+    } });
+  });
+  await page.route('**/fixture-document.pdf?*', route => route.fulfill({
+    contentType: 'application/pdf', body: tinyPdf(['1 0 0'], 17008, 4252)
+  }));
+  const errors = await mount(page, 'pdf');
+  await expect(page.locator('.pdf-annotations')).toBeVisible();
+  const fitted = await page.evaluate(() => {
+    const host = document.querySelector('.pdf-controls')!;
+    const canvas = document.querySelector<HTMLCanvasElement>('canvas.viewer')!;
+    return { widths: (window as any).__paintWidths as number[], limit: host.clientWidth * devicePixelRatio,
+      displayed: canvas.getBoundingClientRect().width, available: host.clientWidth - 24 };
+  });
+  expect(fitted.widths.length).toBeGreaterThan(0);
+  expect(Math.max(...fitted.widths)).toBeLessThanOrEqual(fitted.limit);
+  expect(fitted.displayed).toBeCloseTo(fitted.available, 0);
+
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  const note = page.getByRole('textbox', { name: 'PDF note' });
+  await note.fill('Letter spacing');
+  const sameCanvas = await page.locator('canvas.viewer').elementHandle();
+  const sameNote = await note.elementHandle();
+  const expand = page.getByRole('button', { name: 'Full screen', exact: true });
+  await expand.click();
+  const dialog = page.getByRole('dialog', { name: 'PDF', exact: true });
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate((node) => node.matches(':modal') && node.clientWidth >= window.innerWidth - 2)).toBe(true);
+  await expect(dialog.getByRole('textbox')).toHaveValue('Letter spacing');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(expand).toBeFocused();
+  expect(await sameCanvas!.evaluate(node => node === document.querySelector('canvas.viewer'))).toBe(true);
+  expect(await sameNote!.evaluate(node => node === document.querySelector('.pdf-annotations textarea'))).toBe(true);
   expect(errors).toEqual([]);
 });
 

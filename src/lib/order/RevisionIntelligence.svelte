@@ -1,6 +1,8 @@
 <script lang="ts">
   import {onMount,untrack} from 'svelte';
   import {t} from 'svelte-i18n';
+  import {base} from '$app/paths';
+  import FilePreviewDialog from '$lib/files/FilePreviewDialog.svelte';
   import type {RevisionChange,RevisionModel} from './revision-contract';
   import {fetchAllOrderFiles,watchOrderFilesChanged} from './order-files-client';
 
@@ -20,6 +22,11 @@
   }=$props();
   let files=$state<FileOption[]>([]);
   let fileLoadVersion=0;
+  let listRequest:AbortController|undefined;
+  let previewId=$state('');
+  const preview=$derived(files.find(file=>file.id===previewId));
+  const binaryUrl=(id:string)=>`${base}/api/files/${encodeURIComponent(id)}/download`;
+
   let baselineId=$state('');
   let revisedId=$state('');
   let analyzing=$state(false);
@@ -36,22 +43,26 @@
   let lastOrderId=$state(untrack(() => orderId));
   $effect(()=>{
     if(lastOrderId!==orderId){
-      lastOrderId=orderId;files=[];baselineId='';revisedId='';
+      lastOrderId=orderId;files=[];baselineId='';revisedId='';previewId='';
+      analyzing=false;submitting=false;reviewingId='';
       comparison=null;checked={};created=false;history=[];
       void loadFiles();void loadHistory();
     }
   });
   onMount(()=>{
     void loadFiles();void loadHistory();
-    return watchOrderFilesChanged(changedId=>{if(changedId===orderId)void loadFiles();});
+    const unwatch=watchOrderFilesChanged(changedId=>{if(changedId===orderId)void loadFiles();});
+    return ()=>{unwatch();fileLoadVersion++;listRequest?.abort();};
   });
 
   async function loadFiles(){
-    if(!orderId)return;
+    listRequest?.abort();
     const id=orderId, version=++fileLoadVersion;
+    if(!id)return;
+    const controller=listRequest=new AbortController();
     loading=true;errorMessage='';
     try{
-      const items=await fetchAllOrderFiles<FileOption>(id);
+      const items=await fetchAllOrderFiles<FileOption>(id,(path,init)=>fetch(base+String(path),{...init,signal:controller.signal}));
       if(id!==orderId || version!==fileLoadVersion)return;
       files=items.filter(f=>['application/pdf','image/png','image/jpeg','image/webp']
         .includes(f.mimeType??f.mime_type??''));
@@ -69,7 +80,7 @@
   async function loadHistory(){
     const id=orderId;
     try{
-      const res=await fetch(`/api/draft-orders/${encodeURIComponent(id)}/change-requests`,
+      const res=await fetch(`${base}/api/draft-orders/${encodeURIComponent(id)}/change-requests`,
         {cache:'no-store'});
       if(!res.ok)return;
       const rows=await res.json();
@@ -84,7 +95,7 @@
     const id=orderId,oldFile=baselineId,newFile=revisedId;
     comparison=null;checked={};created=false;errorMessage='';analyzing=true;
     try{
-      const res=await fetch('/api/ai/order-revisions',{
+      const res=await fetch(base+'/api/ai/order-revisions',{
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({orderId:id,baselineFileId:oldFile,
           revisedFileId:newFile,consent:true})
@@ -108,7 +119,7 @@
     const id=orderId;
     submitting=true;errorMessage='';
     try{
-      const res=await fetch('/api/orders/revision-change-request',{
+      const res=await fetch(base+'/api/orders/revision-change-request',{
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
           orderId:id,baselineFileId:comparison.baseline.id,
@@ -136,7 +147,7 @@
     if(!confirm(warning))return;
     reviewingId=cr.id;errorMessage='';
     try{
-      const res=await fetch(`/api/change-requests/${encodeURIComponent(cr.id)}/review`,{
+      const res=await fetch(`${base}/api/change-requests/${encodeURIComponent(cr.id)}/review`,{
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({status:decision,
           comment:'Reviewed customer file revision evidence; no automatic order update'})
@@ -154,21 +165,23 @@
   <h3>{$t('revisionIntelligence.title')}</h3>
   <p class="muted">{$t('revisionIntelligence.intro')}</p>
   <label>{$t('revisionIntelligence.baseline')}
-    <select bind:value={baselineId} disabled={analyzing||!canCompare}>
+    <select bind:value={baselineId} disabled={analyzing}>
       <option value="">{$t('revisionIntelligence.chooseFile')}</option>
       {#each files as file (file.id)}
         <option value={file.id}>{file.originalName||file.file_name||file.id}</option>
       {/each}
     </select>
   </label>
+  {#if baselineId}<button class="source-preview" aria-haspopup="dialog" onclick={()=>previewId=baselineId}>{$t('common.preview')} · {$t('revisionIntelligence.baseline')}</button>{/if}
   <label>{$t('revisionIntelligence.revised')}
-    <select bind:value={revisedId} disabled={analyzing||!canCompare}>
+    <select bind:value={revisedId} disabled={analyzing}>
       <option value="">{$t('revisionIntelligence.chooseFile')}</option>
       {#each files as file (file.id)}
         <option value={file.id}>{file.originalName||file.file_name||file.id}</option>
       {/each}
     </select>
   </label>
+  {#if revisedId}<button class="source-preview" aria-haspopup="dialog" onclick={()=>previewId=revisedId}>{$t('common.preview')} · {$t('revisionIntelligence.revised')}</button>{/if}
   <button class="secondary" onclick={loadFiles} disabled={loading||analyzing}>
     {loading?$t('revisionIntelligence.loading'):$t('revisionIntelligence.refresh')}
   </button>
@@ -186,9 +199,9 @@
     <p class="muted">{$t('revisionIntelligence.model')}: {comparison.model}</p>
     <p class="muted">{$t('revisionIntelligence.provenance')}</p>
     <div class="source">
-      <strong>{$t('revisionIntelligence.baseline')}:</strong> {comparison.baseline.name}
+      <strong>{$t('revisionIntelligence.baseline')}:</strong> <button class="source-preview" aria-haspopup="dialog" onclick={()=>previewId=comparison!.baseline.id}>{comparison.baseline.name}</button>
       <small>SHA-256: {comparison.baseline.sha256}</small>
-      <strong>{$t('revisionIntelligence.revised')}:</strong> {comparison.revised.name}
+      <strong>{$t('revisionIntelligence.revised')}:</strong> <button class="source-preview" aria-haspopup="dialog" onclick={()=>previewId=comparison!.revised.id}>{comparison.revised.name}</button>
       <small>SHA-256: {comparison.revised.sha256}</small>
     </div>
     <h4>{$t('revisionIntelligence.fields')} ({comparison.changes.length})</h4>
@@ -250,7 +263,14 @@
   {#if !history.length}<p class="muted">{$t('revisionIntelligence.emptyHistory')}</p>{/if}
 </section>
 
+{#if preview}
+  <FilePreviewDialog src={`${binaryUrl(preview.id)}?inline=true`} downloadUrl={binaryUrl(preview.id)}
+    name={preview.originalName||preview.file_name||preview.id} mime={preview.mimeType??preview.mime_type} onClose={()=>previewId=''} />
+{/if}
+
 <style>
+  button.source-preview{justify-self:start;padding:2px 0;border:0;background:none;color:var(--accent);text-align:start;text-decoration:underline}
+
   .revision-panel{display:grid;gap:10px;padding:12px;max-height:100%;overflow-y:auto;font-size:12px}
   h3,h4{margin:0;font-size:14px}h4{margin-top:9px}
   .muted,small{font-size:11px;line-height:1.5;color:var(--ink-secondary);white-space:pre-wrap;overflow-wrap:anywhere}

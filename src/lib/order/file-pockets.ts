@@ -3,6 +3,8 @@ import type { CanvasDxfRelease } from './canvas-dxf-release';
 export const PRODUCTION_FILE_POCKETS = ['laser', 'cnc', 'bender', 'visuals'] as const;
 export type ProductionFilePocket = typeof PRODUCTION_FILE_POCKETS[number];
 export interface CanvasOrderAttachment {
+  /** Original File for on-demand local previews. Never written into the canvas snapshot. */
+  file?: File;
   id: string; originalName: string; mimeType: string; url: string; file_type: ProductionFilePocket; canvasDxfRelease?: CanvasDxfRelease;
 }
 export function filePocket(type: unknown): ProductionFilePocket {

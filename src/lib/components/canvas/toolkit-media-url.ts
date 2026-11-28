@@ -79,8 +79,11 @@ export function canvasLinkShapeProps(input: unknown, metadata: CanvasLinkMetadat
 }
 
 /** Stored media are only ever referenced through the same-origin asset routes. */
-export function safeCanvasDocumentUrl(input: unknown): string | null {
+export function safeCanvasDocumentUrl(input: unknown, base = ''): string | null {
   if (typeof input !== 'string') return null;
-  if (/^\/api\/(?:toolkit\/assets|files|orders\/[^/]+\/files)\/[a-zA-Z0-9/_-]+(?:\?[^#]*)?$/.test(input)) return input;
+  // Older snapshots can already contain the deployment prefix. New snapshots keep
+  // canonical /api paths and acquire the live prefix only when displayed.
+  const local = base && input.startsWith(base + '/api/') ? input.slice(base.length) : input;
+  if (/^\/api\/(?:toolkit\/assets|files|orders\/[^/]+\/files)\/[a-zA-Z0-9/_-]+(?:\?[^#]*)?$/.test(local)) return base + local;
   return normalizeCanvasMediaUrl(input);
 }

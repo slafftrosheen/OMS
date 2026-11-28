@@ -3,6 +3,7 @@ import {type Editor} from '@tldraw/tldraw';
 import {getOrderBridge} from './state-bridge';
 import {announceOrderFilesChanged} from '$lib/order/order-files-client';
 import {base} from '$app/paths';
+import {orderFileProblem} from '$lib/order/file-limits';
 import {addOrderFileDocument,orderPocketAtPoint} from './order-file-documents';
 import {frameFilePocket,type ProductionFilePocket} from '$lib/order/file-pockets';
 import {filePreviewCopy} from '$lib/order/file-preview-copy';
@@ -33,6 +34,8 @@ export async function uploadOrderCanvasFiles(editor:Editor,files:File[],orderId:
    try{
     const frame=getDestination();
     if((pocket&&!frame)||(frame&&editor.isShapeOrAncestorLocked(frame)))break;
+    const problem=orderFileProblem(file);
+    if(problem){failures.push(`${file.name}: ${filePreviewCopy(get(locale))[problem]}`);continue;}
     const body=new FormData();body.set('file',file);body.set('order_id',orderId);body.set('file_type',frame ? frameFilePocket(frame)! : 'visuals');
     const res=await fetch(base+'/api/files/upload',{method:'POST',body,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(60_000)]):AbortSignal.timeout(60_000)});
     const result=await res.json().catch(()=>({}));
@@ -41,9 +44,9 @@ export async function uploadOrderCanvasFiles(editor:Editor,files:File[],orderId:
     if(signal?.aborted||editor.getInstanceState().isReadonly)break;
     const f=result.file,mime=f.mimeType||f.mime_type||file.type;
     const kind=mime==='application/pdf'?'pdf':mime.startsWith('image/')?'image':'file';
-    const url=`${base}/api/files/${encodeURIComponent(f.id)}/download`;
+    const url=`/api/files/${encodeURIComponent(f.id)}/download`;
     const placed=addOrderFileDocument(editor,{id:f.id,url,originalName:file.name,mimeType:mime},{x:position.x+index*28,y:position.y+index*28},frame ? frameFilePocket(frame)! : undefined);
-    getOrderBridge(editor)?.onAssetUploaded?.(orderId,{url,fileName:file.name,kind});completed++;
+    getOrderBridge(editor)?.onAssetUploaded?.(orderId,{url:base+url,fileName:file.name,kind});completed++;
     if(!placed)failures.push(`${file.name}: ${filePreviewCopy(get(locale)).placementFailed}`);
    }catch(err){if(!signal?.aborted)failures.push(`${file.name}: ${err instanceof Error?err.message:'Upload failed'}`);}
   }

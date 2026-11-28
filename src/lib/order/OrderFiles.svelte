@@ -11,9 +11,8 @@
   import { onMount, untrack } from 'svelte';
   import { t, locale } from 'svelte-i18n';
   import { base } from '$app/paths';
-  import FilePreview from '$lib/files/FilePreview.svelte';
+  import FilePreviewDialog from '$lib/files/FilePreviewDialog.svelte';
   import { filePreviewKind } from '$lib/files/file-preview';
-  import Modal from '$lib/ui/Modal.svelte';
   import { ORDER_FILE_ACCEPT, orderFileProblem } from './file-limits';
   import { filePreviewCopy } from './file-preview-copy';
   import { fetchOrderFilePage, announceOrderFilesChanged, watchOrderFilesChanged, ORDER_FILE_PAGE_SIZE } from './order-files-client';
@@ -329,13 +328,8 @@
 </div>
 
 {#if previewFile}
-  <Modal open title={previewFile.originalName} size="xl" onClose={() => previewFile = null}>
-    <FilePreview src={`${downloadUrl(previewFile.id)}?inline=true`} name={previewFile.originalName}
-      mime={previewFile.mimeType ?? ''} downloadUrl={downloadUrl(previewFile.id)} />
-    {#snippet footer()}
-      <a href={downloadUrl(previewFile.id)} download={previewFile.originalName}>{$t('orderFiles.download')}</a>
-    {/snippet}
-  </Modal>
+  <FilePreviewDialog src={`${downloadUrl(previewFile.id)}?inline=true`} name={previewFile.originalName}
+    mime={previewFile.mimeType} downloadUrl={downloadUrl(previewFile.id)} onClose={() => previewFile = null} />
 {/if}
 
 <style>

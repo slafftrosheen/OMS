@@ -391,3 +391,32 @@ test('native order canvas edits real production configuration and preserves cust
  await expect(page.getByLabel('Client',{exact:true})).toBeDisabled();
 
 });
+
+test('native order canvas opens production pocket previews on demand for readers', async ({page}) => {
+  const name='Rīga proof.png', id='proof-image';
+  let reads=0;
+  await page.route('**/api/files?**',route=>route.fulfill({
+    json:[{id, originalName:name, mimeType:'image/png', file_type:'cnc'}], headers:{'X-Total-Count':'1'}
+  }));
+  await page.route('**/api/files/proof-image/download**',route=>{
+    reads++;
+    return route.fulfill({contentType:'image/png', body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=','base64')});
+  });
+  await page.goto('/order-canvas-bridge.html');
+  await expect(page.getByTestId('editor-mounts')).toHaveText('1',{timeout:45000});
+  await expect.poll(()=>page.evaluate(()=>(window as any).__orderCanvasBridge.inspect().shapes.some((s:any)=>s.meta?.omsFilePocket==='cnc'))).toBe(true);
+  await page.evaluate(()=>(window as any).__orderCanvasBridge.focusPocket('cnc'));
+  await page.getByRole('button',{name:'Toggle read only canvas'}).click();
+  const pocket=page.getByTestId('production-pocket-cnc'), open=pocket.getByRole('button',{name, exact:true});
+  await expect(pocket.getByRole('button',{name:'Add files'})).toBeDisabled();
+  await expect(open).toBeVisible();
+  expect(reads).toBe(0);
+  await open.click();
+  const dialog=page.getByRole('dialog',{name});
+  await expect(dialog.getByRole('img',{name})).toBeVisible();
+  await expect.poll(()=>reads).toBe(1);
+  await expect(dialog.getByRole('link',{name:'Download'})).toHaveAttribute('href','/api/files/proof-image/download');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+});

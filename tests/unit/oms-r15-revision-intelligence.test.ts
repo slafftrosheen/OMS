@@ -123,8 +123,8 @@ describe('OMS-R15 customer file revision intelligence',()=>{
     const editor=source('src/routes/orders/[id]/edit/+page.svelte');
     expect(component).not.toContain('bind:checked={consent}');
     expect(component).toContain("checked={checked[i]===true}");
-    expect(component).toContain("fetch('/api/ai/order-revisions'");
-    expect(component).toContain("fetch('/api/orders/revision-change-request'");
+    expect(component).toContain("fetch(base+'/api/ai/order-revisions'");
+    expect(component).toContain("fetch(base+'/api/orders/revision-change-request'");
     expect(component).toContain('/api/change-requests/');
     expect(component).toContain('/review');
     expect(component).not.toContain('/approve');

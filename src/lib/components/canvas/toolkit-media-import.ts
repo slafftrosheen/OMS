@@ -58,16 +58,20 @@ export function placeToolkitAsset(
 
 export async function importToolkitFiles(
   editor: any, boardId: string, files: File[], point?: ToolkitPosition,
-  onProgress?: (message: string) => void
+  onProgress?: (message: string) => void,
+  options: { base?: string; signal?: AbortSignal } = {}
 ): Promise<ToolkitImportResult> {
   const errors: string[] = [];
   const stored: ToolkitStoredAsset[] = [];
   let imported = 0;
   const center = editor.getViewportPageBounds?.().center ?? { x: 0, y: 0 };
   const origin = point ?? { x: center.x - 200, y: center.y - 150 };
+  const endpoint = `${options.base ?? ''}/api/toolkit/assets/${encodeURIComponent(boardId)}`;
+  const { signal } = options;
   let checkedCapacity = false;
   try {
     for (const [index, file] of files.entries()) {
+      if (signal?.aborted) break;
       if (!isSupportedToolkitAsset(file)) {
         errors.push(`${file.name}: unsupported file. Use an image, PDF, MP4, WebM, MP3, WAV, Ogg or M4A.`);
         continue;
@@ -79,20 +83,19 @@ export async function importToolkitFiles(
       try {
         onProgress?.(`Importing ${file.name} (${index + 1}/${files.length})…`);
         if (!checkedCapacity) {
-          const health = await fetch(`/api/toolkit/assets/${encodeURIComponent(boardId)}`,
-            { cache: 'no-store' });
+          const health = await fetch(endpoint, { cache: 'no-store', signal });
           const capacity = await health.json().catch(() => ({}));
           if (!health.ok || capacity.ready !== true) {
             throw new Error(capacity.error || 'Upload service unavailable. Verify server BODY_SIZE_LIMIT and storage migration.');
           }
           checkedCapacity = true;
         }
+        if (signal?.aborted) break;
         const body = new FormData();
         body.append('file', file);
         let response: Response;
         try {
-          response = await fetch(`/api/toolkit/assets/${encodeURIComponent(boardId)}`,
-            { method: 'POST', body });
+          response = await fetch(endpoint, { method: 'POST', body, signal });
         } catch {
           throw new Error('Connection dropped: verify BODY_SIZE_LIMIT=32M, proxy client_max_body_size 32m, and server logs');
         }
@@ -105,6 +108,7 @@ export async function importToolkitFiles(
         // this BEFORE attempting placement; orphan files can be reattached.
         const asset = canonicalToolkitAsset(boardId, result);
         stored.push(asset);
+        if (signal?.aborted) break;
         try {
           placeToolkitAsset(editor, boardId, asset, {
             x: origin.x + imported * 40,
@@ -115,6 +119,7 @@ export async function importToolkitFiles(
           errors.push(`${file.name}: uploaded to the private library, but Canvas placement failed. Use Saved files to attach it.`);
         }
       } catch (err) {
+        if (signal?.aborted) break;
         const message = err instanceof Error ? err.message : 'Could not upload';
         errors.push(`${file.name}: ${message}`);
         // A readiness failure affects the entire batch; don't attempt more
