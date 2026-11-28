@@ -2,7 +2,7 @@ import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { deflateSync, crc32 } from 'node:zlib';
 import { archive } from '../fixtures/preview-archive';
-import { savedCdrPreview, renderVectorPreview, vectorPreviewError } from '../../src/lib/files/vector-preview';
+import { openSavedCdrPages, createVectorRenderer, vectorPreviewError } from '../../src/lib/files/vector-preview';
 import { previewSlices } from '../../src/lib/files/preview-source';
 
 function chunk(type: string, payload: Buffer) {
@@ -17,6 +17,10 @@ function png(color: number) {
 }
 
 const signal = () => new AbortController().signal;
+async function firstPreview(source: File | string, owner: AbortSignal) {
+  const book = await openSavedCdrPages(source, owner);
+  return (await book?.thumbnail(1, owner))?.blob ?? null;
+}
 async function withFetch(run: () => Promise<void>) {
   const original = globalThis.fetch, location = Object.getOwnPropertyDescriptor(globalThis, 'location');
   Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://oms.test/files') });
@@ -31,7 +35,7 @@ describe('saved and rendered production vector previews', () => {
     for (const method of [0, 8]) {
       const data = archive([['content/root.dat', root, 0], ['previews/thumbnail.png', other, 0], ['previews/page1.png', first, method]]);
       const file = new File([data], 'drawing.cdr');
-      const preview = await savedCdrPreview(file, signal());
+      const preview = await firstPreview(file, signal());
       assert.ok(preview); assert.equal(preview.type, 'image/png');
       assert.deepEqual(Buffer.from(await preview.arrayBuffer()), first);
       assert.deepEqual(new Uint8Array(await file.arrayBuffer()), data);
@@ -42,12 +46,12 @@ describe('saved and rendered production vector previews', () => {
     const bad = png(1); bad.writeUInt32BE(32768, 16);
     for (const bytes of [archive([['content/root.dat', Buffer.alloc(20), 0], ['previews/thumbnail.png', bad, 0]]),
       archive([['previews/thumbnail.png', png(1), 0]])]) {
-      assert.equal(await savedCdrPreview(new File([bytes], 'bad.cdr'), signal()), null);
+      assert.equal(await firstPreview(new File([bytes], 'bad.cdr'), signal()), null);
     }
     const wrongLocal = archive([['content/root.dat', Buffer.alloc(100), 0], ['previews/thumbnail.png', png(1), 0]]);
     const localName = Buffer.from(wrongLocal).indexOf('previews/thumbnail.png');
     wrongLocal[localName] ^= 1;
-    assert.equal(await savedCdrPreview(new File([wrongLocal], 'mismatch.cdr'), signal()), null);
+    assert.equal(await firstPreview(new File([wrongLocal], 'mismatch.cdr'), signal()), null);
   });
 
   it('fetches only the package directory and saved artwork across authenticated ranges', async () => withFetch(async () => {
@@ -60,9 +64,50 @@ describe('saved and rendered production vector previews', () => {
       transferred += result.byteLength;
       return new Response(result, { status: 206, headers: { 'Content-Length': String(result.length), 'Content-Range': `bytes ${start}-${end}/${bytes.length}` } });
     };
-    const blob = await savedCdrPreview('/api/files/id/download', signal());
+    const blob = await firstPreview('/api/files/id/download', signal());
     assert.ok(blob); assert.deepEqual(Buffer.from(await blob.arrayBuffer()), png(12));
     assert.ok(transferred < 70 * 1024, 'downloading the drawing body would exceed the budget');
+  }));
+
+  it('lists sparse saved pages, reads only the selected member and keeps the cover distinct', async () => {
+    const data = archive([['content/root.dat', Buffer.alloc(100), 0], ['previews/thumbnail.png', png(10), 0],
+      ['previews/page8.png', png(80), 8], ['previews/page3.png', png(30), 0], ['previews/page5001.png', png(1), 0]]);
+    const book = await openSavedCdrPages(new File([data], 'job.cdr'), signal());
+    assert.ok(book);
+    assert.deepEqual(book.pages, [3, 8]);
+    assert.equal(book.pageCount, null);
+    const cover = await book.thumbnail(1, signal());
+    assert.equal(cover?.cover, true);
+    assert.equal(await book.thumbnail(2, signal()), null);
+    const page = await book.thumbnail(8, signal());
+    assert.equal(page?.cover, false);
+    assert.deepEqual(Buffer.from(await page!.blob.arrayBuffer()), png(80));
+    await assert.rejects(book.thumbnail(3, AbortSignal.abort()), { name: 'AbortError' });
+  });
+
+  it('renders selected CDR pages from one original download and rejects invalid pages before conversion', async () => withFetch(async () => {
+    const input = archive([['content/root.dat', Buffer.alloc(32), 0], ['previews/page2.png', png(15), 0]]);
+    const render = createVectorRenderer('/api/files/proof/download', 'cdr');
+    let originals = 0;
+    const pages: string[] = [];
+    globalThis.fetch = async (url, init) => {
+      if (init?.method !== 'POST') {
+        originals++; assert.equal(init?.credentials, 'same-origin');
+        return new Response(input);
+      }
+      pages.push(new URL(String(url), 'https://oms.test').searchParams.get('page')!);
+      assert.deepEqual(new Uint8Array(await (init.body as Blob).arrayBuffer()), input);
+      return new Response('%PDF-1.7\\npage');
+    };
+    await assert.rejects(render(0, signal()), /page/);
+    await assert.rejects(render(2.5, signal()), /page/);
+    await assert.rejects(render(5001, signal()), /page/);
+    assert.equal(originals, 0);
+    await render(2, signal());
+    await assert.rejects(render(1, AbortSignal.abort()), { name: 'AbortError' });
+    await render(1, signal());
+    assert.deepEqual(pages, ['2', '1']);
+    assert.equal(originals, 1);
   }));
 
   it('rejects oversized range-ignoring origins, mismatched ranges and canceled previews', async () => withFetch(async () => {
@@ -71,7 +116,7 @@ describe('saved and rendered production vector previews', () => {
     globalThis.fetch = async () => new Response('RIFF', { status: 206, headers: { 'Content-Range': 'bytes 9-12/100' } });
     await assert.rejects(previewSlices('https://files.test/f.cdr', 1000, signal()), /source/);
     const aborted = AbortSignal.abort();
-    await assert.rejects(savedCdrPreview(new File([], 'x.cdr'), aborted), { name: 'AbortError' });
+    await assert.rejects(firstPreview(new File([], 'x.cdr'), aborted), { name: 'AbortError' });
   }));
 
   it('generates a first-page PDF through the existing converter only when requested', async () => withFetch(async () => {
@@ -83,12 +128,12 @@ describe('saved and rendered production vector previews', () => {
       assert.equal(await (init.body as Blob).text(), eps);
       posts++; return new Response('%PDF-1.7\nconverted');
     };
-    assert.equal(await (await renderVectorPreview(file, 'eps', signal())).text(), '%PDF-1.7\nconverted');
+    assert.equal(await (await createVectorRenderer(file, 'eps')(1, signal())).text(), '%PDF-1.7\nconverted');
     assert.equal(posts, 1); assert.equal(await file.text(), eps);
-    await assert.rejects(renderVectorPreview(new File(['<html>invalid</html>'], 'job.eps'), 'eps', signal()), /format/);
+    await assert.rejects(createVectorRenderer(new File(['<html>invalid</html>'], 'job.eps'), 'eps')(1, signal()), /format/);
     assert.equal(posts, 1);
     globalThis.fetch = async () => new Response(null, { status: 403 });
-    await assert.rejects(renderVectorPreview(file, 'eps', signal()), /vector-access/);
+    await assert.rejects(createVectorRenderer(file, 'eps')(1, signal()), /vector-access/);
     assert.equal(vectorPreviewError(new Error('cdr-converter-unavailable')), 'converter');
   }));
 });

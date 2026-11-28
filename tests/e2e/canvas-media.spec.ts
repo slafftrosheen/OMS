@@ -2,6 +2,7 @@ import { openCanvasAssistant, closeCanvasAssistant } from './canvas-assistant';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { CANVAS_VIDEO_BYTES } from '../ui/canvas-video-fixture';
 import { readFileSync } from 'node:fs';
+import { archive } from '../fixtures/preview-archive';
 
 const boardId = '152f8b54-b90a-438a-8427-71a96299b7b3';
 const assetId = 'a9796329-77f6-435b-8b89-3e4dabd137c7';
@@ -491,4 +492,34 @@ test('the PDF card and its full viewer share one live source', async ({page}) =>
     await page.keyboard.press('Escape');
     await expect(open).toBeFocused();
   }
+});
+
+test('a production CDR card switches saved pages before requesting a full render', async ({ page }) => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64');
+  const metadata = Buffer.from('<x xmlns="http://namespace.corel.com/cdr/metadata/1.0/fileinfo/"><NumPages>2</NumPages></x>');
+  const source = Buffer.from(archive([
+    ['content/root.dat', Buffer.alloc(32), 0], ['META-INF/metadata.xml', metadata, 8],
+    ['previews/page1.png', png, 8], ['previews/page2.png', png, 8]
+  ]));
+  await page.route('**/api/files?**', route => route.fulfill({ json: [], headers: { 'X-Total-Count': '0' } }));
+  await page.route('**/api/files/cdr-proof/download**', route => route.fulfill({ body: source }));
+  const converted: string[] = [];
+  await page.route('**/api/canvas/convert-vector?*', route => {
+    converted.push(new URL(route.request().url()).searchParams.get('page')!);
+    return route.fulfill({ status: 403 });
+  });
+  await page.goto('/order-canvas-bridge.html');
+  await expect(page.getByTestId('editor-mounts')).toHaveText('1', { timeout: 45000 });
+  await page.evaluate(() => (window as any).__orderCanvasBridge.focusFileCard('cdr-proof', 'Cut layout.cdr', 'application/vnd.corel-draw'));
+  await page.getByRole('button', {name: 'Open Cut layout.cdr', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Cut layout.cdr'});
+  await expect(dialog.getByText('Saved page preview · 1')).toBeVisible();
+  await dialog.getByRole('button', {name: 'Next page', exact: true}).click();
+  await expect(dialog.getByText('Saved page preview · 2')).toBeVisible();
+  await expect(dialog.getByRole('button', {name: 'Next page', exact: true})).toBeDisabled();
+  expect(converted).toEqual([]);
+  await dialog.getByRole('button', {name: 'Render page'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('Server rendering');
+  expect(converted).toEqual(['2']);
+  await expect(dialog.getByRole('img', {name: 'Cut layout.cdr'})).toBeVisible();
 });

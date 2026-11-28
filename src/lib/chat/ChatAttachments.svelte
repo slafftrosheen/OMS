@@ -2,6 +2,8 @@
   import { locale } from 'svelte-i18n';
   import { modalDialog } from '$lib/ui/modal-dialog';
   import FilePreview from '$lib/files/FilePreview.svelte';
+  import AttachmentNavigation from '$lib/files/AttachmentNavigation.svelte';
+  import type { AttachmentDirection } from '$lib/files/attachment-navigation';
   import { filePreviewKind } from '$lib/files/file-preview';
   import { conversationCopy } from './conversation-copy';
   import Icon from '$lib/ui/Icon.svelte';
@@ -24,8 +26,16 @@
     const attachment: Attachment = { id: `legacy:${index}`, kind: 'file', fileName, fileType: '', fileSize: 0, url: item };
     return [{ key: `legacy:${index}:${item}`, attachment }];
   }));
-  let selected = $derived(opened?.context === contextKey ? items.find(item => item.key === opened?.key)?.attachment : null);
+  const previews = $derived(opened?.context === contextKey ? items.filter(({ attachment }) =>
+    attachment.kind !== 'voice' && fileURL(attachment.url) && filePreviewKind(attachment.fileName, attachment.fileType) !== 'other'
+  ) : []);
+  const previewIndex = $derived(previews.findIndex(item => item.key === opened?.key));
+  const selected = $derived(previews[previewIndex]?.attachment);
   let previewURL = $derived(fileURL(selected?.url ?? null));
+  function movePreview(direction: AttachmentDirection) {
+    const sibling = previews[previewIndex + direction];
+    if (sibling && previewIndex >= 0) opened = { key: sibling.key, context: contextKey };
+  }
   function fileURL(value: string | null): string | null {
     if (!value) return null;
     try { return ['http:', 'https:'].includes(new URL(value, 'https://local.invalid').protocol) ? value : null; }
@@ -85,6 +95,10 @@
       <button type="button" onclick={() => opened = null}>{copy.close}</button>
     </header>
     <div class="file-content"><FilePreview src={previewURL} name={selected.fileName} mime={selected.fileType} /></div>
+    {#if previews.length > 1}
+      <footer><AttachmentNavigation previous={previewIndex > 0} next={previewIndex + 1 < previews.length}
+        position={previewIndex + 1} total={previews.length} name={selected.fileName} move={movePreview} /></footer>
+    {/if}
   </dialog>
 {/if}
 
@@ -98,6 +112,7 @@
   .file-dialog header { display: flex; gap: var(--space-sm); align-items: center; margin-bottom: var(--space-sm); }
   .file-dialog strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .file-content { min-width: 0; }
+  .file-dialog footer { margin-top: var(--space-sm); }
   .add-file { display: flex; align-items: center; gap: var(--space-xs); margin-top: var(--space-xxs); }
   .attach-button { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; border: 0; background: transparent; color: inherit; cursor: pointer; }
   .add-file small { overflow-wrap: anywhere; }

@@ -12,6 +12,8 @@
   import { t, locale } from 'svelte-i18n';
   import { base } from '$app/paths';
   import FilePreviewDialog from '$lib/files/FilePreviewDialog.svelte';
+  import AttachmentNavigation from '$lib/files/AttachmentNavigation.svelte';
+  import { adjacentAttachment, nextPagedAttachment, type AttachmentDirection } from '$lib/files/attachment-navigation';
   import { filePreviewKind } from '$lib/files/file-preview';
   import { ORDER_FILE_ACCEPT, orderFileProblem } from './file-limits';
   import { filePreviewCopy } from './file-preview-copy';
@@ -50,6 +52,14 @@
   let mounted = false;
   let listRequest: AbortController | undefined;
   let previewFile = $state<OrderFile | null>(null);
+  let reviewVersion = 0;
+  let reviewBusy = $state(false);
+  let reviewFailed = $state(false);
+  const supportsPreview = (file: OrderFile) => filePreviewKind(file.originalName, file.mimeType) !== 'other';
+  const previewIndex = $derived(previewFile ? files.findIndex(file => file.id === previewFile?.id) : -1);
+  const previous = $derived(adjacentAttachment(files, previewIndex, -1, supportsPreview));
+  const next = $derived(adjacentAttachment(files, previewIndex, 1, supportsPreview));
+  const moreFiles = $derived(totalCount !== null && files.length < totalCount);
   const copy = $derived(filePreviewCopy($locale));
   const downloadUrl = (id: string) => `${base}/api/files/${encodeURIComponent(id)}/download`;
   // This is the previous-order marker; the effect below handles later changes.
@@ -82,6 +92,11 @@
 
   async function loadFiles(reset = true) {
     if (!reset && (loading || uploading || deletingId)) return;
+    if (reset) {
+      reviewVersion++;
+      reviewBusy = false;
+      reviewFailed = false;
+    }
     const id = orderId, version = ++requestVersion;
     listRequest?.abort();
     const request = listRequest = new AbortController();
@@ -97,12 +112,43 @@
         throw new Error('The attachment order changed; refresh before loading more');
       files = reset ? result.files : [...files, ...result.files];
       totalCount = result.total;
+      if (reset && previewFile) previewFile = files.find(file => file.id === previewFile?.id) ?? null;
       fileError = '';
+      return result.files;
     } catch (err) {
       if (version === requestVersion && id === orderId)
         fileError = err instanceof Error ? err.message : $t('orderFiles.loadError');
     } finally {
       if (version === requestVersion) loading = false;
+    }
+  }
+
+  function closePreview() {
+    reviewVersion++;
+    reviewBusy = false;
+    reviewFailed = false;
+    previewFile = null;
+  }
+
+  async function movePreview(direction: AttachmentDirection) {
+    if (!previewFile || previewIndex < 0 || reviewBusy || loading || uploading || deletingId) return;
+    reviewFailed = false;
+    const target = direction === -1 ? previous : next;
+    if (target) { previewFile = target; return; }
+    if (direction === -1 || !moreFiles) return;
+
+    const version = ++reviewVersion;
+    const id = orderId;
+    const active = () => mounted && id === orderId && version === reviewVersion;
+    reviewBusy = true;
+    try {
+      const following = await nextPagedAttachment(() => loadFiles(false), () => moreFiles, supportsPreview, active);
+      if (active()) {
+        if (following) previewFile = following;
+        else reviewFailed = !!fileError;
+      }
+    } finally {
+      if (active()) reviewBusy = false;
     }
   }
 
@@ -216,7 +262,7 @@
     if (orderId !== lastOrderId) {
       lastOrderId = orderId;
       requestVersion++;
-      previewFile = null;
+      closePreview();
       files = [];
       totalCount = null;
       void loadFiles();
@@ -291,7 +337,7 @@
           </div>
           <div class="file-info">
             {#if kind !== 'other'}
-              <button class="file-name preview-link" type="button" onclick={() => previewFile = file}
+              <button class="file-name preview-link" type="button" aria-haspopup="dialog" onclick={() => previewFile = file}
                 title={$t('common.preview')} aria-label={`${$t('common.preview')} · ${file.originalName}`}>{file.originalName}</button>
             {:else}
               <span class="file-name" title={file.originalName}>{file.originalName}</span>
@@ -329,7 +375,15 @@
 
 {#if previewFile}
   <FilePreviewDialog src={`${downloadUrl(previewFile.id)}?inline=true`} name={previewFile.originalName}
-    mime={previewFile.mimeType} downloadUrl={downloadUrl(previewFile.id)} onClose={() => previewFile = null} />
+    mime={previewFile.mimeType} downloadUrl={downloadUrl(previewFile.id)} onClose={closePreview}>
+    {#snippet navigation()}
+      {#if previewFile && previewIndex >= 0 && (totalCount ?? files.length) > 1}
+        <AttachmentNavigation previous={!!previous} next={!!next || moreFiles} move={movePreview}
+          position={previewIndex + 1} total={totalCount ?? files.length} name={previewFile.originalName}
+          busy={reviewBusy || loading || uploading || !!deletingId} failed={reviewFailed} />
+      {/if}
+    {/snippet}
+  </FilePreviewDialog>
 {/if}
 
 <style>

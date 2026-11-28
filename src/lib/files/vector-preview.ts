@@ -1,30 +1,37 @@
 import { readVectorDrawingFile } from '../components/canvas/cad-vector-import-client';
 import { VECTOR_CONVERSION_LIMIT } from '../components/canvas/cad-vector-file';
-import { readCdrThumbnail } from '../components/canvas/cad-cdr-file';
+import { MAX_CDR_PAGE, openCdrPages } from '../components/canvas/cad-cdr-file';
 import { previewSlices, readPreviewBlob } from './preview-source';
 
-export async function savedCdrPreview(source: File | string, signal: AbortSignal) {
-  const slices = await previewSlices(source, VECTOR_CONVERSION_LIMIT, signal);
-  return readCdrThumbnail(slices, signal);
+export async function openSavedCdrPages(source: File | string, signal: AbortSignal) {
+  return openCdrPages(await previewSlices(source, VECTOR_CONVERSION_LIMIT, signal), signal);
 }
 
-/** Invoked only by the user's Render first page button. The canvas converter
- * verifies the file signature and returns the requested artwork as a PDF. */
-export async function renderVectorPreview(source: File | string, kind: 'eps' | 'cdr', signal: AbortSignal) {
-  const original = await readPreviewBlob(source, VECTOR_CONVERSION_LIMIT, signal);
-  const checked = new File([original], 'preview.' + kind, { type: kind === 'eps' ? 'application/postscript' : 'application/vnd.corel-draw' });
-  const { bytes } = await readVectorDrawingFile(checked, 1, false, signal);
-  signal.throwIfAborted();
-  return new Blob([bytes], { type: 'application/pdf' });
+/** Each viewer retains its bounded original only after an explicit render.
+ * Switching pages then needs one conversion request and no second source GET. */
+export function createVectorRenderer(source: File | string, kind: 'eps' | 'cdr') {
+  let original: File | undefined;
+  return async (page: number, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    if (!Number.isInteger(page) || page < 1 || page > (kind === 'cdr' ? MAX_CDR_PAGE : 1)) throw new Error('page');
+    if (!original) {
+      const blob = await readPreviewBlob(source, VECTOR_CONVERSION_LIMIT, signal);
+      signal.throwIfAborted();
+      original = new File([blob], 'preview.' + kind, { type: kind === 'eps' ? 'application/postscript' : 'application/vnd.corel-draw' });
+    }
+    const { bytes } = await readVectorDrawingFile(original, page, false, signal);
+    signal.throwIfAborted();
+    return new Blob([bytes], { type: 'application/pdf' });
+  };
 }
 
 const copy = {
-  en: { saved: 'Saved CorelDRAW thumbnail', page: 'Rendered first page', render: 'Render first page', rendering: 'Rendering first page…', server: 'Render on the OMS server to view the artwork.', original: 'Download original',
-    access: 'Server rendering is available to R&D, Boss and Head of Production.', converter: 'The drawing converter is unavailable on this server.', busy: 'The converter is busy. Try again shortly.', limit: 'This drawing exceeds the preview size limit.', failed: 'The first page could not be rendered.' },
-  lv: { saved: 'Saglabātais CorelDRAW sīktēls', page: 'Atveidotā pirmā lapa', render: 'Atveidot pirmo lapu', rendering: 'Atveido pirmo lapu…', server: 'Lai apskatītu zīmējumu, atveidojiet to OMS serverī.', original: 'Lejupielādēt oriģinālu',
-    access: 'Atveide serverī ir pieejama R&D, vadītājam un ražošanas vadītājam.', converter: 'Šajā serverī zīmējumu pārveidotājs nav pieejams.', busy: 'Pārveidotājs ir aizņemts. Mēģiniet vēlreiz pēc brīža.', limit: 'Zīmējums pārsniedz priekšskatījuma izmēra ierobežojumu.', failed: 'Neizdevās atveidot pirmo lapu.' },
-  ru: { saved: 'Сохранённая миниатюра CorelDRAW', page: 'Первая страница чертежа', render: 'Показать первую страницу', rendering: 'Подготовка первой страницы…', server: 'Для просмотра чертежа запустите обработку на сервере OMS.', original: 'Скачать оригинал',
-    access: 'Обработка на сервере доступна R&D, руководителю и начальнику производства.', converter: 'На этом сервере конвертер чертежей недоступен.', busy: 'Конвертер занят. Повторите попытку чуть позже.', limit: 'Чертёж превышает допустимый размер для просмотра.', failed: 'Не удалось отобразить первую страницу.' }
+  en: { saved: 'Saved page preview', cover: 'Saved document thumbnail', page: 'Source page', of: 'of', previous: 'Previous page', next: 'Next page', render: 'Render page', rendering: 'Rendering…', rendered: 'Rendered page', unavailable: 'No saved preview for this page.', original: 'Download original',
+    access: 'Server rendering is available to R&D, Boss and Head of Production.', converter: 'The drawing converter is unavailable on this server.', busy: 'The converter is busy. Try again shortly.', limit: 'This drawing exceeds the preview size limit.', failed: 'This page could not be rendered.' },
+  lv: { saved: 'Saglabātais lapas priekšskatījums', cover: 'Saglabātais dokumenta sīktēls', page: 'Avota lapa', of: 'no', previous: 'Iepriekšējā lapa', next: 'Nākamā lapa', render: 'Atveidot lapu', rendering: 'Atveido…', rendered: 'Atveidotā lapa', unavailable: 'Šai lapai nav saglabāta priekšskatījuma.', original: 'Lejupielādēt oriģinālu',
+    access: 'Atveide serverī ir pieejama R&D, vadītājam un ražošanas vadītājam.', converter: 'Šajā serverī zīmējumu pārveidotājs nav pieejams.', busy: 'Pārveidotājs ir aizņemts. Mēģiniet vēlreiz pēc brīža.', limit: 'Zīmējums pārsniedz priekšskatījuma izmēra ierobežojumu.', failed: 'Neizdevās atveidot šo lapu.' },
+  ru: { saved: 'Сохранённый просмотр страницы', cover: 'Сохранённая миниатюра документа', page: 'Страница чертежа', of: 'из', previous: 'Предыдущая страница', next: 'Следующая страница', render: 'Отобразить страницу', rendering: 'Обработка…', rendered: 'Отображена страница', unavailable: 'Для этой страницы нет сохранённой миниатюры.', original: 'Скачать оригинал',
+    access: 'Обработка на сервере доступна R&D, руководителю и начальнику производства.', converter: 'На этом сервере конвертер чертежей недоступен.', busy: 'Конвертер занят. Повторите попытку чуть позже.', limit: 'Чертёж превышает допустимый размер для просмотра.', failed: 'Не удалось отобразить эту страницу.' }
 };
 export function vectorPreviewCopy(locale?: string | null) {
   const language = locale?.split('-')[0];
