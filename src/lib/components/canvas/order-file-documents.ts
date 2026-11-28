@@ -1,3 +1,4 @@
+import {orderDocumentFileKind} from './canvas-document-file';
 import {placeProductionDocument} from './production-layout';
 import {Box,createShapeId,pointInPolygon,type Editor} from '@tldraw/tldraw';
 import {frameFilePocket, PRODUCTION_FILE_POCKETS, type CanvasOrderAttachment, type ProductionFilePocket} from '$lib/order/file-pockets';
@@ -35,7 +36,7 @@ export function addOrderFileDocument(editor: Editor, file: Omit<CanvasOrderAttac
   const local = frame ? editor.getPointInShapeSpace(frame, position) : position;
   const settings=frame?null:readCadSettings(editor);
   const scale=frame?readOrderCanvasScale(frame):settings?defaultOrderCanvasScale(settings):1;
-  const kind = file.mimeType === 'application/pdf' ? 'pdf' : file.mimeType.startsWith('image/') && !/dxf/i.test(file.mimeType) ? 'image' : 'file';
+  const kind = orderDocumentFileKind(file.originalName, file.mimeType);
   return placeProductionDocument(editor,{ id: createShapeId(), type: 'document',
     parentId: frame?.id ?? editor.getCurrentPageId(), x: local.x, y: frame ? Math.max(180*scale, local.y) : local.y,
     meta: {omsFilePocket: target,omsAutoArrange:!!frame,[ORDER_CANVAS_SCALE_META_KEY]:scale},

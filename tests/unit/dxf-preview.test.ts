@@ -1,7 +1,10 @@
-import {describe,it,vi} from 'vitest';
+import {describe,it} from 'vitest';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {loadDxfPreview,DXF_PREVIEW_MAX_BYTES,isDxfFile} from '../../src/lib/order/dxf-preview';
+import {readCadDxf} from '../../src/lib/components/canvas/cad-import';
+import {cadMmPerPixel,DEFAULT_CAD_SETTINGS} from '../../src/lib/components/canvas/cad-settings';
+import {CAD_HAIRLINE_FALLBACK_MM} from '../../src/lib/components/canvas/cad-paint';
 import {filePocket,frameFilePocket} from '../../src/lib/order/file-pockets';
 describe('DXF attachment previews',()=>{
  it('renders the reference geometry without needing an editable canvas',async()=>{
@@ -31,19 +34,48 @@ describe('DXF attachment previews',()=>{
     ['#ff0000','none','evenodd',2],['#ff0000','none','evenodd',1]
   ]);
  });
+ it('resolves DXF lineweights independently of block scale, drawing units and projection',async()=>{
+  const line=(layer:string,weight:number,y:number)=>[0,'LINE',8,layer,370,weight,10,0,20,y,11,6,21,y];
+  const source=[0,'SECTION',2,'HEADER',9,'$INSUNITS',70,1,0,'ENDSEC',
+    0,'SECTION',2,'TABLES',0,'LAYER',2,'Outline',62,7,370,80,0,'ENDSEC',
+    0,'SECTION',2,'BLOCKS',0,'BLOCK',2,'edge',10,0,20,0,
+    ...line('0',-2,0),...line('Outline',-1,1),...line('0',0,2),0,'ENDBLK',
+    0,'BLOCK',2,'nested',10,0,20,0,0,'INSERT',2,'edge',370,-2,41,4,42,4,0,'ENDBLK',0,'ENDSEC',
+    0,'SECTION',2,'ENTITIES',0,'INSERT',8,'Outline',2,'nested',370,211,41,2,42,2,
+    ...line('Outline',-3,3),...line('Outline',-2,4),0,'CIRCLE',8,'Outline',370,53,40,1,0,'ENDSEC',0,'EOF'].join('\n');
+  const settings={...DEFAULT_CAD_SETTINGS,scale:4};
+  for(const projection of ['strict','xy'] as const){
+    const drawing=readCadDxf(settings,source,{keepCoordinates:true,projection});
+    assert.deepEqual(drawing.omitted,[]);
+    const paint=drawing.shapes.map(shape=>shape.meta?.omsVectorPaint);
+    assert.deepEqual(paint.map(p=>Number((p.strokeWidth*cadMmPerPixel(settings)).toFixed(4))),[2.11,.8,CAD_HAIRLINE_FALLBACK_MM,.25,.25,.53]);
+    assert.deepEqual(paint.map(p=>p.hairline===true),[false,false,true,false,false,false]);
+  }
+  const preview=await loadDxfPreview(new File([source],'lineweights.dxf'),new AbortController().signal);
+  assert.deepEqual(preview.omitted,[]);
+  assert.deepEqual(preview.paths.map(p=>Number((p.strokeWidth*cadMmPerPixel(DEFAULT_CAD_SETTINGS)).toFixed(3))),[2.11,.8,0,.25,.53]);
+  assert.equal(preview.paths[3].d.match(/M/g)?.length,2);
+ });
+ it('fits the physical outline of short, heavy entities in the attachment viewport',async()=>{
+  const source=[0,'SECTION',2,'ENTITIES',0,'LINE',370,211,10,0,20,0,11,.1,21,0,0,'ENDSEC',0,'EOF'].join('\n');
+  const preview=await loadDxfPreview(new File([source],'thick.dxf'),new AbortController().signal);
+  const [x,y,w,h]=preview.viewBox, radius=preview.paths[0].strokeWidth/2;
+  assert.ok(x<=-radius && y<=-radius && w+x>=radius && h+y>=radius);
+ });
  it('shows text-only DXFs with the bundled fallback font, including glyph counters',async()=>{
   const source=[0,'SECTION',2,'ENTITIES',0,'TEXT',10,3,20,4,40,10,1,'O',0,'ENDSEC',0,'EOF'].join('\r\n');
-  const fetchFont=vi.spyOn(globalThis,'fetch').mockImplementation(async(url)=>{
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async(url)=>{
     assert.equal(String(url),'/tldraw/2.4.6/fonts/IBMPlexSans-Medium.woff2');
     return new Response(new Uint8Array(readFileSync('static'+String(url))));
-  });
+  };
   try {
     const preview=await loadDxfPreview(new File([source],'label.dxf'),new AbortController().signal);
     assert.equal(preview.substitutedFont,true);
     assert.deepEqual(preview.omitted,[]);
     assert.equal(preview.paths[0].fillRule,'nonzero');
     assert.equal(preview.paths[0].d.match(/M/g)?.length,2);
-  } finally { fetchFont.mockRestore(); }
+  } finally { globalThis.fetch=originalFetch; }
  });
  it('rejects oversized and aborted reads before starting DXF parsing',async()=>{
   const controller=new AbortController();controller.abort();

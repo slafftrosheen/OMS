@@ -79,7 +79,9 @@ function svgViewBox(element: Element) {
 function mapViewport(element: Element, width: number, height: number, box: number[] | null) {
   if (width > 1e6 || height > 1e6) throw new Error('limit');
   const viewport = { width, height, userViewport: { width: box?.[2] ?? width, height: box?.[3] ?? height } };
-  if (!box) return { ...viewport, matrix: SVG_IDENTITY };
+  // A zero-area viewport does not paint. Its descendants still participate in
+  // the parent object box, in unscaled user coordinates.
+  if (!box || !width || !height) return { ...viewport, matrix: SVG_IDENTITY };
   const [x, y, w, h] = box;
   const sx = width / w, sy = height / h;
   const aspect = (element.getAttribute('preserveAspectRatio') ?? 'xMidYMid meet').trim();
@@ -117,7 +119,6 @@ export function svgNestedViewport(element: Element, parent: SvgViewportSize, att
   };
   const width = size('width'), height = size('height');
   if (width < 0 || height < 0) throw new Error('svg-format');
-  if (!width || !height) return null;
   const mapping = mapViewport(element, width, height, svgViewBox(element));
   return { ...mapping, x: svgRelativeLength(attr('x') ?? '0', parent.width), y: svgRelativeLength(attr('y') ?? '0', parent.height) };
 }

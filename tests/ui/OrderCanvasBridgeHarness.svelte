@@ -57,6 +57,11 @@
       focusPocket:(pocket:string)=>{const shape=editor.getCurrentPageShapes().find((s:any)=>s.meta?.omsFilePocket===pocket && s.type==='frame');editor.select(shape.id);editor.zoomToSelection();},
       focusDetails:()=>{const shape=editor.getCurrentPageShapes().find((s:any)=>s.type==='order-details');editor.select(shape.id);editor.zoomToSelection();},
       focusProfile:()=>{const shape=editor.getCurrentPageShapes().find((s:any)=>s.type==='profile-7st');editor.select(shape.id);editor.zoomToSelection();},
+      focusFileCard: () => {
+        editor.createShape({ id: 'shape:shop-notes', type: 'document', x: 900, y: 120,
+          props: { kind: 'file', title: 'Shop notes.txt', url: '/api/files/shop-notes', mime: 'application/octet-stream', fileId: 'shop-notes' } });
+        editor.select('shape:shop-notes'); editor.zoomToSelection();
+      },
       annotate: () => {
         initialIds = editor.getCurrentPageShapes().map((shape: any) => shape.id);
         editor.createShape({ id: 'shape:fixture-note', type: 'geo', x: 900, y: 40, props: { text: 'Keep annotation' } });

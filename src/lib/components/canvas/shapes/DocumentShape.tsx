@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useContext, useState } from 'react';
 import { base } from '$app/paths';
 import { useToolkitText } from '../use-toolkit-text';
 import { PdfPreview } from './PdfPreview';
 import {DxfDocumentPreview} from './DxfDocumentPreview';
-import {isDxfFile} from '$lib/order/dxf-preview';
+import { filePreviewKind, filePreviewUrl } from '$lib/files/file-preview';
+import { CanvasCardPreviewContext, canvasCardPreviewFile } from '../canvas-document-file';
 import { BaseBoxShapeUtil, HTMLContainer, useValue, type TLBaseShape } from '@tldraw/tldraw';
-import { canvasLinkDescriptor, normalizeCanvasMediaUrl, safeCanvasDocumentUrl } from '../toolkit-media-url';
+import { canvasLinkDescriptor, normalizeCanvasMediaUrl } from '../toolkit-media-url';
 import { readOrderCanvasScale } from '$lib/order/canvas-layout-scale';
 
 export type DocumentShape = TLBaseShape<'document', {
@@ -57,8 +58,16 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
 
     override component(shape: DocumentShape) {
         const tn = useToolkitText();
-        const { w, h, title, content, status, url: savedUrl, kind, mime } = shape.props;
-        const url = savedUrl && (safeCanvasDocumentUrl(savedUrl, base) ?? savedUrl);
+        const { w, h, title, content, status, url: savedUrl, kind: storedKind, fileId, mime } = shape.props;
+        const previews = useContext(CanvasCardPreviewContext);
+        const draft = fileId ? previews?.drafts.get(fileId) : undefined;
+        const file = canvasCardPreviewFile(shape.props, base, draft);
+        const format = filePreviewKind(draft?.originalName ?? title, draft?.mimeType || mime);
+        const editable = storedKind === 'note' || (!storedKind && !savedUrl);
+        const linkCard = storedKind === 'link' || storedKind === 'embed';
+        const kind = editable || linkCard || format === 'other' ? storedKind : format;
+        const url = file?.src || savedUrl;
+        const download = file?.downloadUrl || filePreviewUrl(savedUrl || '', true);
         const readonly = useValue('document editing permission', () =>
             this.editor.getInstanceState().isReadonly || this.editor.isShapeOrAncestorLocked(shape), [this.editor, shape]);
         // File cards share the order template's physical scale. Their controls
@@ -69,17 +78,16 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
             if (!this.editor.getInstanceState().isReadonly && !this.editor.isShapeOrAncestorLocked(shape))
                 this.editor.updateShape<DocumentShape>({ id: shape.id, type: 'document', props });
         };
-        const editable = !kind || kind === 'note';
 
         const renderBody = () => {
-            if (url && isDxfFile(title,mime)) {
+            if (kind === 'dxf' && url) {
                 return <div data-drawing-native-wheel style={{flex:1,minHeight:0,display:'flex',flexDirection:'column'}} onPointerDown={stop} onKeyDown={stop} onWheel={stop}>
                     <DxfDocumentPreview url={url} title={title}/>
-                    <a href={url} download={title} onClick={stop} style={{...linkStyle,padding:10}}>{tn('download')} {title}</a>
+                    {download && <a href={download} download={title} onClick={stop} style={{...linkStyle,padding:10}}>{tn('download')} {title}</a>}
                 </div>;
             }
             if ((kind === 'video' || kind === 'audio') && url) {
-                const source = safeCanvasDocumentUrl(savedUrl, base);
+                const source = file?.src;
                 if (!source) return <p style={{ padding: 14 }}>{tn('mediaUnavailable')}</p>;
                 return <div onPointerDown={stop} onKeyDown={stop} onDoubleClick={stop}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1,
@@ -110,14 +118,14 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
                 return <PdfPreview key={url} url={url} page={shape.props.pdfPage || 1} width={w / layoutScale}
                     onPageChange={readonly ? undefined : page => edit({ pdfPage: page })} />;
             }
-            if (kind === 'file' && url) {
+            if (!editable && url) {
                 return (
                     <div style={{ flex: 1, padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: 8 }}>
-                        <div style={{ fontSize: 36 }}>📎</div>
-                        <a href={url} target="_blank" rel="noopener noreferrer" style={linkStyle} onClick={stop}>
-                            {tn('download')} {title} ↗
-                        </a>
-                        <span style={{ fontSize: 11, color: 'var(--text-muted, #888)' }}>{mime || 'file'}</span>
+                        <strong style={{ fontSize: 18 }}>{title.match(/\.([a-z\d]{1,8})$/i)?.[1].toUpperCase() || mime}</strong>
+                        {download && <a href={download} download={title} target="_blank" rel="noopener noreferrer" style={linkStyle}
+                            onPointerDown={stop} onKeyDown={stop} onDoubleClick={stop} onClick={stop}>
+                            {tn('download')} {title}
+                        </a>}
                     </div>
                 );
             }
@@ -168,6 +176,11 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
                             border: 0, background: 'transparent', color: 'inherit' }}
                     /> : <strong style={{ fontSize: 12, textOverflow: 'ellipsis',
                         overflow: 'hidden', whiteSpace: 'nowrap', flex: 1 }}>{title}</strong>}
+                    {file && previews && format !== 'other' && !editable && !linkCard &&
+                        <button type="button" aria-haspopup="dialog" aria-label={tn('open') + ' ' + title}
+                            onPointerDown={stop} onKeyDown={stop} onDoubleClick={stop}
+                            onClick={event => { stop(event); previews.open({ title, url: savedUrl, mime, fileId }); }}
+                            style={{ fontSize: 11, padding: '3px 6px' }}>{tn('open')}</button>}
                     {kind === 'image' && url && <>
                         <button type="button" disabled={readonly} title={tn('imageCrop')} aria-label={tn('imageFit')}
                             onPointerDown={stop} onKeyDown={stop}

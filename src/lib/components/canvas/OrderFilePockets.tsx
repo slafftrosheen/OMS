@@ -1,10 +1,11 @@
-import React, {createContext, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import React, {createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {HTMLContainer, useEditor, useValue, type Editor, type TLFrameShape} from '@tldraw/tldraw';
 import {locale} from 'svelte-i18n';
 import {get} from 'svelte/store';
 import {mount, unmount} from 'svelte';
 import FilePreviewDialog from '$lib/files/FilePreviewDialog.svelte';
 import {filePreviewKind} from '$lib/files/file-preview';
+import {CanvasCardPreviewContext, canvasCardPreviewFile, type CanvasCardFile, type CanvasPreviewFile} from './canvas-document-file';
 import {ORDER_FILE_ACCEPT} from '$lib/order/file-limits';
 import {base} from '$app/paths';
 import {fetchAllOrderFiles, watchOrderFilesChanged} from '$lib/order/order-files-client';
@@ -21,28 +22,37 @@ type PocketFile = {id:string; originalName:string; mimeType?:string; file_type?:
 const Context = createContext<{enabled:boolean;local:boolean;files:PocketFile[];loading:boolean;failed:boolean;refresh:()=>void;preview:(id:string)=>void}>({enabled:false,local:false,files:[],loading:false,failed:false,refresh:()=>{},preview:()=>{}});
 const downloadUrl = (file:PocketFile, local:boolean) => local ? file.url : `${base}/api/files/${encodeURIComponent(file.id)}/download`;
 
-function PocketPreview({file,local,close}:{file:PocketFile;local:boolean;close:()=>void}) {
-  const host=useRef<HTMLDivElement>(null);
-  const original=downloadUrl(file,local);
-  useEffect(()=>{
-    const target=host.current;
-    if(!target || !original)return;
-    const dialog=mount(FilePreviewDialog,{target,props:{name:file.originalName,mime:file.mimeType,
-      file:local?file.file:undefined,src:local?original:original+'?inline=true',downloadUrl:original,onClose:close}});
-    return ()=>{void unmount(dialog);};
-  },[file.originalName,file.mimeType,file.file,original,local,close]);
+function PocketPreview({ preview, close }: { preview: CanvasPreviewFile; close: () => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const { src, name, mime, file, downloadUrl } = preview;
+  useEffect(() => {
+    if (!host.current) return;
+    const dialog = mount(FilePreviewDialog, { target: host.current, props: { src, name, mime, file, downloadUrl, onClose: close } });
+    return () => { void unmount(dialog); };
+  }, [src, name, mime, file, downloadUrl, close]);
   return <div ref={host}/>;
 }
 
-export function OrderFilePocketsProvider({orderId,local,attachments=[],children}:{orderId?:string;local:boolean;attachments?:CanvasOrderAttachment[];children:ReactNode}) {
+const noAttachments: CanvasOrderAttachment[] = [];
+export function OrderFilePocketsProvider({orderId,local,attachments=noAttachments,children}:{orderId?:string;local:boolean;attachments?:CanvasOrderAttachment[];children:ReactNode}) {
   const [files,setFiles]=useState<PocketFile[]>([]),[loading,setLoading]=useState(false),[failed,setFailed]=useState(false),[retry,setRetry]=useState(0);
-  const [previewId,setPreviewId]=useState<string|null>(null);
-  const close=useCallback(()=>setPreviewId(null),[]);
-  const available=local?attachments:files;
-  const selected=available.find(file=>file.id===previewId);
-  useEffect(()=>{
-    if(previewId && !loading && !selected)setPreviewId(null);
-  },[previewId,loading,selected]);
+  const [requested, setRequested] = useState<string | CanvasCardFile | null>(null);
+  const close = useCallback(() => setRequested(null), []);
+  const liveDrafts = local ? attachments : noAttachments;
+  const cardContext = useMemo(() => ({
+    open: setRequested,
+    drafts: new Map(liveDrafts.map(file => [file.id, file] as const))
+  }), [liveDrafts]);
+  const available = local ? attachments : files;
+  const id = typeof requested === 'string' ? requested : requested?.fileId;
+  const selected = id ? available.find(file => file.id === id) : undefined;
+  const card = typeof requested === 'string' ? selected && {
+    title: selected.originalName, mime: selected.mimeType, url: downloadUrl(selected, local)
+  } : requested;
+  const preview = card ? canvasCardPreviewFile(card, base, local ? selected : undefined) : null;
+  useEffect(() => {
+    if (typeof requested === 'string' && !loading && !selected) close();
+  }, [requested, loading, selected, close]);
   useEffect(()=>{
     if(!orderId || local){setFiles([]);setLoading(false);setFailed(false);return;}
     const controller=new AbortController();let active=true;
@@ -53,9 +63,9 @@ export function OrderFilePocketsProvider({orderId,local,attachments=[],children}
     const unwatch=watchOrderFilesChanged(id=>{if(id===orderId)setRetry(value=>value+1);});
     return ()=>{active=false;controller.abort();unwatch();};
   },[orderId,local,retry]);
-  return <Context.Provider value={{enabled:!!orderId,local,files:available,loading,failed,refresh:()=>setRetry(value=>value+1),preview:setPreviewId}}>
-    {children}
-    {selected&&<PocketPreview file={selected} local={local} close={close}/>}
+  return <Context.Provider value={{enabled:!!orderId,local,files:available,loading,failed,refresh:()=>setRetry(value=>value+1),preview:setRequested}}>
+    <CanvasCardPreviewContext.Provider value={cardContext}>{children}</CanvasCardPreviewContext.Provider>
+    {preview && <PocketPreview preview={preview} close={close}/>}
   </Context.Provider>;
 }
 const subscribe=(notify:()=>void)=>locale.subscribe(()=>notify());

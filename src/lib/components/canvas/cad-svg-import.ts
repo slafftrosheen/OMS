@@ -193,29 +193,36 @@ export function readVectorSvg(source: string) {
   function groupBounds(owner: Element, viewport: SvgViewportSize, transform: VectorMatrix, scope: Element): Bounds | null {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const references = new Set<Element>();
-    function measure(child: Element, parent: VectorMatrix, depth: number, scope: Element): boolean {
+    function measureUse(element: Element, attr: ReturnType<typeof styleReader>, m: VectorMatrix, size: SvgViewportSize, depth: number): boolean {
+      const target = localTarget(svgLocalFragment(svgHref(element)));
+      if (!target || !supportedGraphics(target.localName) || references.has(target) || target.contains(element)) return false;
+      references.add(target);
+      try {
+        return measure(target, m, size, depth + 1, target, { width: attr('width'), height: attr('height') });
+      } finally { references.delete(target); }
+    }
+    function measure(child: Element, parent: VectorMatrix, size: SvgViewportSize, depth: number, scope: Element, instance?: InstanceSize): boolean {
       if (++visited > MAX_EXPANDED_ELEMENTS || depth > 64) throw new Error('limit');
       const tag = child.localName;
-      if (passive.has(tag) || tag === 'style' || tag === 'symbol') return true;
+      if (passive.has(tag) || tag === 'style' || tag === 'symbol' && !instance) return true;
       countAttributes(child);
       const attr = styleReader(child, scope);
-      if (attr('display') === 'none') return true;
+      if (tag !== 'symbol' && attr('display') === 'none') return true;
       if (child.namespaceURI !== root.namespaceURI) return false;
-      const m = multiplyMatrix(parent, svgTransform(attr('transform') ?? null));
-      if (tag === 'g') {
-        for (const member of child.children) if (!measure(member, m, depth + 1, scope)) return false;
+      let m = multiplyMatrix(parent, svgTransform(attr('transform') ?? null));
+      if (tag === 'use') return measureUse(child, attr, multiplyMatrix(m, useTranslation(attr, size)), size, depth);
+      if (tag === 'svg' || tag === 'symbol') {
+        if (tag === 'symbol' && (child.hasAttribute('refX') || child.hasAttribute('refY'))) return false;
+        const nested = svgNestedViewport(child, size, attr, instance);
+        m = multiplyMatrix(multiplyMatrix(m, svgTranslate(nested.x, nested.y)), nested.matrix);
+        size = nested.userViewport;
+      }
+      if (containers.has(tag)) {
+        for (const member of child.children) if (!measure(member, m, size, depth + 1, scope)) return false;
         return true;
       }
-      if (tag === 'use') {
-        const target = localTarget(svgLocalFragment(svgHref(child)));
-        if (!target || target.localName === 'symbol' || references.has(target)) return false;
-        references.add(target);
-        const measured = measure(target, multiplyMatrix(m, useTranslation(attr, viewport)), depth + 1, target);
-        references.delete(target);
-        return measured;
-      }
       if (!SVG_SHAPES.has(tag)) return false;
-      const local = svgContours(child, multiplyMatrix(transform, m), viewport, warnings);
+      const local = svgContours(child, multiplyMatrix(transform, m), size, warnings);
       if (!local.length) return true;
       const box = curveBounds(svgTransformedContours(local, m));
       left = Math.min(left, box.x); top = Math.min(top, box.y);
@@ -223,10 +230,10 @@ export function readVectorSvg(source: string) {
       return true;
     }
     if (owner.localName === 'use') {
-      const target = localTarget(svgLocalFragment(svgHref(owner)));
-      if (!target || target.localName === 'symbol' || !measure(target, SVG_IDENTITY, 1, target)) return null;
+      // The owner's translation is already part of the clip transform.
+      if (!measureUse(owner, styleReader(owner, scope), SVG_IDENTITY, viewport, 0)) return null;
     } else {
-      for (const child of owner.children) if (!measure(child, SVG_IDENTITY, 1, scope)) return null;
+      for (const child of owner.children) if (!measure(child, SVG_IDENTITY, viewport, 1, scope)) return null;
     }
     return Number.isFinite(left) ? { x: left, y: top, w: right - left, h: bottom - top } : null;
   }
@@ -326,7 +333,7 @@ export function readVectorSvg(source: string) {
           return;
         }
         const nested = svgNestedViewport(element, viewport, attr, instance);
-        if (!nested) return;
+        if (!nested.width || !nested.height) return;
         const placement = multiplyMatrix(transform, svgTranslate(nested.x, nested.y));
         if (attr('overflow') !== 'visible') clips = addClip(clips, viewportCrop(nested.width, nested.height, placement));
         transform = multiplyMatrix(placement, nested.matrix);

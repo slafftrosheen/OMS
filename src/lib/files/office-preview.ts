@@ -1,5 +1,6 @@
 import { previewSlices } from './preview-source';
 import { openPreviewZip } from './zip-directory';
+import { sheetNumberFormatter } from './xlsx-number-format';
 
 const MiB = 1024 * 1024;
 const rowLimit = 160, columnLimit = 32, characterLimit = 96000;
@@ -10,7 +11,8 @@ const ns = {
   office: ['http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'http://purl.oclc.org/ooxml/officeDocument/relationships']
 };
 type Package = Awaited<ReturnType<typeof openPreviewZip>>;
-export type SheetPreview = { rows: { number: number; values: string[] }[]; columns: string[]; partial: boolean; missingValues: boolean };
+type SheetRow = { number: number; values: string[]; originals?: Record<number, string> };
+export type SheetPreview = { rows: SheetRow[]; columns: string[]; partial: boolean; missingValues: boolean };
 export type WordBlock = { text: string } | { rows: string[][] };
 
 async function xml(pkg: Package, path: string, limit: number, root: string, allowed: string[], signal: AbortSignal) {
@@ -56,20 +58,40 @@ function richText(parent: Element | undefined) {
   return [...children(parent, 't'), ...children(parent, 'r').flatMap(run => children(run, 't'))].map(t => t.textContent).join('');
 }
 
-function sheetData(root: Element, strings: string[]): SheetPreview {
-  const rows: SheetPreview['rows'] = [];
+function styleFormats(root?: Element) {
+  const custom = new Map<number, string>();
+  for (const fmt of children(children(root, 'numFmts')[0], 'numFmt')) {
+    const code = fmt.getAttribute('formatCode');
+    if (code && code.length <= 255) custom.set(Number(fmt.getAttribute('numFmtId')), code);
+  }
+  const bases = children(children(root, 'cellStyleXfs')[0], 'xf');
+  const styles = children(children(root, 'cellXfs')[0], 'xf').map(xf => {
+    const inherited = bases[Number(xf.getAttribute('xfId'))]?.getAttribute('numFmtId');
+    const apply = xf.getAttribute('applyNumberFormat');
+    return Number(apply === '0' || apply === 'false' ? inherited : xf.getAttribute('numFmtId') ?? inherited);
+  });
+  return { custom, styles };
+}
+
+function sheetData(root: Element, strings: string[], styles: number[], display: ReturnType<typeof sheetNumberFormatter>): SheetPreview {
+  const rows: (SheetRow & { originals: Record<number, string> })[] = [];
   let partial = false, missingValues = false, chars = 0, previous = 0, width = 0;
   const hidden = new Set<number>();
+  const columnStyles: number[] = [];
   for (const col of children(children(root, 'cols')[0], 'col')) {
-    if (!['1', 'true'].includes(col.getAttribute('hidden') || '')) continue;
     const first = Math.max(1, Number(col.getAttribute('min'))), last = Math.min(columnLimit, Number(col.getAttribute('max')));
-    for (let i = first; i <= last; i++) hidden.add(i - 1);
+    for (let i = first; i <= last; i++) {
+      if (['1', 'true'].includes(col.getAttribute('hidden') || '')) hidden.add(i - 1);
+      if (col.hasAttribute('style')) columnStyles[i - 1] = Number(col.getAttribute('style'));
+    }
   }
   for (const row of children(children(root, 'sheetData')[0], 'row')) {
     const number = Number(row.getAttribute('r')) || previous + 1; previous = number;
     if (['1', 'true'].includes(row.getAttribute('hidden') || '')) continue;
     if (rows.length === rowLimit || chars >= characterLimit) { partial = true; break; }
     const values: string[] = [];
+    const originals: Record<number, string> = {};
+    const rowStyle = ['true', '1'].includes(row.getAttribute('customFormat') || '') ? row.getAttribute('s') : null;
     let col = -1;
     for (const cell of children(row, 'c')) {
       const coordinate = cell.getAttribute('r');
@@ -86,16 +108,28 @@ function sheetData(root: Element, strings: string[]): SheetPreview {
       if (type === 'inlineStr') content = richText(children(cell, 'is')[0]);
       if (type === 's') content = /^\d+$/.test(raw) ? strings[Number(raw)] ?? '' : '';
       if (type === 'b') content = raw === '1' ? 'TRUE' : 'FALSE';
+      if (!type || type === 'n') {
+        const style = cell.getAttribute('s') ?? rowStyle ?? columnStyles[col] ?? 0;
+        content = display(styles[Number(style)], raw);
+        if (content !== raw) originals[col] = raw;
+      }
       if (!raw && children(cell, 'f').length) missingValues = true;
       const shown = content.slice(0, Math.min(4096, characterLimit - chars));
       partial ||= content.length > shown.length;
       chars += shown.length; values[col] = shown; width = Math.max(width, col + 1);
     }
-    if (values.length) rows.push({ number, values });
+    if (values.length) rows.push({ number, values, originals });
   }
   const visible = Array.from({ length: width }, (_, i) => i).filter(i => !hidden.has(i));
   const columns = visible.map(i => i < 26 ? String.fromCharCode(65 + i) : 'A' + String.fromCharCode(65 + i - 26));
-  return { rows: rows.map(row => ({ number: row.number, values: visible.map(i => row.values[i] || '') })), columns, partial, missingValues };
+  const visibleRows: SheetRow[] = rows.map(row => {
+    const result: SheetRow = { number: row.number, values: visible.map(i => row.values[i] || '') };
+    visible.forEach((source, index) => {
+      if (Object.hasOwn(row.originals, source)) (result.originals ??= {})[index] = row.originals[source];
+    });
+    return result;
+  });
+  return { rows: visibleRows, columns, partial, missingValues };
 }
 
 function wordData(doc: Element) {
@@ -158,14 +192,22 @@ export async function openOfficePreview(source: File | string, kind: 'docx' | 'x
   if (!sheets.length) throw new Error('format');
   const shared = [...rels.values()].find(rel => rel.type === 'sharedStrings');
   const strings = shared ? children(await xml(pkg, shared.path, 2 * MiB, 'sst', ns.sheet, signal), 'si').map(richText) : [];
-  const recent = new Map<number, SheetPreview>();
-  return { kind: 'xlsx' as const, names: sheets.map(sheet => sheet.name), async sheet(index: number, owner: AbortSignal) {
+  const stylePart = [...rels.values()].find(rel => rel.type === 'styles');
+  const styles = styleFormats(stylePart ? await xml(pkg, stylePart.path, 1024 * 1024, 'styleSheet', ns.sheet, signal).catch(() => {
+    signal.throwIfAborted();
+    return undefined; // A workbook with unreadable optional styles still has usable stored values.
+  }) : undefined);
+  const date1904 = ['1', 'true'].includes(children(book, 'workbookPr')[0]?.getAttribute('date1904') || '');
+  const recent = new Map<string, SheetPreview>();
+  return { kind: 'xlsx' as const, names: sheets.map(sheet => sheet.name), async sheet(index: number, owner: AbortSignal, locale = 'en') {
     owner.throwIfAborted();
     if (!sheets[index]) throw new Error('format');
-    let result = recent.get(index);
-    if (!result) result = sheetData(await xml(pkg, sheets[index].path, 2 * MiB, 'worksheet', ns.sheet, owner), strings);
-    recent.delete(index);
-    recent.set(index, result);
+    const key = index + ':' + locale;
+    let result = recent.get(key);
+    if (!result) result = sheetData(await xml(pkg, sheets[index].path, 2 * MiB, 'worksheet', ns.sheet, owner),
+      strings, styles.styles, sheetNumberFormatter(styles.custom, date1904, locale));
+    recent.delete(key);
+    recent.set(key, result);
     if (recent.size > 2) recent.delete(recent.keys().next().value);
     return result;
   } };

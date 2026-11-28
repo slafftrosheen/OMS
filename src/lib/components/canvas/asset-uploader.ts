@@ -1,4 +1,5 @@
 /** Canonical order uploads shared by the visible picker and drag/drop. */
+import {orderDocumentFileKind} from './canvas-document-file';
 import {type Editor} from '@tldraw/tldraw';
 import {getOrderBridge} from './state-bridge';
 import {announceOrderFilesChanged} from '$lib/order/order-files-client';
@@ -43,7 +44,7 @@ export async function uploadOrderCanvasFiles(editor:Editor,files:File[],orderId:
     announceOrderFilesChanged(orderId);
     if(signal?.aborted||editor.getInstanceState().isReadonly)break;
     const f=result.file,mime=f.mimeType||f.mime_type||file.type;
-    const kind=mime==='application/pdf'?'pdf':mime.startsWith('image/')?'image':'file';
+    const kind=orderDocumentFileKind(file.name,mime);
     const url=`/api/files/${encodeURIComponent(f.id)}/download`;
     const placed=addOrderFileDocument(editor,{id:f.id,url,originalName:file.name,mimeType:mime},{x:position.x+index*28,y:position.y+index*28},frame ? frameFilePocket(frame)! : undefined);
     getOrderBridge(editor)?.onAssetUploaded?.(orderId,{url:base+url,fileName:file.name,kind});completed++;

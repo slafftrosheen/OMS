@@ -1,6 +1,7 @@
 import { projectDxfRecords, type ProjectableDxfRecord } from "./cad-dxf-projection";
 import { dxfTextContours } from "./cad-dxf-text";
-import { VECTOR_DEFAULT_PAINT } from "./cad-paint";
+import { CAD_HAIRLINE_FALLBACK_MM, VECTOR_DEFAULT_PAINT } from "./cad-paint";
+import { resolveDxfLineweight } from "./cad-dxf-lineweight";
 import {
   hatchContours,
   polylineContour,
@@ -400,7 +401,14 @@ export function readCadDxf(
   const contours: CadContour[] = [],
     shapes: DxfShape[] = [],
     omitted: CadImportPlan["omitted"] = [];
+  const mmPerPixel = cadMmPerPixel(settings);
   const appendShape = (r: Record, shape: CadPlannedShape) => {
+    const paint = shape.meta?.omsVectorPaint;
+    if (paint && paint.stroke !== "none") {
+      const weight = get(r, 370);
+      paint.strokeWidth = (weight === 0 ? CAD_HAIRLINE_FALLBACK_MM : weight / 100) / mmPerPixel;
+      if (weight === 0) paint.hairline = true;
+    }
     shapes.push({ ...shape, sourceLayer: word(r, 8) || "0" });
   };
   let seen = 0,
@@ -460,10 +468,11 @@ export function readCadDxf(
         const r: Record = {
           ...original,
           pairs: original.pairs
-            .filter(([c]) => ![8, 62, 420].includes(c))
+            .filter(([c]) => ![8, 62, 370, 420].includes(c))
             .concat(
               [
                 [8, layerName],
+                [370, String(resolveDxfLineweight(original, layer, inherited))],
                 [
                   62,
                   String(

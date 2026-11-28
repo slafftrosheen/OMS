@@ -3,9 +3,9 @@ import { readPreviewBlob } from '../files/preview-source';
 
 export const DXF_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
 export interface DxfPreviewData {
-  paths: { d: string; fill: string; stroke: string; fillRule: 'evenodd' | 'nonzero' }[];
+  paths: { d: string; fill: string; stroke: string; strokeWidth: number; fillRule: 'evenodd' | 'nonzero' }[];
   substitutedFont: boolean;
-  viewBox: string;
+  viewBox: [number, number, number, number];
   width: number;
   height: number;
   unit: string;
@@ -37,7 +37,8 @@ export async function loadDxfPreview(source: File | string, signal: AbortSignal,
   }
   const plan = readCadDxf(DEFAULT_CAD_SETTINGS, text, { keepCoordinates: true, font });
   if (!plan.contours.length) throw new Error('unsupported');
-  const bounds = curveBounds(plan.contours), padding = Math.max(bounds.w, bounds.h, 1) * 0.04;
+  const bounds = curveBounds(plan.contours);
+  let maxWidth = 0;
   const paths: DxfPreviewData['paths'] = [];
   let firstContour = 0;
   for (const shape of plan.shapes) {
@@ -48,17 +49,21 @@ export async function loadDxfPreview(source: File | string, signal: AbortSignal,
     firstContour += count;
     const paint = shape.meta?.omsVectorPaint;
     const stroke = paint?.stroke ?? '#000000', fill = paint?.fill ?? 'none';
+    // Zero keeps a device hairline visible at any fit or zoom.
+    const strokeWidth = stroke === 'none' || paint?.hairline ? 0 : paint?.strokeWidth ?? 1;
+    maxWidth = Math.max(maxWidth, strokeWidth);
     const previous = paths.at(-1);
-    if (fill === 'none' && previous?.fill === 'none' && previous.stroke === stroke) {
+    if (fill === 'none' && previous?.fill === 'none' && previous.stroke === stroke && previous.strokeWidth === strokeWidth) {
       previous.d += ' ' + d;
     } else {
-      paths.push({ d, fill, stroke, fillRule: shape.props.fillRule === 'nonzero' ? 'nonzero' : 'evenodd' });
+      paths.push({ d, fill, stroke, strokeWidth, fillRule: shape.props.fillRule === 'nonzero' ? 'nonzero' : 'evenodd' });
     }
   }
+  const padding = Math.max(bounds.w, bounds.h, 1) * 0.04 + maxWidth / 2;
   return {
     paths,
     substitutedFont: plan.warnings.includes('import-font-substitution'),
-    viewBox: `${bounds.x - padding} ${bounds.y - padding} ${Math.max(bounds.w, padding) + 2 * padding} ${Math.max(bounds.h, padding) + 2 * padding}`,
+    viewBox: [bounds.x - padding, bounds.y - padding, Math.max(bounds.w, padding) + 2 * padding, Math.max(bounds.h, padding) + 2 * padding],
     width: plan.widthMm, height: plan.heightMm, unit: plan.sourceUnit,
     omitted: plan.omitted
   };

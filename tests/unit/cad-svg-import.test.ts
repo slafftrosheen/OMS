@@ -204,6 +204,51 @@ describe('editable SVG exchange', () => {
     }
   });
 
+  it('measures nested viewports and reused symbols for group-relative clips', () => {
+    const { document } = load(`<defs><symbol id="badge" viewBox="0 0 10 10">
+      <rect width="100%" height="100%"/></symbol>
+      <clipPath id="band" clipPathUnits="objectBoundingBox"><rect x=".25" width=".5" height="1"/></clipPath></defs>
+      <g transform="translate(4 2)" clip-path="url(#band)">
+        <use href="#badge" x="10" y="5" width="40" height="20"/>
+        <svg x="70" y="5" width="20" height="20" viewBox="0 0 10 10"><rect width="100%" height="100%"/></svg>
+      </g><use href="#badge" x="10" y="35" width="40" height="20" clip-path="url(#band)"/>`, 'width="120" height="80"');
+    assert.deepEqual(document.warnings, []);
+    assert.equal(document.paths.length, 3);
+    assert.deepEqual(document.paths.map(p => curveBounds(p.paint.clips![0].contours)), [
+      { x:41.5, y:7, w:35, h:20 }, { x:41.5, y:7, w:35, h:20 }, { x:25, y:35, w:10, h:20 },
+    ]);
+  });
+
+  it('includes zero-area instance geometry in the clip box without painting another object', () => {
+    const { document } = load(`<defs><symbol id="label" viewBox="10 20 20 10">
+      <rect x="5" y="4" width="50%" height="100%"/></symbol>
+      <clipPath id="quarter" clipPathUnits="objectBoundingBox"><rect width=".25" height="1"/></clipPath></defs>
+      <g clip-path="url(#quarter)"><rect width="40" height="20"/>
+        <use href="#label" x="100" width="0" height="10"/></g>`, 'width="120" height="40"');
+    assert.deepEqual(document.warnings, []);
+    assert.equal(document.paths.length, 1);
+    assert.deepEqual(curveBounds(document.paths[0].paint.clips![0].contours), { x:0, y:0, w:28.75, h:20 });
+  });
+
+  it('uses the unclipped instance geometry for the owner box and keeps cyclic branches isolated', () => {
+    const { document } = load(`<defs>
+      <symbol id="sign" viewBox="0 0 10 10"><rect width="20" height="10"/></symbol>
+      <use id="twin" href="#sign" x="5" width="20" height="20"/>
+      <clipPath id="band" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+      <use id="loop" href="#loop"/></defs>
+      <g clip-path="url(#band)"><use href="#twin" x="5"/><rect x="20" y="25" width="12" height="4"/></g>
+      <g clip-path="url(#band)"><rect width="10" height="10"/><use href="#loop"/></g>
+      <rect x="60" width="4" height="4"/>`, 'width="80" height="40"');
+    assert.deepEqual(document.warnings, ['svg-effects']);
+    assert.equal(document.paths.length, 3);
+    const clips = document.paths[0].paint.clips!;
+    assert.deepEqual(clips.map(c => curveBounds(c.contours)), [
+      { x:10, y:0, w:20, h:29 }, { x:10, y:0, w:20, h:20 },
+    ]);
+    assert.deepEqual(curveBounds(document.paths[1].paint.clips![0].contours), { x:10, y:0, w:20, h:29 });
+    assert.equal(document.paths[2].paint.clips, undefined);
+  });
+
   it('skips an unrepresentable clip without exposing its artwork or disturbing adjacent objects', () => {
     const { document } = load(`<defs><clipPath id="overlap"><rect width="8" height="8"/>
       <path d="M1 1V9H9V1Z"/></clipPath><clipPath id="box" clipPathUnits="objectBoundingBox">

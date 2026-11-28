@@ -58,6 +58,36 @@ describe('Office file previews', () => {
     await assert.rejects(book.sheet(0, AbortSignal.abort()), { name: 'AbortError' });
   }));
 
+  it('uses workbook dates, cell and column number styles, and preserves the stored number after formatting', async () => withParser(async () => {
+    const makeFile = (date1904: boolean) => packageFile('xl/workbook.xml', {
+      'xl/workbook.xml': `<workbook xmlns="${sheet}" xmlns:r="${office}"><workbookPr date1904="${Number(date1904)}"/><sheets><sheet name="Cut list" r:id="w"/></sheets></workbook>`,
+      'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${rel}"><Relationship Id="w" Type="${office}/worksheet" Target="sheet.xml"/><Relationship Id="s" Type="${office}/styles" Target="styles.xml"/></Relationships>`,
+      'xl/styles.xml': `<styleSheet xmlns="${sheet}"><numFmts>
+        <numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm:ss"/><numFmt numFmtId="165" formatCode="#,##0.00 &quot;€&quot;;[Red](#,##0.00 &quot;€&quot;)"/>
+        <numFmt numFmtId="166" formatCode="[&lt;100]0;0.00"/></numFmts>
+        <cellStyleXfs><xf numFmtId="0"/><xf numFmtId="10"/></cellStyleXfs><cellXfs>
+        <xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="46"/><xf numFmtId="166"/><xf xfId="1" applyNumberFormat="0"/>
+        <xf numFmtId="18"/></cellXfs></styleSheet>`,
+      'xl/sheet.xml': `<worksheet xmlns="${sheet}"><cols><col min="1" max="1" hidden="1"/><col min="3" max="3" style="5"/></cols><sheetData>
+        <row r="3"><c r="B3" s="1"><v>60.5</v></c><c><f>1/8</f><v>0.125</v></c><c s="2"><v>-1234.5</v></c><c s="3"><v>1.5</v></c>
+        <c s="4"><v>23.125</v></c><c t="str" s="5"><v>0.125</v></c><c s="6"><v>0.5</v></c></row>
+        <row r="9" customFormat="1" s="5"><c r="C9" s="0"><v>0.125</v></c><c><v>0.2</v></c></row></sheetData></worksheet>`
+    });
+    for (const date1904 of [false, true]) {
+      const doc = await openOfficePreview(makeFile(date1904), 'xlsx', controller());
+      assert.ok(doc.kind === 'xlsx');
+      const result = await doc.sheet(0, controller());
+      assert.deepEqual(result.rows[0].values, [
+        date1904 ? '1904-03-01 12:00:00' : '1900-02-29 12:00:00', '12.50%', '(1,234.50 €)', '36:00:00', '23.125', '0.125', '12:00 PM'
+      ]);
+      assert.equal(result.rows[0].originals?.[0], '60.5');
+      assert.equal(result.rows[0].originals?.[1], '0.125');
+      assert.equal(result.rows[0].originals?.[4], undefined);
+      assert.deepEqual(result.rows[1].values.slice(1,3), ['0.125','20.00%']);
+      assert.equal((await doc.sheet(0, controller(), 'lv')).rows[0].values[1], '12,50%');
+    }
+  }));
+
   it('reads paragraph and table text, omits deleted and hidden runs, and rejects oversized or DTD-bearing parts', async () => withParser(async () => {
     const doc = (xml: string) => packageFile('word/document.xml', { 'word/document.xml': xml });
     const body = `<w:document xmlns:w="${word}"><w:body><w:p><w:r><w:t>Install</w:t><w:tab/><w:t>on site</w:t></w:r>

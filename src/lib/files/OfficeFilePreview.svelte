@@ -7,17 +7,18 @@
   let doc = $state.raw<Awaited<ReturnType<typeof openOfficePreview>> | null>(null);
   let sheet = $state.raw<SheetPreview | null>(null);
   let selected = $state(0), failure = $state(''), sheetFailure = $state('');
+  let rawNumbers = $state(false);
   const messages = {
-    en: { sheet: 'Worksheet', values: 'Unformatted values · saved formula results', word: 'Document text and tables', partial: 'Showing part of this file.', uncached: 'Some formulas have no saved value.', empty: 'No visible content.', limit: 'This content exceeds the preview size limit.', download: 'Download original' },
-    ru: { sheet: 'Лист', values: 'Значения без форматирования · сохранённые результаты формул', word: 'Текст и таблицы документа', partial: 'Показана часть файла.', uncached: 'Для некоторых формул нет сохранённого результата.', empty: 'Нет видимого содержимого.', limit: 'Размер содержимого превышает лимит предпросмотра.', download: 'Скачать оригинал' },
-    lv: { sheet: 'Darblapa', values: 'Neformatētas vērtības · saglabātie formulu rezultāti', word: 'Dokumenta teksts un tabulas', partial: 'Parādīta daļa faila.', uncached: 'Dažām formulām nav saglabātas vērtības.', empty: 'Nav redzama satura.', limit: 'Saturs pārsniedz priekšskatījuma izmēra ierobežojumu.', download: 'Lejupielādēt oriģinālu' }
+    en: { sheet: 'Worksheet', values: 'Saved formula results', raw: 'Show stored numbers', word: 'Document text and tables', partial: 'Showing part of this file.', uncached: 'Some formulas have no saved value.', empty: 'No visible content.', limit: 'This content exceeds the preview size limit.', download: 'Download original' },
+    ru: { sheet: 'Лист', values: 'Сохранённые результаты формул', raw: 'Показать исходные числа', word: 'Текст и таблицы документа', partial: 'Показана часть файла.', uncached: 'Для некоторых формул нет сохранённого результата.', empty: 'Нет видимого содержимого.', limit: 'Размер содержимого превышает лимит предпросмотра.', download: 'Скачать оригинал' },
+    lv: { sheet: 'Darblapa', values: 'Saglabātie formulu rezultāti', raw: 'Rādīt sākotnējos skaitļus', word: 'Dokumenta teksts un tabulas', partial: 'Parādīta daļa faila.', uncached: 'Dažām formulām nav saglabātas vērtības.', empty: 'Nav redzama satura.', limit: 'Saturs pārsniedz priekšskatījuma izmēra ierobežojumu.', download: 'Lejupielādēt oriģinālu' }
   };
   const lang = $derived($locale?.split('-')[0].toLowerCase());
   const msg = $derived(messages[lang === 'ru' || lang === 'lv' ? lang : 'en']);
   const labels = $derived(filePreviewLabels($locale));
   $effect(() => {
     const controller = new AbortController();
-    doc = null; failure = ''; selected = 0;
+    doc = null; failure = ''; selected = 0; rawNumbers = false;
     openOfficePreview(source, kind, controller.signal).then(result => {
       if (!controller.signal.aborted) doc = result;
     }).catch(error => { if (!controller.signal.aborted) failure = error?.message || 'format'; });
@@ -26,7 +27,7 @@
   $effect(() => {
     const active = doc, index = selected, controller = new AbortController();
     sheet = null; sheetFailure = '';
-    if (active?.kind === 'xlsx') active.sheet(index, controller.signal).then(result => {
+    if (active?.kind === 'xlsx') active.sheet(index, controller.signal, lang || 'en').then(result => {
       if (!controller.signal.aborted) sheet = result;
     }).catch(error => { if (!controller.signal.aborted) sheetFailure = error?.message || 'format'; });
     return () => controller.abort();
@@ -40,6 +41,9 @@
         <select bind:value={selected}>{#each doc.names as title, index}<option value={index}>{title}</option>{/each}</select>
       </label>
       <span>{msg.values}</span>
+      {#if sheet?.rows.some(row => row.originals)}
+        <label><input type="checkbox" bind:checked={rawNumbers} />{msg.raw}</label>
+      {/if}
     {:else if doc?.kind === 'docx'}<span>{msg.word}</span>{/if}
     {#if download}<a href={download} download={name} target="_blank" rel="noopener noreferrer">{msg.download}</a>{/if}
   </div>
@@ -51,7 +55,7 @@
     {#if sheet.rows.length}
       <div class="scroll" role="region" aria-label={doc.names[selected]} tabindex="0">
         <table class="grid"><thead><tr><td></td>{#each sheet.columns as col}<th scope="col">{col}</th>{/each}</tr></thead>
-          <tbody>{#each sheet.rows as row}<tr><th scope="row">{row.number}</th>{#each row.values as value}<td>{value}</td>{/each}</tr>{/each}</tbody>
+          <tbody>{#each sheet.rows as row}<tr><th scope="row">{row.number}</th>{#each row.values as value, index}<td>{rawNumbers ? row.originals?.[index] ?? value : value}</td>{/each}</tr>{/each}</tbody>
         </table>
       </div>
     {:else}<p>{msg.empty}</p>{/if}

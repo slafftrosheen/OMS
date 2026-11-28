@@ -1,4 +1,5 @@
 import { arcContour, CAD_CURVE_NODE_LIMIT, mapContours, nodeAt, type CadContour } from "./cad-curves";
+import { resolveDxfLineweight } from "./cad-dxf-lineweight";
 import type { DxfPair } from "./cad-dxf-decode";
 import type { VectorMatrix } from "./cad-appearance";
 import { MAX_CUBIC_CHAIN_CONTROLS } from "./cad-nurbs";
@@ -119,10 +120,11 @@ export function projectDxfRecords(
     return {
       ...r,
       pairs: r.pairs
-        .filter(([c]) => ![8, 62, 420].includes(c))
+        .filter(([c]) => ![8, 62, 370, 420].includes(c))
         .concat(
           [
             [8, layer],
+            [370, String(resolveDxfLineweight(r, layers.get(layer.toUpperCase()), parent))],
             [62, String(color)],
           ],
           trueColor ? [[420, trueColor]] : [],

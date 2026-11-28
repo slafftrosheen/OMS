@@ -239,6 +239,14 @@ test('canvas links, embedded video and uploaded clips persist then native text r
   await page.getByLabel('Choose images, PDFs, video or audio').setInputFiles(clip);
   await expect(page.locator('video')).toHaveAttribute('src',`/api/toolkit/assets/${boardId}/${assetId}`);
   await expect.poll(() => page.locator('video').evaluate(video => (video as HTMLVideoElement).readyState), {timeout:15_000}).toBeGreaterThanOrEqual(1);
+  const openClip = page.getByRole('button', {name: 'Open ' + clip.name, exact: true});
+  await openClip.click();
+  const clipDialog = page.getByRole('dialog', {name: clip.name});
+  await expect(clipDialog.locator('video')).toHaveAttribute('src', `/api/toolkit/assets/${boardId}/${assetId}`);
+  await expect(clipDialog.getByRole('link', {name: 'Download'})).toHaveAttribute('href', `/api/toolkit/assets/${boardId}/${assetId}?download=1`);
+  await page.keyboard.press('Escape');
+  await expect(clipDialog).toHaveCount(0);
+  await expect(openClip).toBeFocused();
   await page.locator('video').evaluate(async element => { const video = element as HTMLVideoElement; video.muted = true; await video.play(); });
   await expect.poll(() => page.locator('video').evaluate(video => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
   await page.locator('video').evaluate(video => (video as HTMLVideoElement).pause());
@@ -418,5 +426,29 @@ test('native order canvas opens production pocket previews on demand for readers
   await expect(dialog.getByRole('link',{name:'Download'})).toHaveAttribute('href','/api/files/proof-image/download');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
+
+test('a saved order document opens production instructions on demand in read-only mode', async ({page}) => {
+  await page.route('**/api/files?**', route => route.fulfill({json: [], headers: {'X-Total-Count':'0'}}));
+  let reads = 0;
+  await page.route('**/api/files/shop-notes/download?inline=true', route => {
+    reads++;
+    return route.fulfill({contentType: 'text/plain', body: 'Mask the face before routing.'});
+  });
+  await page.goto('/order-canvas-bridge.html');
+  await expect(page.getByTestId('editor-mounts')).toHaveText('1', {timeout:45000});
+  await page.evaluate(() => (window as any).__orderCanvasBridge.focusFileCard());
+  await page.getByRole('button', {name:'Toggle read only canvas'}).click();
+  const open = page.getByRole('button', {name: 'Open Shop notes.txt', exact: true});
+  await expect(open).toBeVisible();
+  expect(reads).toBe(0);
+  await open.click();
+  const dialog = page.getByRole('dialog', {name: 'Shop notes.txt'});
+  await expect(dialog.getByText('Mask the face before routing.')).toBeVisible();
+  await expect(dialog.getByRole('link', {name: 'Download'})).toHaveAttribute('href', '/api/files/shop-notes/download');
+  expect(reads).toBe(1);
+  await page.keyboard.press('Escape');
   await expect(open).toBeFocused();
 });
