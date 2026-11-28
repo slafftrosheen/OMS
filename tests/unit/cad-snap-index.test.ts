@@ -1,6 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import type { Editor, TLShape } from '@tldraw/tldraw';
+import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
+import { pickSnapTargets } from '../../src/lib/components/canvas/cad-snap-targets';
 import { findCadSnap } from '../../src/lib/components/canvas/cad-snap';
 import { nodeAt, type CadContour } from '../../src/lib/components/canvas/cad-curves';
 import type { CadPoint } from '../../src/lib/components/canvas/cad-settings';
@@ -63,4 +64,62 @@ describe('repeated geometric snapping', () => {
     assert.equal(edge?.kind, 'nearest');
     assert.ok(Math.abs(((edge!.point.x - 50) / 50) ** 2 + ((edge!.point.y - 30) / 30) ** 2 - 1) < 1e-8);
   });
+  it('narrows dense sheets before the precise solver with the same result as a full page query', () => {
+    const shapes = Array.from({ length: 2000 }, (_, index) => ({
+      id: `shape:${index}`, type: 'cad-path', opacity: 1, meta: {}, x: index % 40 * 80, y: Math.floor(index / 40) * 80,
+      props: { closed: false, points: [{ x: 0, y: 0 }, { x: 40, y: 20 }] }
+    })) as unknown as TLShape[];
+    let boundsReads = 0, maskReads = 0;
+    const editor = {
+      inputs: { ctrlKey: false }, user: { getIsSnapMode: () => true }, getZoomLevel: () => 1,
+      getShapeMask: () => { maskReads++; return null; },
+      getCurrentPage: () => ({ meta: { omsCadSnap: { centers: false, grid: false, page: false, guidelines: false } } }),
+      getCurrentPageShapesSorted: () => shapes,
+      getShapePageBounds: (s: TLShape) => { boundsReads++; return { minX: s.x, maxX: s.x + 40, minY: s.y, maxY: s.y + 20 }; },
+      getShapePageTransform: (s: TLShape) => ({ rotation: () => 0, applyToPoint: (p: CadPoint) => ({ x: p.x + s.x, y: p.y + s.y }) })
+    } as unknown as Editor;
+    const excluded = new Set<TLShapeId>(), targets = pickSnapTargets(editor, shapes, excluded);
+    assert.equal(boundsReads, 0, 'selecting without dragging should not build an index');
+    const probes = Array.from({ length: 100 }, (_, i) => {
+      const s = shapes[i * 19];
+      return { x: s.x + (i % 2 ? 38 : 1), y: s.y + (i % 2 ? 22 : 2) };
+    });
+    const full = probes.map(point => findCadSnap(editor, point, null));
+    assert.ok(full.every(hit => hit?.kind === 'endpoints'));
+    const fullReads = maskReads;
+    boundsReads = maskReads = 0;
+    const indexed = probes.map(point => findCadSnap(editor, point, null, null, { shapes: targets(point, 8, excluded) }));
+    assert.deepEqual(indexed, full);
+    assert.equal(maskReads, probes.length);
+    assert.ok(boundsReads <= shapes.length + probes.length);
+    assert.equal(fullReads, shapes.length * probes.length);
+  });
+
+  it('keeps page-order ties, unbounded candidates, original objects and the full analytic envelope', () => {
+    const shape = (id: string, type = 'cad-path', props = {}) =>
+      ({ id: 'shape:' + id, type, props, meta: {}, opacity: 1 } as unknown as TLShape);
+    const arc = shape('arc', 'cad-arc', { radius: 50, startAngle: 0, endAngle: 10 });
+    const ellipse = shape('ellipse', 'cad-ellipse', { w: 100, h: 20 });
+    const original = shape('original'), first = shape('first'), next = shape('next'), unknown = shape('unknown');
+    const shapes = [original, first, arc, unknown, ellipse, next, ...Array.from({ length: 80 }, (_, i) => shape(String(i)))];
+    const editor = {
+      getShapePageBounds: (s: TLShape) => {
+        if (s === arc || s === ellipse || s === original) throw Error('unsafe static bounds');
+        if (s === unknown) return;
+        const offset = s === first || s === next ? 0 : 1000;
+        return { minX: offset, maxX: offset + 5, minY: offset, maxY: offset + 5 };
+      },
+      getShapePageTransform: (s: TLShape) => {
+        const angle = s === ellipse ? Math.PI / 4 : 0, c = Math.cos(angle), sin = Math.sin(angle);
+        return { rotation: () => angle, applyToPoint: (p: CadPoint) => ({ x: c * p.x - sin * p.y, y: sin * p.x + c * p.y }) };
+      }
+    } as unknown as Editor;
+    const originals = new Set([original.id]), targets = pickSnapTargets(editor, shapes, originals);
+    assert.deepEqual(targets({ x: 2, y: 2 }, 8, originals), [first, arc, unknown, ellipse, next]);
+    assert.deepEqual(targets({ x: 2, y: 2 }, 8, new Set()), [original, first, arc, unknown, ellipse, next]);
+    // The rotated ellipse extends beyond the native sampled hull. The arc's
+    // center is valid even though its ten-degree sweep is on the far right.
+    assert.deepEqual(targets({ x: 64, y: 43 }, 1, originals), [unknown, ellipse]);
+  });
+
 });

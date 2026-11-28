@@ -1,5 +1,6 @@
 import { productionDxfNames, productionLayerId, readProductionLayers } from './cad-production-layers';
-import { validVectorPaint } from './cad-paint';
+import { dxfLineweightForMm, validDxfLineweight } from './cad-dxf-lineweight';
+import { validVectorPaint, type VectorPaint } from './cad-paint';
 import { rectangularClipContainsBounds } from './cad-appearance';
 import { dxfColor } from './cad-dxf-geometry';
 import { buildDxfCommonLines, DxfCommonLineLimitError } from './cad-dxf-common-lines';
@@ -37,7 +38,7 @@ export type DxfEntity = (
   { type: 'polyline'; points: CadPoint[]; closed: boolean } |
   { type: 'circle'; center: CadPoint; radius: number } |
   { type: 'ellipse'; center: CadPoint; major: CadPoint; ratio: number } |
-  { type: 'arc'; center: CadPoint; radius: number; start: number; end: number }) & { rgb?: string; commonLine?: true; productionLayer?: string };
+  { type: 'arc'; center: CadPoint; radius: number; start: number; end: number }) & { rgb?: string; lineweight?: number; commonLine?: true; productionLayer?: string };
 const MAX_ENTITIES = 4000, MAX_VERTICES = 100_000, MAX_MM = 100_000_000;
 
 function dxfVertexCount(entity: DxfEntity): number {
@@ -200,8 +201,7 @@ function flattenForDxf(contour: CadContour, tolerance: number): DxfEntity {
   throw new CadDxfError('invalid');
 }
 
-function cuttingColor(shape: TLShape): string | undefined {
-  const paint = vectorPaint(shape.meta, (shape.props as { color?: string }).color);
+function cuttingColor(paint: VectorPaint): string | undefined {
   if (paint.stroke.startsWith('#') && paint.strokeOpacity > 0 && paint.strokeWidth > 0) return paint.stroke.toUpperCase();
   if (paint.fill.startsWith('#') && paint.fillOpacity > 0 && !paint.gradient && !paint.raster) return paint.fill.toUpperCase();
 }
@@ -236,6 +236,7 @@ export function buildCadDxf(editor: Editor, scope: DxfExportScope, settings: Cad
   const names = productionDxfNames(pageLayers);
   const enabled = new Set(pageLayers.filter(layer => layer.includeInDxf).map(layer => layer.id));
   if (production?.only && !enabled.has(production.only)) throw new CadDxfError('invalid');
+  const mmPerPixel = cadMmPerPixel(settings);
   let vertices = 0;
   const productionFilter = { unassigned: 0, excluded: 0, otherLayers: 0 };
   for (const id of new Set(ids)) {
@@ -255,14 +256,23 @@ export function buildCadDxf(editor: Editor, scope: DxfExportScope, settings: Cad
       if (source.length) {
         // Treat every contour of an object as one unit. A failed hole must not
         // leave its exterior in the cutting file on its own.
-        const rgb = options.colorLayers || production?.preserveColors ? cuttingColor(shape) : undefined;
+        const paint = validVectorPaint(shape.meta.omsVectorPaint) ? shape.meta.omsVectorPaint : undefined;
+        const rgb = options.colorLayers || production?.preserveColors
+          ? cuttingColor(paint ?? vectorPaint(shape.meta, (shape.props as { color?: string }).color)) : undefined;
+        // Unstyled and fill-only boundaries keep the original ByLayer cut path.
+        let lineweight: number | undefined;
+        if (paint && paint.stroke !== 'none' && paint.strokeOpacity > 0 && paint.strokeWidth > 0)
+          lineweight = paint.hairline ? 0 : dxfLineweightForMm(paint.strokeWidth * mmPerPixel);
         let outputVertices = vertices;
         const output = source.map(original => {
           const entity = original.type === 'spline' && options.curves === 'polyline'
             ? flattenForDxf(original.contour, tolerance) : original;
           outputVertices += dxfVertexCount(entity);
           if (outputVertices > MAX_VERTICES) throw new CadDxfError('limit');
-          return rgb || productionLayer ? { ...entity, ...(rgb ? { rgb } : {}), ...(productionLayer ? { productionLayer } : {}) } : entity;
+          if (lineweight !== undefined) entity.lineweight = lineweight;
+          if (rgb) entity.rgb = rgb;
+          if (productionLayer) entity.productionLayer = productionLayer;
+          return entity;
         });
         entities.push(...output);
         vertices = outputVertices;
@@ -346,6 +356,10 @@ export function serializeCadDxf(
       const color = rgbNumber(rgb);
       if (original.productionLayer) add(body, 62, fallbackColorIndex(color));
       add(body, 420, color);
+    }
+    if (original.lineweight !== undefined) {
+      if (!validDxfLineweight(original.lineweight)) throw new CadDxfError('invalid');
+      add(body, 370, original.lineweight);
     }
     add(body, 100, subclass);
     return layer;

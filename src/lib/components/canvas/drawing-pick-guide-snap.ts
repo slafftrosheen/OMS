@@ -9,6 +9,7 @@ import { drawingGuideLine, drawingGuidesAreValid, drawingGuidesRevision, project
 import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
 import { drawingPageBounds, readDrawingPageSize } from './drawing-pages';
 import { nearestDrawingPageSnap, type DrawingPageSnap } from './drawing-page-snap';
+import { pickSnapTargets } from './cad-snap-targets';
 import { findCadSnap, type CadSnapResult } from './cad-snap';
 
 export type PickGuideAnchor = 'start' | 'center' | 'end' | 'grab';
@@ -57,7 +58,7 @@ interface Gesture {
   guides: DrawingGuide[];
   sheet: Box | null;
   objectIds: Set<TLShapeId>;
-  objectShapes: TLShape[];
+  targetsAt: ReturnType<typeof pickSnapTargets>;
   snapshots: Map<string, Snapshot>;
   created: Set<TLShapeId>;
   invalid: boolean;
@@ -156,7 +157,7 @@ function nativeDisplacement(editor: Editor, source: Snapshot): { delta: CadPoint
 
 /** Edges and center of the entire selection use one delta, so multiple roots
  * retain their spacing. Hidden and locked guides have the existing eligibility. */
-function pickSnapCorrection(editor: Editor, source: Snapshot, targets: Pick<Gesture, 'guides' | 'sheet' | 'objectShapes'>,
+function pickSnapCorrection(editor: Editor, source: Snapshot, targets: Pick<Gesture, 'guides' | 'sheet' | 'targetsAt'>,
   delta: CadPoint, raw: CadPoint, blocked: ReadonlySet<'x' | 'y'>, tolerance: number,
 ): DrawingPickGuideSnap | null {
   const { guides, sheet } = targets;
@@ -168,7 +169,7 @@ function pickSnapCorrection(editor: Editor, source: Snapshot, targets: Pick<Gest
     const grab = source.grab.point;
     const point = { x: grab.x + raw.x, y: grab.y + raw.y };
     const snap = findCadSnap(editor, point, null, null, {
-      shapes: targets.objectShapes, excludeIds: source.members,
+      shapes: targets.targetsAt(point, tolerance, source.members), excludeIds: source.members,
       settings: { guidelines: guides.length > 0, page: !!sheet, perpendicular: false, tangent: false },
     });
     const locked = editor.inputs.shiftKey ? Math.abs(raw.x) < Math.abs(raw.y) ? 'x' : 'y' : null;
@@ -355,7 +356,8 @@ export function installDrawingPickGuideSnapping(editor: Editor): () => void {
       if (!isCadSnapSuppressed(editor) && editor.user.getIsSnapMode() !== !!editor.inputs.ctrlKey) grabIndicator.set(source.grab ?? null);
       const objectShapes = source.grab && options.objects ? editor.getCurrentPageShapesSorted() : [];
       const objectIds = new Set(objectShapes.map(shape => shape.id));
-      gesture = { pageId: editor.getCurrentPageId(), revision: pickTargetRevision(editor), guides, sheet, objectIds, objectShapes,
+      gesture = { pageId: editor.getCurrentPageId(), revision: pickTargetRevision(editor), guides, sheet, objectIds,
+        targetsAt: pickSnapTargets(editor, objectShapes, source.members),
         snapshots: new Map([[selectedKey(editor), source]]), created: new Set(), invalid: false, translated: false, nativeAxes: new Set() };
     }
     if (gesture && editor.isIn('select.translating')) {

@@ -223,12 +223,16 @@ describe('ordinary Pick guideline snapping through native public hooks', () => {
     });
   });
 
-  it('retains geometry snapping when native Alt dragging creates a copy', async () => {
+  it('retains geometry snapping when native Alt dragging creates a copy on a dense sheet', async () => {
     await harness(async ({ editor, snapping, ready, down, move, up, snapshot }) => {
       editor.createShapes([
         { id: 'shape:source', type: 'cad-path', x: 100, y: 100, props: { closed: false, points: [{ x: 0, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 200 }] } },
         { id: 'shape:target', type: 'cad-path', x: 600, y: 400, props: { closed: false, points: [{ x: 0, y: 0 }, { x: 80, y: 30 }] } },
       ]);
+      editor.createShapes(Array.from({ length: 100 }, (_, i) => ({
+        id: `shape:distant-${i}`, type: 'cad-path', x: 4000 + i * 100, y: 3000,
+        props: { closed: false, points: [{ x: 0, y: 0 }, { x: 70, y: 40 }] }
+      })));
       ready('shape:source'); const before = snapshot();
       await down({ x: 200, y: 200 }, { altKey: true }); await move({ x: 603, y: 402 }, { altKey: true });
       const copy = editor.getOnlySelectedShape();

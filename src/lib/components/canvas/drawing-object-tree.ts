@@ -139,7 +139,8 @@ export function captureDrawingObjectStack(editor: Editor): DrawingObjectStack | 
     .sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : a.id.localeCompare(b.id));
   // Duplicate indices in a damaged/imported stack do not define a reliable
   // position. Refuse a guess instead of rewriting unrelated objects.
-  if (new Set(siblings.map(shape => shape.index)).size !== siblings.length || selected.some(id => !siblings.some(shape => shape.id === id))) return null;
+  const siblingIds = new Set(siblings.map(shape => shape.id));
+  if (new Set(siblings.map(shape => shape.index)).size !== siblings.length || selected.some(id => !siblingIds.has(id))) return null;
   const signature = JSON.stringify([editor.getCurrentPageId(), parent, selected, siblings.map(shape => [shape.id, shape.type, shape.index])]);
   return { signature, selected, siblings };
 }

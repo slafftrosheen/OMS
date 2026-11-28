@@ -47,6 +47,25 @@ for (const mode of ['idea', 'order']) {
     expect((await scene(page)).tool).toBe('select');
   });
 
+  test(`${mode} drags selected rows together in the Objects stack and undoes the drop`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    const a = tree.getByRole('treeitem', { name: 'Letter A', exact: true });
+    const b = tree.getByRole('treeitem', { name: 'Panel B', exact: true });
+    const c = tree.getByRole('treeitem', { name: 'Panel C', exact: true });
+    await a.click(); await b.click({ modifiers: ['Control'] });
+    const before = await artwork(page);
+    await a.locator('.drawing-tree-label').dragTo(c, { targetPosition: { x: 48, y: 2 } });
+    const stack = async () => (await artwork(page)).sort((x: any, y: any) => x.index < y.index ? -1 : 1).map((shape: any) => shape.id);
+    await expect.poll(stack).toEqual(['shape:corel-c', 'shape:corel-a', 'shape:corel-b']);
+    expect([...(await scene(page)).selected].sort()).toEqual(['shape:corel-a', 'shape:corel-b']);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => artwork(page)).toEqual(before);
+    await page.getByRole('button', { name: 'Toggle read only', exact: true }).click();
+    await expect(a.locator('.drawing-tree-label')).toHaveAttribute('draggable', 'false');
+  });
+
   test(`${mode} relative object order persists and reverses selected slots`, async ({ page }) => {
     await load(page, mode);
     await pick(page, 'shape:corel-a', 'right');

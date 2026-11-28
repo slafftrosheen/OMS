@@ -12,7 +12,7 @@ export class DxfCommonLineLimitError extends RangeError {}
 
 type Axis = 'x' | 'y';
 type Interval = [number, number];
-type Edge = { entity: number; segment: number; a: CadPoint; b: CadPoint; rgb?: string; productionLayer?: string };
+type Edge = { entity: number; segment: number; a: CadPoint; b: CadPoint; rgb?: string; productionLayer?: string; lineweight?: number };
 type Line = { axis: Axis; slope: number; offset: number };
 type Group = { line: Line; anchor: CadPoint; edges: Edge[] };
 type Cut = { axis: Axis; intervals: Interval[] };
@@ -33,7 +33,7 @@ function straightEdges(entities: DxfEntity[]) {
       const b = nodes[(segment + 1) % nodes.length];
       if (a.outX || a.outY || b.inX || b.inY ||
           Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= MATCH_MM) continue;
-      edges.push({ entity, segment, a, b, rgb: source.rgb, productionLayer: source.productionLayer });
+      edges.push({ entity, segment, a, b, rgb: source.rgb, productionLayer: source.productionLayer, lineweight: source.lineweight });
       extent = Math.max(extent, Math.abs(a.x), Math.abs(a.y), Math.abs(b.x), Math.abs(b.y));
     }
   }
@@ -96,20 +96,28 @@ function groupEdges(edges: Edge[], extent: number) {
 
 /** Sweep overlapping spans once. Track distinct contours separately from
  * edge count so a self-overlapping contour cannot create a shared cut. */
-function visitSharedIntervals(group: Group, visit: (from: number, to: number, active: ReadonlyMap<number, number>, passes: number) => void) {
+function visitSharedIntervals(group: Group, visit: (from: number, to: number, active: ReadonlyMap<number, number>, passes: number, lineweight?: number) => void) {
   const axis = group.line.axis;
-  const events = group.edges.flatMap(({ a, b, entity }) => [
-    { position: Math.min(a[axis], b[axis]), entity, delta: 1 },
-    { position: Math.max(a[axis], b[axis]), entity, delta: -1 },
+  const events = group.edges.flatMap(({ a, b, entity, lineweight }) => [
+    { position: Math.min(a[axis], b[axis]), entity, lineweight, delta: 1 },
+    { position: Math.max(a[axis], b[axis]), entity, lineweight, delta: -1 },
   ]).sort((a, b) => a.position - b.position);
   const active = new Map<number, number>();
+  // A shared cut is emitted once. Preserve the widest explicit outline over
+  // this interval without scanning all overlapping contours on every event.
+  const weights = new Map<number, number>();
   let previous = events[0].position, activeEdges = 0;
   for (let i = 0; i < events.length;) {
     const { position } = events[i];
-    if (active.size > 1) visit(previous, position, active, activeEdges - 1);
+    if (active.size > 1) visit(previous, position, active, activeEdges - 1, weights.size ? Math.max(...weights.keys()) : undefined);
     // Endpoints close enough to represent the same junction share one event.
     while (i < events.length && events[i].position - position <= MATCH_MM) {
-      const { entity, delta } = events[i++];
+      const { entity, delta, lineweight } = events[i++];
+      if (lineweight !== undefined) {
+        const count = (weights.get(lineweight) ?? 0) + delta;
+        if (count) weights.set(lineweight, count);
+        else weights.delete(lineweight);
+      }
       const count = (active.get(entity) ?? 0) + delta;
       if (count) active.set(entity, count);
       else active.delete(entity);
@@ -154,7 +162,7 @@ function overlapIntervals(start: number, end: number, coverage: Interval[]): Int
 
 function openRuns(source: CadBezierNode[], cuts: Map<number, Cut>, entity: DxfEntity): DxfEntity[] {
   const { rgb, productionLayer } = entity;
-  const appearance = { rgb, ...(productionLayer ? { productionLayer } : {}) };
+  const appearance = { rgb, ...(productionLayer ? { productionLayer } : {}), ...(entity.lineweight !== undefined ? { lineweight: entity.lineweight } : {}) };
   const nodes: CadBezierNode[] = [], removed: number[] = [];
   for (const [segment, a] of source.entries()) {
     nodes.push(a);
@@ -196,10 +204,11 @@ export function buildDxfCommonLines(entities: DxfEntity[]) {
   let passesRemoved = 0, intervalsProcessed = 0;
   for (const group of groupEdges(edges, extent)) {
     const coverage: Interval[] = [];
-    visitSharedIntervals(group, (from, to, _active, passes) => {
+    visitSharedIntervals(group, (from, to, _active, passes, lineweight) => {
       const productionLayer = group.edges[0].productionLayer;
       shared.push({ type: 'polyline', points: [pointOnLine(group, from), pointOnLine(group, to)],
-        closed: false, rgb: group.edges[0].rgb, commonLine: true, ...(productionLayer ? { productionLayer } : {}) });
+        closed: false, rgb: group.edges[0].rgb, commonLine: true, ...(productionLayer ? { productionLayer } : {}),
+        ...(lineweight !== undefined ? { lineweight } : {}) });
       passesRemoved += passes;
       const last = coverage.at(-1);
       if (last?.[1] === from) last[1] = to;

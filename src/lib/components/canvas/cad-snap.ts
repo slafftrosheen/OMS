@@ -1,6 +1,7 @@
 import { atom, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { isCadSnapSuppressed, readCadSnapSettings, type CadSnapSettings } from './cad-snap-settings';
+import { isCadSnapTarget, isSnapEllipse, snapEllipseFrame } from './cad-snap-targets';
 import { cadSnapCenter, cadSnapGeometry, nearSnapBounds, nearbyCadSpans } from './cad-snap-spans';
 import { nearestDrawingGuidePoint, readDrawingGuides } from './drawing-guides';
 import { drawingPageBounds } from './drawing-pages';
@@ -92,12 +93,11 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
     ? [...query.onlyIds].flatMap(id => { const shape = editor.getShape(id); return shape ? [shape] : []; })
     : editor.getCurrentPageShapesSorted());
   for (const shape of shapes) {
-    if (shape.id === exclude || query.excludeIds?.has(shape.id) || query.onlyIds && !query.onlyIds.has(shape.id) || shape.opacity === 0 ||
-      ['group', 'order-details', 'order-address', 'profile-7st', 'cad-dimension'].includes(shape.type)) continue;
+    if (shape.id === exclude || query.excludeIds?.has(shape.id) || query.onlyIds && !query.onlyIds.has(shape.id) || !isCadSnapTarget(shape)) continue;
     // Clipped artwork has a different visible boundary. Do not target hidden nodes.
-    if (editor.getShapeMask?.(shape.id) || (shape.meta.omsVectorPaint as any)?.clips?.length) continue;
+    if (editor.getShapeMask?.(shape.id)) continue;
     const p = shape.props as Record<string, any>;
-    const analytic = shape.type === 'cad-ellipse' || shape.type === 'cad-arc' || shape.type === 'geo' && p.geo === 'ellipse';
+    const analytic = isSnapEllipse(shape);
     // Native page bounds use sampled vertices and can undershoot a rotated
     // ellipse. Its exact analytic envelope is checked below instead.
     if (!analytic) {
@@ -164,15 +164,12 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
       }
       if (settings.centers) offerLocal(editor.getShapeGeometry(shape).bounds.center, 'centers');
     } else if (analytic) {
-      const native = shape.type === 'geo', arc = shape.type === 'cad-arc';
-      const width = native ? Math.max(1, p.w) : p.w, height = native ? Math.max(1, p.h + (p.growY ?? 0)) : p.h;
-      const cx = arc ? 0 : width / 2, cy = arc ? 0 : height / 2;
-      const rx = arc ? p.radius : width / 2, ry = arc ? p.radius : height / 2;
+      const arc = shape.type === 'cad-arc';
+      const frame = snapEllipseFrame(shape, matrix);
+      if (!nearSnapBounds(frame, point, tolerance)) continue;
+      const { cx, cy, rx, ry, center, rotation } = frame;
       const start = arc ? p.startAngle : 0, end = arc ? p.endAngle : 360;
       const at = (angle: number) => ({ x: cx + rx * Math.cos(angle * Math.PI / 180), y: cy - ry * Math.sin(angle * Math.PI / 180) });
-      const center = world({ x: cx, y: cy }), rotation = matrix.rotation();
-      const c = Math.cos(rotation), s = Math.sin(rotation), w = Math.hypot(rx * c, ry * s), h = Math.hypot(rx * s, ry * c);
-      if (Math.abs(point.x - center.x) > w + tolerance || Math.abs(point.y - center.y) > h + tolerance) continue;
       if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) {
         intersections.push({ kind: 'ellipse', ellipse: { center, rx, ry, rotation, start, end } });
       }
