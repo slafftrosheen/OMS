@@ -23,7 +23,7 @@ export function filePreviewKind(name?: string | null, mime?: string | null): Fil
   // Some CAD producers use text/plain for ASCII DXF. Prefer explicit non-generic
   // media types for all other files, including an error page named drawing.pdf.
   const ext = (name ?? '').trim().toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
-  if (type === 'application/zip' && (ext === 'xlsx' || ext === 'docx')) return ext;
+  if ((type === 'application/zip' || type === 'application/x-zip-compressed') && (ext === 'xlsx' || ext === 'docx')) return ext;
   if (type === 'text/plain' && ext === 'dxf') return 'dxf';
   if (['text/plain', 'text/csv', 'application/csv', 'text/tab-separated-values'].includes(type ?? '')) {
     return !ext || extensions[ext] === 'text' ? 'text' : 'other';

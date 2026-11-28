@@ -1,11 +1,43 @@
 import { describe, expect, it } from 'vitest';
 import { buildOrderFileLink, formatFileRecord, safeDownloadFilename, storageKeyFromFileRow, canDeleteGlobalFile } from './contract';
-import { normalizeOrderFile } from './order-storage';
+import assert from 'node:assert/strict';
+import { typedOrderFile } from '../../order/file-limits';
+import { filePreviewKind } from '../../files/file-preview';
+import { matchesOrderFileSignature, normalizeOrderFile } from './order-storage';
 
 describe('order file storage and DTO contract', () => {
   it('accepts the DXF MIME type supplied by Chromium file selection', () => {
     expect(normalizeOrderFile({name:'sign.dxf',type:'image/vnd.dxf',size:613}).mime)
       .toBe('application/dxf');
+  });
+  it('keeps OS-provided MIME aliases consistent from intake to upload and preview', async () => {
+    for (const [ext, declared, canonical] of [
+      ['docx', 'application/zip', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+      ['xlsx', 'application/x-zip-compressed', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+      ['dxf', 'text/plain', 'application/dxf'], ['dxf', 'image/x-dxf', 'application/dxf'],
+      ['pdf', 'application/x-pdf', 'application/pdf']
+    ]) {
+      const file = new File(['original bytes'], `proof.${ext}`, { type: declared, lastModified: 12345 });
+      assert.equal(filePreviewKind(file.name, file.type), ext);
+      assert.equal(normalizeOrderFile(file).mime, canonical);
+      const typed = typedOrderFile(file);
+      assert.equal(typed.type, canonical);
+      assert.equal(typed.lastModified, file.lastModified);
+      assert.equal(await typed.text(), 'original bytes');
+      assert.equal(typedOrderFile(typed), typed);
+    }
+    for (const [name, type] of [['a.xlsx', 'text/html'], ['a.docx', 'application/pdf'], ['a.png', 'image/jpeg']]) {
+      const mismatched = new File(['data'], name, { type });
+      assert.throws(() => normalizeOrderFile(mismatched), /MIME/);
+      assert.equal(typedOrderFile(mismatched), mismatched);
+    }
+  });
+  it('distinguishes Office packages from empty ZIPs and malformed ZIP prefixes', () => {
+    const bytes = (a: number, b: number) => Uint8Array.of(0x50, 0x4b, a, b);
+    assert.equal(matchesOrderFileSignature('docx', bytes(3,4)), true);
+    assert.equal(matchesOrderFileSignature('xlsx', bytes(5,6)), false);
+    assert.equal(matchesOrderFileSignature('zip', bytes(5,6)), true);
+    assert.equal(matchesOrderFileSignature('zip', bytes(3,8)), false);
   });
   it('links file metadata through the deployed junction columns', () => {
     expect(buildOrderFileLink('order-1', 'file-1', 'sketch', 'drawing.pdf')).toEqual({

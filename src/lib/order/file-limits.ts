@@ -1,3 +1,5 @@
+import { filePreviewKind } from '../files/file-preview';
+
 export const MAX_ORDER_FILE_BYTES = 25 * 1024 * 1024;
 
 export const ORDER_FILE_MIME: Readonly<Record<string, string>> = Object.freeze(Object.assign(Object.create(null), {
@@ -18,12 +20,25 @@ export function orderFileProblem(file: Pick<File, 'name' | 'size'>): 'fileSizeLi
   return null;
 }
 
-/** Drag-and-drop and some OS pickers omit a known file's MIME. Keep the
- * original bytes and let the upload endpoint verify the content signature. */
+/** Keep the upload contract in sync with formats the shared viewer can identify.
+ * The server still checks the original file signature before storing it. */
+export function orderFileMime(name: string, rawType: string): string | undefined {
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
+  const canonical = extension && ORDER_FILE_MIME[extension];
+  if (!canonical) return;
+  const declared = rawType.split(';')[0].trim().toLowerCase();
+  if (!declared || declared === canonical || ['application/octet-stream', 'binary/octet-stream', 'application/binary'].includes(declared)) return canonical;
+  if (extension === 'zip' && declared === 'application/x-zip-compressed') return canonical;
+  if (extension === 'png' && declared === 'image/x-png' || (extension === 'jpg' || extension === 'jpeg') && declared === 'image/pjpeg') return canonical;
+  // These formats each have a distinct preview kind. The image viewer covers
+  // many formats, so its general 'image' result cannot validate an extension.
+  if (filePreviewKind(name, declared) === extension) return canonical;
+}
+
+/** Browsers may label a DOCX as ZIP or an ASCII DXF as plain text. Preserve
+ * the bytes and last-modified date while uploading with the canonical MIME. */
 export function typedOrderFile(file: File): File {
-  if (file.type && file.type !== 'application/octet-stream') return file;
-  const dot = file.name.lastIndexOf('.');
-  const mime = dot < 0 ? undefined : ORDER_FILE_MIME[file.name.slice(dot + 1).toLowerCase()];
+  const mime = orderFileMime(file.name, file.type);
   return mime && mime !== file.type
     ? new File([file], file.name, { type: mime, lastModified: file.lastModified })
     : file;

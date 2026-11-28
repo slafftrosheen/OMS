@@ -1,5 +1,4 @@
-import { drawingFileKind } from '$lib/components/canvas/drawing-file-types';
-import { MAX_ORDER_FILE_BYTES, ORDER_FILE_MIME } from '$lib/order/file-limits';
+import { MAX_ORDER_FILE_BYTES, ORDER_FILE_MIME, orderFileMime } from '$lib/order/file-limits';
 
 export { MAX_ORDER_FILE_BYTES } from '$lib/order/file-limits';
 
@@ -14,10 +13,8 @@ export function normalizeOrderFile(file: Pick<File,'name'|'type'|'size'>) {
   const dot=file.name.lastIndexOf('.');
   const ext=dot < 0 ? '' : file.name.slice(dot+1).toLowerCase();
   const expected=MIME[ext];
-  const declared=file.type.split(';')[0].trim().toLowerCase();
   if (!expected || !file.name.trim()) throw new Error('Unsupported file type');
-  if (declared && declared !== 'application/octet-stream' && declared !== expected &&
-      drawingFileKind({ name: '', type: declared }) !== ext) {
+  if (!orderFileMime(file.name, file.type)) {
     throw new Error('File extension does not match its MIME type');
   }
   if (file.size < 1 || file.size > MAX_ORDER_FILE_BYTES) throw new Error('File must be 1 byte–25 MiB');
@@ -39,8 +36,8 @@ export function matchesOrderFileSignature(extension: string, bytes: Uint8Array) 
     case 'jpg': case 'jpeg': return b[0]===255 && b[1]===216 && b[2]===255;
     case 'gif': return prefix('GIF87a') || prefix('GIF89a');
     case 'webp': return prefix('RIFF') && b[8]===87 && b[9]===69 && b[10]===66 && b[11]===80;
-    case 'zip': case 'docx': case 'xlsx':
-      return b[0]===80 && b[1]===75 && [3,5,7].includes(b[2]) && [4,6,8].includes(b[3]);
+    case 'docx': case 'xlsx': return prefix('PK\x03\x04');
+    case 'zip': return prefix('PK\x03\x04') || prefix('PK\x05\x06') || prefix('PK\x07\x08');
     default: return b.length>0;
   }
 }

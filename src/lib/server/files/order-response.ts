@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { localStoragePath, openLegacyLocalFile } from '../storage/local-file-response';
 import { ORDER_FILE_BUCKET, orderStorageLocation } from './order-storage';
 import { fetchPrivateObject, servePrivateFile } from './private-response';
 
@@ -15,17 +17,6 @@ export function serveOrderStoredFile(locals: App.Locals, row: Record<string, any
       await response.body?.cancel();
     }
     // Historical installations could save to the local StorageService.
-    const { storageService } = await import('$lib/server/storage/StorageService');
-    try {
-      const { buffer } = await storageService.download(key);
-      if (range && (size !== buffer.length || range.end >= buffer.length)) return new Response(null, { status: 503 });
-      const bytes = range ? buffer.subarray(range.start, range.end + 1) : buffer;
-      return new Response(request.method === 'HEAD' ? null : new Uint8Array(bytes), {
-        status: range ? 206 : 200, headers: {
-          'Content-Length': String(bytes.length),
-          ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${buffer.length}` } : {})
-        }
-      });
-    } catch { return new Response(null, { status: 404 }); }
+    return openLegacyLocalFile(request, localStoragePath(path.resolve('storage'), key), range);
   });
 }

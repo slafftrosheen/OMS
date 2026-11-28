@@ -36,7 +36,7 @@ function unavailable(status: number) {
 /** Called after the caller has authorized the metadata row. The short-lived
  * Storage URL stays on the server. Only the requested bytes cross from Storage. */
 export async function fetchPrivateObject(locals: Pick<App.Locals, 'supabase'>, bucket: string, key: string,
-  request: Request, range: ByteRange | null, fetcher: typeof fetch = fetch): Promise<Response> {
+  request: Request, range: string | null, fetcher: typeof fetch = fetch): Promise<Response> {
   const signed = await locals.supabase.storage.from(bucket).createSignedUrl(key, 60);
   if (signed.error || !signed.data?.signedUrl) {
     const storageError = signed.error as { statusCode?: string; status?: number } | null;
@@ -44,7 +44,7 @@ export async function fetchPrivateObject(locals: Pick<App.Locals, 'supabase'>, b
     return unavailable(!code || code >= 500 ? 503 : 404);
   }
   const headers = new Headers({ 'Accept-Encoding': 'identity' });
-  if (range) headers.set('Range', `bytes=${range.start}-${range.end}`);
+  if (range) headers.set('Range', range);
   return fetcher(signed.data.signedUrl, {
     method: request.method === 'HEAD' ? 'HEAD' : 'GET', headers, signal: request.signal, redirect: 'error', credentials: 'omit'
   });
@@ -71,7 +71,7 @@ function checkedBody(body: ReadableStream<Uint8Array>, length: number) {
 }
 
 export async function servePrivateFile(request: Request, file: FileInfo,
-  open: (range: ByteRange | null) => Promise<Response>): Promise<Response> {
+  open: (range: string | null) => Promise<Response>): Promise<Response> {
   const headers = downloadHeaders(file);
   const size = typeof file.size === 'number' && Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : null;
   const head = request.method === 'HEAD';
@@ -81,13 +81,17 @@ export async function servePrivateFile(request: Request, file: FileInfo,
   }
   // This response has no reusable public validator. A conditional Range must
   // receive the complete representation if its validator cannot be matched.
-  const range = size === null || head || request.headers.has('if-range') ? null : fileByteRange(request.headers.get('range'), size);
+  const requested = head || request.headers.has('if-range') ? null : request.headers.get('range')?.trim() || null;
+  // A missing DB size is common for older files. Keep suffix/open-ended ranges
+  // intact until the backing store supplies the actual representation length.
+  const range = fileByteRange(requested, size ?? Number.MAX_SAFE_INTEGER);
   if (range === false) {
-    headers.set('Content-Range', `bytes */${size}`);
+    if (size !== null) headers.set('Content-Range', `bytes */${size}`);
     return new Response(null, { status: 416, headers });
   }
+  const rangeHeader = range && size !== null ? `bytes=${range.start}-${range.end}` : requested;
   let upstream: Response;
-  try { upstream = await open(range); } catch (err) {
+  try { upstream = await open(rangeHeader); } catch (err) {
     if (request.signal.aborted) throw err;
     return unavailable(503);
   }
@@ -95,16 +99,32 @@ export async function servePrivateFile(request: Request, file: FileInfo,
     void upstream.body?.cancel().catch(() => {});
     return unavailable(status);
   };
+  if (upstream.status === 416 && requested && size === null) {
+    const match = /^bytes \*\/(\d+)$/i.exec(upstream.headers.get('content-range') || '');
+    const actual = Number(match?.[1]);
+    if (!Number.isSafeInteger(actual) || fileByteRange(requested, actual) !== false) return reject(503);
+    void upstream.body?.cancel().catch(() => {});
+    headers.set('Content-Range', `bytes */${actual}`);
+    return new Response(null, { status: 416, headers });
+  }
   if (![200, 206].includes(upstream.status)) return reject([400, 401, 403, 404, 410].includes(upstream.status) ? 404 : 503);
   const partial = upstream.status === 206;
   const upstreamLength = contentLength(upstream.headers);
-  const expected = partial && range ? range.end - range.start + 1 : size;
-  if (partial && (!range || upstream.headers.get('content-range') !== `bytes ${range.start}-${range.end}/${size}`) ||
-      expected !== null && upstreamLength !== null && upstreamLength !== expected) return reject(503);
+  let expected = size;
+  if (partial) {
+    const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(upstream.headers.get('content-range') || '');
+    const actual = Number(match?.[3]);
+    if (!match || !Number.isSafeInteger(actual) || size !== null && actual !== size) return reject(503);
+    const interval = fileByteRange(requested, actual);
+    if (!interval || interval.start !== Number(match[1]) || interval.end !== Number(match[2])) return reject(503);
+    expected = interval.end - interval.start + 1;
+    headers.set('Content-Range', `bytes ${interval.start}-${interval.end}/${actual}`);
+  } else if (requested || size === null && upstream.headers.get('accept-ranges')?.toLowerCase() !== 'bytes') {
+    headers.set('Accept-Ranges', 'none');
+  }
+  if (expected !== null && upstreamLength !== null && upstreamLength !== expected) return reject(503);
   const length = expected ?? upstreamLength;
   if (length !== null) headers.set('Content-Length', String(length));
-  if (partial && range) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
-  else if (range || size === null) headers.set('Accept-Ranges', 'none');
   if (head) { void upstream.body?.cancel().catch(() => {}); return new Response(null, { headers }); }
   if (!upstream.body && length !== 0) return reject(503);
   const body = upstream.body && expected !== null && upstreamLength === null ? checkedBody(upstream.body, expected) : upstream.body;

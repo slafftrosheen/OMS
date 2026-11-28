@@ -5,6 +5,7 @@ import { supabase } from '../supabase';
 import fs from 'fs/promises';
 import path from 'path';
 import { existsSync, mkdirSync } from 'fs';
+import { localStoragePath } from './local-file-response';
 
 const STORAGE_BUCKET = 'order-files';
 
@@ -63,9 +64,7 @@ class StorageService {
     }
 
     private getLocalPath(key: string): string {
-        // Prevent directory traversal
-        const safeKey = key.replace(/\.\./g, '');
-        return path.join(this.localDir, safeKey);
+        return localStoragePath(this.localDir, key);
     }
 
     /**
