@@ -53,7 +53,8 @@ export function shapeCadLocalContours(editor: Editor, shape: TLShape, toleranceC
         -p.radius,
         (p.startAngle * Math.PI) / 180,
         ((p.endAngle - p.startAngle) * Math.PI) / 180,
-        step
+        step,
+        Math.abs(p.endAngle - p.startAngle) >= 360
       )
     ];
   } else if (

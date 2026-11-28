@@ -166,7 +166,7 @@ export function mapContours(contours: CadContour[], transform: (p: CadPoint) => 
     })
   }));
 }
-/** Cubic approximation used only by explicit Convert to curves; native CAD circles stay analytic. */
+/** Approximate an analytic arc as cubics, retaining endpoint tangents. */
 export function arcContour(
   cx: number,
   cy: number,
@@ -174,7 +174,8 @@ export function arcContour(
   ry: number,
   start: number,
   sweep: number,
-  maxStep = Math.PI / 2
+  maxStep = Math.PI / 2,
+  closeFullTurn = true
 ): CadContour {
   const count = Math.max(1, Math.ceil(Math.abs(sweep) / maxStep)),
     step = sweep / count;
@@ -193,7 +194,7 @@ export function arcContour(
       mode: 'smooth'
     });
   }
-  const closed = Math.abs(Math.abs(sweep) - Math.PI * 2) < 1e-8;
+  const closed = closeFullTurn && Math.abs(Math.abs(sweep) - Math.PI * 2) < 1e-8;
   if (closed) {
     const last = nodes.pop()!;
     nodes[0].inX = last.inX;

@@ -6,15 +6,18 @@ import { drawingTransaction } from './drawing-commands';
 import { TRANSFORM_ANCHORS, transformAnchorPoint, type TransformAnchor } from './drawing-transform';
 import { assertCadEditable, cadRevision, CadOperationError } from './cad-plans';
 import { curveBounds, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
-import { validCadPoint, validCadPoints, type CadPoint } from './cad-settings';
+import { cadMmPerPixel, DEFAULT_CAD_SETTINGS, readCadSettings, validCadPoint, validCadPoints, type CadPoint } from './cad-settings';
 import { multiplyMatrix, transformAppearance, type VectorMatrix } from './cad-appearance';
 import { validVectorPaint } from './cad-paint';
 import { paintMetadata } from './cad-vector';
 import { convertedCurvePaint, shapeCadLocalContours } from './cad-editing';
 import { retainCadSourceGroups } from './cad-source-groups';
 import { affineEllipseBounds, decomposeSkewEllipse } from './drawing-skew-ellipse';
+import { cadAppearanceGeometry } from './cad-shape-appearance';
+import type { CadDimensionLink } from './cad-dimension-links';
 
 export const MAX_SKEW_ANGLE = 80;
+const MAX_SKEW_STRETCH = 1 + Math.tan(MAX_SKEW_ANGLE * Math.PI / 180);
 export type SkewAxis = 'horizontal' | 'vertical';
 export interface SkewOptions {
   axis: SkewAxis;
@@ -69,6 +72,13 @@ function localContours(editor: Editor, shape: TLShape): CadContour[] {
   if (shape.type === 'line' && shape.props.spline === 'line') {
     const nodes = sortedLinePoints(shape).map(([, point]) => nodeAt(point));
     return [{ closed: false, nodes }];
+  }
+  if (shape.type === 'cad-arc') {
+    try { cadAppearanceGeometry(shape); } catch { throw new CadOperationError('curves'); }
+    // Keep the converted curve within the same 0.005 mm budget at every
+    // supported shear angle, including on scaled drawings.
+    const mmPerPixel = cadMmPerPixel(readCadSettings(editor) ?? DEFAULT_CAD_SETTINGS);
+    return shapeCadLocalContours(editor, shape, .005 / (mmPerPixel * MAX_SKEW_STRETCH));
   }
   if (shape.type === 'geo') {
     if (props.text || props.url || props.growY || props.dash !== 'solid' ||
@@ -177,7 +187,8 @@ function selection(editor: Editor) {
     const pageContours = mapContours(contours, point => editor.getShapePageTransform(shape).applyToPoint(point));
     if (!validContours(pageContours)) throw new CadOperationError('bounds');
     const ellipse = ellipseSize(shape);
-    const bounds = ellipse ? affineEllipseBounds(ellipse.w, ellipse.h, pageMatrix(editor, shape)) : curveBounds(pageContours);
+    const bounds = shape.type === 'cad-arc' ? getCadShapePageBounds(editor, shape)! :
+      ellipse ? affineEllipseBounds(ellipse.w, ellipse.h, pageMatrix(editor, shape)) : curveBounds(pageContours);
     return { shape, contours, pageContours, bounds };
   });
   if (!leaves.length) throw new CadOperationError('selection');
@@ -219,6 +230,14 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
     throw new CadOperationError('invalid');
   if (Math.abs(options.angle) < 1e-9) throw new CadOperationError('unchanged');
   const { roots, shapes, leaves, bounds } = selection(editor);
+  if (!options.keepOriginal) {
+    const arcs = new Set(leaves.filter(({ shape }) => shape.type === 'cad-arc').map(({ shape }) => shape.id));
+    if (arcs.size && editor.getCurrentPageShapesSorted().some(shape => {
+      if (shape.type !== 'cad-dimension') return false;
+      const { link } = shape.props as { link?: CadDimensionLink };
+      return link && ['angular', 'radius', 'diameter'].includes(link.kind) && link.sourceIds.some(id => arcs.has(id as TLShapeId));
+    })) throw new CadOperationError('arcDimension');
+  }
   const anchor = transformAnchorPoint(bounds, options.anchor);
   const factor = Math.tan(options.angle * Math.PI / 180);
   const shear: VectorMatrix = options.axis === 'horizontal'
@@ -253,7 +272,7 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
       props = { ...shape.props, w: conic.w, h: conic.h };
       paintMatrix = conic.paintMatrix;
       resultBounds = affineEllipseBounds(ellipse.w, ellipse.h, multiplyMatrix(shear, forward));
-    } else if (shape.type === 'geo') {
+    } else if (shape.type === 'geo' || shape.type === 'cad-arc') {
       type = 'cad-bezier';
       props = { color: shape.props.color, fillRule: 'evenodd', contours: next };
       meta = { ...meta, omsVectorPaint: paintMetadata(convertedCurvePaint(editor, shape)) };
@@ -289,7 +308,7 @@ function sameValues(actual: object, expected: object) {
     Object.entries(expected).every(([key, value]) => JSON.stringify((actual as Record<string, unknown>)[key]) === JSON.stringify(value));
 }
 
-/** Keep source identity and stacking when a polygon becomes a curve. Copy mode
+/** Keep source identity and stacking when a polygon or arc becomes a curve. Copy mode
  * makes one complete hierarchy above its originals. */
 export function applySkewPlan(editor: Editor, plan: SkewPlan): boolean {
   const finishes: Array<(committed: boolean) => void> = [];

@@ -25,7 +25,7 @@ Snapping starts enabled for new users. All object, construction, guide, page and
 
 For a single editable object, **Properties** exposes its position, size and angle in the document units. It shares the reference point and proportional resize setting with the property bar. Enter or Tab applies a value. Escape discards the edit.
 
-Side-arrow skew supports CAD paths, Bézier curves, straight native lines, eligible ellipses and plain unlabeled native polygons. An ellipse retains its analytic shape. Skewing a supported native polygon turns it into an editable curve and preserves its object ID. Undo restores its previous shape type. For text and circular arcs, use the explicit curve conversion if you want to skew the resulting outlines.
+Side-arrow skew supports CAD paths, Bézier curves, straight native lines, circular arcs, eligible ellipses and plain unlabeled native polygons. Ellipses keep their analytic shape. Skewing an arc produces an open Bézier curve with a conversion tolerance of 0.005 mm. Converted arcs and polygons keep their object IDs and Undo restores the original shape type. If an arc supplies a radius, diameter or angular dimension, choose **Keep original** in the Skew panel to transform a copy. Convert text to outlines before skewing it.
 
 The property bar follows the active tool and selection:
 

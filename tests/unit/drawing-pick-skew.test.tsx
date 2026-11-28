@@ -57,7 +57,7 @@ async function harness(run: (value: any) => Promise<void>) {
   const { EditorComponentsProvider } = await import('../../node_modules/@tldraw/editor/dist-esm/lib/hooks/useEditorComponents.mjs');
   const { useCanvasEvents } = await import('../../node_modules/@tldraw/editor/dist-esm/lib/hooks/useCanvasEvents.mjs');
   const { useDocumentEvents } = await import('../../node_modules/@tldraw/editor/dist-esm/lib/hooks/useDocumentEvents.mjs');
-  const { CadPathShapeUtil } = await import('../../src/lib/components/canvas/shapes/CadShapes');
+  const { CadPathShapeUtil, CadArcShapeUtil } = await import('../../src/lib/components/canvas/shapes/CadShapes');
   const { CadBezierShapeUtil } = await import('../../src/lib/components/canvas/shapes/CadBezierShape');
   const { DrawingPickSelectionForeground, DrawingPickHandles } = await import('../../src/lib/components/canvas/DrawingPickSelectionForeground');
   const skew = await import('../../src/lib/components/canvas/drawing-pick-skew');
@@ -65,7 +65,7 @@ async function harness(run: (value: any) => Promise<void>) {
   const pointerClaim = await import('../../src/lib/components/canvas/drawing-pointer-gesture');
   const { VECTOR_DEFAULT_PAINT } = await import('../../src/lib/components/canvas/cad-paint');
   const { nodeAt } = await import('../../src/lib/components/canvas/cad-curves');
-  const shapeUtils = [...tldraw.defaultShapeUtils, CadPathShapeUtil, CadBezierShapeUtil];
+  const shapeUtils = [...tldraw.defaultShapeUtils, CadPathShapeUtil, CadArcShapeUtil, CadBezierShapeUtil];
   const container = document.createElement('div'); container.className = 'tl-container'; container.tabIndex = 0;
   document.body.append(container);
   const rect = env.win.DOMRect.fromRect({ x: 100, y: 60, width: 800, height: 600 });
@@ -229,18 +229,22 @@ describe('Pick rotate/skew with native tldraw and DOM events', () => {
     });
   });
 
-  it('skews a solid native rectangle from the Pick edge and restores the native record on Undo', async () => {
+  for (const sample of [
+    { name: 'solid rectangle', type: 'geo', props: { geo: 'rectangle', w: 100, h: 80, dash: 'solid', fill: 'solid' }, start: { x: 150, y: 100 } },
+    { name: 'circular arc', type: 'cad-arc', props: { radius: 40, startAngle: 0, endAngle: 180 }, start: { x: 100, y: 60 } },
+  ]) it(`skews a ${sample.name} from the Pick edge and restores the original record on Undo`, async () => {
     await harness(async ({ editor, container, add, enable, edge, screen, pointer, act }) => {
-      const id = await add('panel', { type: 'geo', props: { geo: 'rectangle', w: 100, h: 80, dash: 'solid', fill: 'solid' } });
+      const id = await add('panel', { type: sample.type, props: sample.props });
       const before = structuredClone(editor.getShape(id));
       await enable();
       assert.equal(container.querySelectorAll('[data-drawing-skew-edge]').length, 4);
-      const start = screen({ x: 150, y: 100 }), end = { x: start.x + 40, y: start.y };
+      const start = screen(sample.start), end = { x: start.x + 40, y: start.y };
       await pointer(edge(), 'pointerdown', start); await pointer(document.body, 'pointermove', end);
       assert.deepEqual(editor.getShape(id), before);
       await pointer(document.body, 'pointerup', end);
       const after = structuredClone(editor.getShape(id));
       assert.equal(after.type, 'cad-bezier'); assert.equal(after.parentId, before.parentId);
+      assert.equal(after.props.contours[0].closed, sample.type === 'geo');
       assert.equal(after.index, before.index); assert.deepEqual(editor.getSelectedShapeIds(), [id]);
       await act(async () => editor.undo()); assert.deepEqual(editor.getShape(id), before);
       await act(async () => editor.redo()); assert.deepEqual(editor.getShape(id), after);
