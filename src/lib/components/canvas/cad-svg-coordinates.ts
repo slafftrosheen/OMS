@@ -96,11 +96,15 @@ function mapViewport(element: Element, width: number, height: number, box: numbe
 }
 
 /** Map viewBox user coordinates to the intrinsic CSS-pixel viewport. */
-export function svgViewport(root: Element) {
+export function svgViewport(root: Element, attr: (name: string) => string | undefined = name => root.getAttribute(name)?.trim()) {
   const box = svgViewBox(root);
-  const widthText = root.getAttribute('width')?.trim(), heightText = root.getAttribute('height')?.trim();
-  let width = widthText && !widthText.endsWith('%') ? svgLength(widthText) : undefined;
-  let height = heightText && !heightText.endsWith('%') ? svgLength(heightText) : undefined;
+  const dimension = (axis: 'width' | 'height') => {
+    // SVG image previews take their intrinsic size from the root attributes.
+    // A CSS-only drawing can still declare a physical page for editable import.
+    const value = root.getAttribute(axis)?.trim() || attr(axis);
+    return value && value !== 'auto' && !value.endsWith('%') ? svgLength(value) : undefined;
+  };
+  let width = dimension('width'), height = dimension('height');
   const estimated = width === undefined && height === undefined;
   if (box) {
     width = width ?? (height === undefined ? box[2] : height * box[2] / box[3]);

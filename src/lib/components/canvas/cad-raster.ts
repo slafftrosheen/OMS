@@ -32,12 +32,14 @@ export async function encodePdfRaster(
     width * height > 32 * 1024 * 1024
   )
     throw new Error("limit");
-  const source = document.createElement("canvas");
-  source.width = width;
-  source.height = height;
-  const ctx = source.getContext("2d")!;
-  if (image.bitmap) ctx.drawImage(image.bitmap, 0, 0);
-  else {
+  // A fully rendered PDF page is already a correctly sized 2D canvas.
+  const pageCanvas = typeof HTMLCanvasElement !== "undefined" && image.bitmap instanceof HTMLCanvasElement &&
+    image.bitmap.width === width && image.bitmap.height === height ? image.bitmap as HTMLCanvasElement : undefined;
+  const canvas = pageCanvas ?? document.createElement("canvas");
+  if (!pageCanvas) { canvas.width = width; canvas.height = height; }
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  if (image.bitmap && !pageCanvas) ctx.drawImage(image.bitmap, 0, 0);
+  else if (!image.bitmap) {
     const out = ctx.createImageData(width, height),
       d = image.data;
     const length =
@@ -62,21 +64,26 @@ export async function encodePdfRaster(
     }
     ctx.putImageData(out, 0, 0);
   }
-  const canvas = source,
-    target = ctx;
-  const rgba = target.getImageData(0, 0, width, height).data;
-  let transparent = false;
-  for (let i = 3; i < rgba.length; i += 4)
-    if (rgba[i] !== 255) {
-      transparent = true;
-      break;
-    }
-  const png = canvas.toDataURL("image/png");
-  if (png.length > Math.ceil((25 * 1024 * 1024 * 4) / 3) + 32)
-    throw new Error("limit");
-  // Large originals are private file references; snapshots never carry their pixels.
+  const maxBytes = 25 * 1024 * 1024;
+  const hasAlpha = (rgba: Uint8ClampedArray) => {
+    for (let i = 3; i < rgba.length; i += 4) if (rgba[i] !== 255) return true;
+    return false;
+  };
   if (options.store) {
-    const blob = await (await fetch(png)).blob();
+    let transparent = false;
+    if (image.bitmap || image.kind === 3) {
+      // A staged file needs only the alpha flag. Limit each readback to 4 MiB.
+      const rows = Math.max(1, Math.floor(1024 * 1024 / width));
+      for (let y = 0; y < height && !transparent; y += rows) {
+        transparent = hasAlpha(ctx.getImageData(0, y, width, Math.min(rows, height - y)).data);
+      }
+    }
+    const blob = typeof canvas.toBlob === "function"
+      ? await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+        value => value ? resolve(value) : reject(new Error("image")), "image/png",
+      ))
+      : await (await fetch(canvas.toDataURL("image/png"))).blob();
+    if (blob.size > maxBytes) throw new Error("limit");
     const stored = await options
       .store(
         new File([blob], options.name ?? "PDF-image.png", {
@@ -97,6 +104,10 @@ export async function encodePdfRaster(
       hasAlpha: transparent,
     };
   }
+  const png = canvas.toDataURL("image/png");
+  if (png.length > Math.ceil((maxBytes * 4) / 3) + 32) throw new Error("limit");
+  const rgba = ctx.getImageData(0, 0, width, height).data;
+  const transparent = hasAlpha(rgba);
   const rgb = new Uint8Array(width * height * 3),
     alpha = transparent ? new Uint8Array(width * height) : undefined;
   for (let i = 0; i < width * height; i++) {

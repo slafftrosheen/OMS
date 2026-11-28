@@ -1,5 +1,7 @@
 import { filePreviewKind } from '../files/file-preview';
 import { readPreviewBlob } from '../files/preview-source';
+import { finishDxfWorkAsync } from '../components/canvas/cad-dxf-work';
+import type { DxfDrawing } from '../components/canvas/cad-import';
 
 export const DXF_PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
 export interface DxfPreviewData {
@@ -21,27 +23,35 @@ export async function loadDxfPreview(source: File | string, signal: AbortSignal,
   const blob = await readPreviewBlob(source, DXF_PREVIEW_MAX_BYTES, signal, openedFile);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   signal.throwIfAborted();
-  const [{ readCadDxf }, { DEFAULT_CAD_SETTINGS }, { curveBounds, curvePathData }, { decodeDxf }] = await Promise.all([
+  const [{ readCadDxfAsync }, { DEFAULT_CAD_SETTINGS }, { curveBounds, curvePathData }, { decodeDxfAsync, dxfContainsText }] = await Promise.all([
     import('$lib/components/canvas/cad-import'), import('$lib/components/canvas/cad-settings'),
     import('$lib/components/canvas/cad-curves'), import('$lib/components/canvas/cad-dxf-decode')
   ]);
   signal.throwIfAborted();
-  const text = decodeDxf(bytes);
+  const text = await decodeDxfAsync(bytes, signal);
   // Only drawings with lettering need the same fallback font as editable imports.
-  const hasText = /(?:^|[\r\n])[ \t]*0[ \t]*(?:\r\n|\n|\r)[ \t]*(?:TEXT|MTEXT|ATTRIB|ATTDEF)[ \t]*(?=[\r\n]|$)/i.test(text);
   let font;
-  if (hasText) {
+  if (dxfContainsText(text)) {
     const { getCadFont } = await import('$lib/components/canvas/cad-text');
     font = await getCadFont('sans').catch(() => undefined);
     signal.throwIfAborted();
   }
-  const plan = readCadDxf(DEFAULT_CAD_SETTINGS, text, { keepCoordinates: true, font });
+  const plan = await readCadDxfAsync(DEFAULT_CAD_SETTINGS, text, { keepCoordinates: true, font }, signal);
+  return finishDxfWorkAsync(buildPreviewPaths(plan, curveBounds, curvePathData), signal);
+}
+
+function* buildPreviewPaths(
+  plan: DxfDrawing,
+  curveBounds: typeof import('../components/canvas/cad-curves').curveBounds,
+  curvePathData: typeof import('../components/canvas/cad-curves').curvePathData
+): Generator<void, DxfPreviewData> {
   if (!plan.contours.length) throw new Error('unsupported');
   const bounds = curveBounds(plan.contours);
   let maxWidth = 0;
   const paths: DxfPreviewData['paths'] = [];
   let firstContour = 0;
-  for (const shape of plan.shapes) {
+  for (const [index, shape] of plan.shapes.entries()) {
+    if (index % 8 === 0) yield;
     // The reader emits contours in entity order. Béziers may have several
     // contours (hatch islands and glyph counters). Analytic arcs have one.
     const count = Array.isArray(shape.props.contours) ? shape.props.contours.length : 1;

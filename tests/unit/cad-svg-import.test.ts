@@ -26,6 +26,37 @@ function load(content: string, attributes = 'width="100mm" height="50mm" viewBox
 const near = (value: number, expected: number) => assert.ok(Math.abs(value - expected) < 1e-7, `${value} ≠ ${expected}`);
 
 describe('editable SVG exchange', () => {
+  it('resolves the CSS page size and editable shape geometry in the current viewport', () => {
+    const { document, widthMm } = load(`<style>#sheet{width:50.8mm;height:25.4mm}
+      .plate{x:5px;y:2px;width:25%;height:4px} .bore{cx:60;cy:20;rx:5px}</style>
+      <rect class="plate" x="0" height="40" style="y:3px"/>
+      <ellipse class="bore"/><circle cx="1" cy="1" r="1" style="cx:20%;cy:50%;r:4px"/>
+      <rect width="20" height="10" style="width:auto"/> `, 'id="sheet" viewBox="0 0 96 48"');
+    near(widthMm, 50.8);
+    assert.equal(document.paths.length, 3);
+    const [plate, bore, circle] = document.paths.map(path => curveBounds(path.contours));
+    assert.deepEqual(plate, { x: 10, y: 6, w: 48, h: 8 });
+    near(bore.x, 110); near(bore.y, 30); near(bore.w, 20); near(bore.h, 20);
+    near(circle.x, 30.4); near(circle.y, 40); near(circle.w, 16); near(circle.h, 16);
+    near(load('<rect width="4" height="4"/>', 'width="2in" height="1in" style="width:12px;height:6px"').widthMm, 50.8);
+  });
+
+  it('uses the same styled geometry for symbol instances and object-bounds clipping', () => {
+    const { document } = load(`<style>.tile{width:50%;height:100%}
+      .half{x:.5;width:.5px;height:1px} .sheet{x:4;y:2;width:24px;height:8px}
+      .placement{x:40;y:4;width:80px;height:30px}</style>
+      <defs><symbol id="stamp" viewBox="0 0 8 4"><rect class="tile"/></symbol>
+      <clipPath id="right" clipPathUnits="objectBoundingBox"><rect class="half"/></clipPath></defs>
+      <g clip-path="url(#right)"><rect class="sheet" width="1" height="1"/></g>
+      <use href="#stamp" class="placement" width="16" height="8"/>
+      <rect x="60" width="6" height="4" style="width:12;height:-1px"/>`, 'width="80" height="40"');
+    assert.deepEqual(document.warnings, []);
+    assert.deepEqual(document.paths.map(path => curveBounds(path.contours)), [
+      { x:4, y:2, w:24, h:8 }, { x:40, y:4, w:8, h:8 }, { x:60, y:0, w:6, h:4 },
+    ]);
+    assert.deepEqual(curveBounds(document.paths[0].paint.clips![0].contours), { x:16, y:2, w:12, h:8 });
+  });
+
   it('keeps Corel class-based colors and open cutting paths in a standard SVG 1.1 file', () => {
     const { document } = load(`<defs><style type="text/css"><![CDATA[
       /* Corel export */ .fil0 { fill:none } .str0 { stroke:#2B2A29; stroke-width:0.3; stroke-miterlimit:22.9256 }

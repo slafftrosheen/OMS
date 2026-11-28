@@ -1,3 +1,5 @@
+import { finishDxfWork, finishDxfWorkAsync } from './cad-dxf-work';
+
 /** Binary DXF (R12 and R13+) shares the ASCII group/value schema. Decode bytes
  * before parsing entities; never run binary data through File.text(). */
 export type DxfPair = [number, string];
@@ -59,6 +61,18 @@ function encoding(header: string) {
     : "windows-1252";
 }
 export function decodeDxf(bytes: Uint8Array): string {
+  return finishDxfWork(decodeDxfSteps(bytes));
+}
+
+export function decodeDxfAsync(bytes: Uint8Array, signal: AbortSignal): Promise<string> {
+  return finishDxfWorkAsync(decodeDxfSteps(bytes), signal);
+}
+
+export function dxfContainsText(text: string): boolean {
+  return /(?:^|[\r\n])[ \t]*0[ \t]*(?:\r\n|\n|\r)[ \t]*(?:TEXT|MTEXT|ATTRIB|ATTDEF)[ \t]*(?=[\r\n]|$)/i.test(text);
+}
+
+function* decodeDxfSteps(bytes: Uint8Array): Generator<void, string> {
   if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw new Error("limit");
   const header = new TextDecoder("latin1").decode(bytes.subarray(0, 65536));
   if (!header.startsWith(MAGIC))
@@ -76,6 +90,7 @@ export function decodeDxf(bytes: Uint8Array): string {
   };
   while (offset < bytes.length) {
     if (++pairs > 250000) throw new Error("limit");
+    if (pairs % 512 === 0) yield;
     need(legacy ? 1 : 2);
     let code = legacy ? view.getUint8(offset++) : view.getUint16(offset, true);
     if (!legacy) offset += 2;

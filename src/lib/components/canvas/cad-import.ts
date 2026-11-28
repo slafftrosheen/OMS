@@ -1,4 +1,5 @@
 import { projectDxfRecords, type ProjectableDxfRecord } from "./cad-dxf-projection";
+import { finishDxfWork, finishDxfWorkAsync } from "./cad-dxf-work";
 import { dxfTextContours } from "./cad-dxf-text";
 import { CAD_HAIRLINE_FALLBACK_MM, VECTOR_DEFAULT_PAINT } from "./cad-paint";
 import { resolveDxfLineweight } from "./cad-dxf-lineweight";
@@ -137,9 +138,10 @@ export function splineContour(
   return result.contours[0];
 }
 /** Bounds of the created entities, including analytic arcs/ellipses (not preview samples). */
-function plannedBounds(shapes: CadPlannedShape[]) {
+function* plannedBounds(shapes: CadPlannedShape[]) {
   const points: CadPoint[] = [];
-  for (const shape of shapes) {
+  for (const [index, shape] of shapes.entries()) {
+    if (index % 16 === 0) yield;
     const p = shape.props as any,
       rotation = shape.rotation ?? 0,
       c = Math.cos(rotation),
@@ -186,7 +188,7 @@ function plannedBounds(shapes: CadPlannedShape[]) {
 }
 /** Consume ASCII groups in file order. Only the current record is buffered;
  * unused TABLES and OBJECTS records can be released during the same pass. */
-function* dxfRecords(text: string): Generator<Record> {
+function* dxfRecords(text: string): Generator<Record | null> {
   if (text.length > 8 * 1024 * 1024) throw new CadOperationError("limit");
   if (text.startsWith("AutoCAD Binary DXF") || text.includes("\0")) throw new CadOperationError("format");
   const content = text.trimEnd();
@@ -195,6 +197,8 @@ function* dxfRecords(text: string): Generator<Record> {
   while (pair.lastIndex < content.length) {
     const fields = pair.exec(content);
     if (!fields || ++groups > 250000 || record?.type === "EOF") throw new CadOperationError("format");
+    // Checkpoint even when a single polyline or unused header has many groups.
+    if (groups % 512 === 0) yield null;
     const codeText = fields[1].trim(), code = Number(codeText);
     if (!codeText || !Number.isInteger(code) || code < 0 || code > 1071)
       throw new CadOperationError("format");
@@ -212,7 +216,7 @@ function* dxfRecords(text: string): Generator<Record> {
   yield record;
 }
 
-function parse(text: string) {
+function* parse(text: string) {
   const hiddenLayers = new Set<string>();
   const layers = new Map<string, Record>();
   const styles = new Map<string, Record>();
@@ -222,6 +226,7 @@ function parse(text: string) {
     block: { base: CadPoint & {z?:number}; records: Record[] } | null = null,
     units = 0, hasEntities = false;
   for (const r of dxfRecords(text)) {
+    if (!r) { yield; continue; }
     if (r.type === "SECTION") {
       if (section) throw new CadOperationError("format");
       section = word(r, 2);
@@ -370,9 +375,19 @@ export function readCadDxf(
   text: string,
   options: CadImportOptions,
 ): DxfDrawing {
+  return finishDxfWork(readDxfSteps(settings, text, options));
+}
+
+export function readCadDxfAsync(
+  settings: CadSettings, text: string, options: CadImportOptions, signal: AbortSignal,
+): Promise<DxfDrawing> {
+  return finishDxfWorkAsync(readDxfSteps(settings, text, options), signal);
+}
+
+function* readDxfSteps(settings: CadSettings, text: string, options: CadImportOptions): Generator<void, DxfDrawing> {
   if (!validateCadSettings(settings)) throw new CadOperationError("geometry");
-  const parsed = parse(text),
-    known: { [key: number]: [string, number] } = {
+  const parsed = yield* parse(text);
+  const known: { [key: number]: [string, number] } = {
       1: ["in", 25.4],
       2: ["ft", 304.8],
       4: ["mm", 1],
@@ -443,15 +458,16 @@ export function readCadDxf(
   };
   const appendCurve = (curve: CadContour, m: Matrix, r: Record) =>
     appendCurves([curve], m, r);
-  const walk = (
+  function* walk(
     records: Record[],
     parent: Matrix,
     ancestors: string[],
     inherited?: Record,
-  ) => {
+  ): Generator<void> {
     for (let index = 0; index < records.length; index++) {
       const original = records[index];
       if (++seen > 4000) throw new CadOperationError("limit");
+      if (seen % 8 === 0 || original.type === 'SPLINE' || original.type === 'HATCH') yield;
       const originalLayer = word(original, 8);
       const layerName = originalLayer && originalLayer !== "0"
         ? originalLayer
@@ -520,7 +536,7 @@ export function readCadDxf(
             throw new CadOperationError("unsupported");
           if (r.type === "DIMENSION") {
             // Anonymous dimension blocks are already in WCS. Group 10 is a definition point, not insertion.
-            walk(block.records, parent, [...ancestors, name], r);
+            yield* walk(block.records, parent, [...ancestors, name], r);
             extraWarnings.add("import-dimension");
             continue;
           }
@@ -563,7 +579,7 @@ export function readCadDxf(
                   s * dx +
                   c * dy,
               ];
-              walk(block.records, multiply(m, local), [...ancestors, name], r);
+              yield* walk(block.records, multiply(m, local), [...ancestors, name], r);
             }
           continue;
         }
@@ -834,15 +850,15 @@ export function readCadDxf(
         }
       }
     }
-  };
+  }
   if(options.projection && options.projection !== 'strict') {
     const projected=projectDxfRecords(parsed.entities,parsed.blocks,options.projection,0.002/(options.unit?unitMm(options.unit):(known[parsed.units]?.[1]??1)),parsed.hiddenLayers,parsed.layers);
-    omitted.push(...projected.omitted);walk(projected.records,root,[]);extraWarnings.add('import-3d-projection');
-  } else walk(parsed.entities, root, []);
+    omitted.push(...projected.omitted);yield* walk(projected.records,root,[]);extraWarnings.add('import-3d-projection');
+  } else yield* walk(parsed.entities, root, []);
   if (shapes.length > 2000 || (contours.length && !validCadPlanContours(contours, shapes)))
     throw new CadOperationError("limit");
   let finalContours = contours;
-  const bounds = plannedBounds(shapes);
+  const bounds = yield* plannedBounds(shapes);
   if (!options.keepCoordinates && contours.length) {
     const center = options.centerAt;
     const dx = center ? center.x - bounds.x - bounds.w / 2 : settings.originX - bounds.x;
@@ -856,7 +872,7 @@ export function readCadDxf(
       shape.y += dy;
     }
   }
-  if (finalContours.length && !validCadPlanContours(finalContours, shapes))
+  if (finalContours !== contours && !validCadPlanContours(finalContours, shapes))
     throw new CadOperationError("geometry");
   return {
     contours: finalContours,

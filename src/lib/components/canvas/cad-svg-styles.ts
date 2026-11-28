@@ -52,7 +52,7 @@ function parseSelector(source: string): Selector | null {
 const properties = new Set(('color fill stroke fill-opacity stroke-opacity stroke-width fill-rule stroke-linecap ' +
   'stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset visibility opacity display clip-path clip-rule ' +
   'overflow vector-effect stop-color stop-opacity color-interpolation mask filter marker marker-start marker-mid ' +
-  'marker-end mix-blend-mode').split(' '));
+  'marker-end mix-blend-mode x y width height cx cy r rx ry').split(' '));
 
 // Ignore punctuation in strings, comments and functional values. In particular
 // a nested @media or @supports block must not leak its rules into the drawing.
@@ -86,6 +86,10 @@ function declarations(source: string, warnings?: Set<string>): Declaration[] {
     const raw = entry.slice(colon + 1).trim(), important = /!\s*important\s*$/i.test(raw);
     const value = important ? raw.replace(/!\s*important\s*$/i, '').trimEnd() : raw;
     if (!value) continue;
+    // Nonzero CSS width and height need units. Their SVG attributes can use
+    // bare user units, and still apply when the CSS declaration is invalid.
+    if ((name === 'width' || name === 'height') && /^[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?$/i.test(value) && Number(value) !== 0) continue;
+    if (/^(?:width|height|rx|ry|r)$/.test(name) && parseFloat(value) < 0) continue;
     if (/url\(\s*['"]?\s*(?![#\s'"])[^\s'")]/i.test(value)) warnings?.add('svg-style');
     result.push({ name, value, important });
     if (result.length > 2048) throw new Error('limit');

@@ -29,6 +29,11 @@ type VisitState = {
   viewport: SvgViewportSize;
 };
 type InstanceSize = { width?: string; height?: string };
+// The dimensions that override a referenced SVG or symbol come from the use
+// element's attributes. Its CSS x and y still position the instance.
+function useSize(element: Element): InstanceSize {
+  return { width: element.getAttribute('width')?.trim(), height: element.getAttribute('height')?.trim() };
+}
 type Bounds = ReturnType<typeof curveBounds>;
 const passive = new Set(['title', 'desc', 'metadata', 'defs', 'linearGradient', 'radialGradient']);
 const containers = new Set(['g', 'svg', 'symbol']);
@@ -138,9 +143,7 @@ export function readVectorSvg(source: string) {
   const root = xml.documentElement;
   if (root.localName !== 'svg' || root.namespaceURI && root.namespaceURI !== SVG_NS || xml.querySelector('parsererror'))
     throw new Error('svg-format');
-  const { width, height, matrix, estimated, userViewport } = svgViewport(root);
   const warnings = new Set<string>();
-  if (estimated) warnings.add('svg-estimated-size');
   if (Array.from(xml.childNodes).some(n => n.nodeName === 'xml-stylesheet'))
     warnings.add('svg-style');
   const paths: VectorDocument['paths'] = [], ids = new Map<string, Element | null>();
@@ -150,6 +153,8 @@ export function readVectorSvg(source: string) {
     if (element.id) ids.set(element.id, ids.has(element.id) ? null : element);
   }
   const styleReader = svgStyleReader(root, warnings);
+  const { width, height, matrix, estimated, userViewport } = svgViewport(root, styleReader(root));
+  if (estimated) warnings.add('svg-estimated-size');
   const expanding = new Set<Element>();
   let count = 0, nodes = 0, visited = 0, attributeWork = 0;
   const colors = new Map<string, ReturnType<typeof normalizedColor>>();
@@ -193,12 +198,12 @@ export function readVectorSvg(source: string) {
   function groupBounds(owner: Element, viewport: SvgViewportSize, transform: VectorMatrix, scope: Element): Bounds | null {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const references = new Set<Element>();
-    function measureUse(element: Element, attr: ReturnType<typeof styleReader>, m: VectorMatrix, size: SvgViewportSize, depth: number): boolean {
+    function measureUse(element: Element, m: VectorMatrix, size: SvgViewportSize, depth: number): boolean {
       const target = localTarget(svgLocalFragment(svgHref(element)));
       if (!target || !supportedGraphics(target.localName) || references.has(target) || target.contains(element)) return false;
       references.add(target);
       try {
-        return measure(target, m, size, depth + 1, target, { width: attr('width'), height: attr('height') });
+        return measure(target, m, size, depth + 1, target, useSize(element));
       } finally { references.delete(target); }
     }
     function measure(child: Element, parent: VectorMatrix, size: SvgViewportSize, depth: number, scope: Element, instance?: InstanceSize): boolean {
@@ -210,7 +215,7 @@ export function readVectorSvg(source: string) {
       if (tag !== 'symbol' && attr('display') === 'none') return true;
       if (child.namespaceURI !== root.namespaceURI) return false;
       let m = multiplyMatrix(parent, svgTransform(attr('transform') ?? null));
-      if (tag === 'use') return measureUse(child, attr, multiplyMatrix(m, useTranslation(attr, size)), size, depth);
+      if (tag === 'use') return measureUse(child, multiplyMatrix(m, useTranslation(attr, size)), size, depth);
       if (tag === 'svg' || tag === 'symbol') {
         if (tag === 'symbol' && (child.hasAttribute('refX') || child.hasAttribute('refY'))) return false;
         const nested = svgNestedViewport(child, size, attr, instance);
@@ -222,7 +227,7 @@ export function readVectorSvg(source: string) {
         return true;
       }
       if (!SVG_SHAPES.has(tag)) return false;
-      const local = svgContours(child, multiplyMatrix(transform, m), size, warnings);
+      const local = svgContours(child, multiplyMatrix(transform, m), size, warnings, attr);
       if (!local.length) return true;
       const box = curveBounds(svgTransformedContours(local, m));
       left = Math.min(left, box.x); top = Math.min(top, box.y);
@@ -231,7 +236,7 @@ export function readVectorSvg(source: string) {
     }
     if (owner.localName === 'use') {
       // The owner's translation is already part of the clip transform.
-      if (!measureUse(owner, styleReader(owner, scope), SVG_IDENTITY, viewport, 0)) return null;
+      if (!measureUse(owner, SVG_IDENTITY, viewport, 0)) return null;
     } else {
       for (const child of owner.children) if (!measure(child, SVG_IDENTITY, viewport, 1, scope)) return null;
     }
@@ -279,7 +284,7 @@ export function readVectorSvg(source: string) {
         m = multiplyMatrix(m, useTranslation(childStyle, viewport));
       }
       m = multiplyMatrix(m, svgTransform(style('transform') ?? null));
-      const contours = svgTransformedContours(svgContours(shape, m, viewport, warnings), m);
+      const contours = svgTransformedContours(svgContours(shape, m, viewport, warnings, style), m);
       if (!contours.length) continue;
       if (!validContours(contours)) return null;
       clipNodes += contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
@@ -344,7 +349,7 @@ export function readVectorSvg(source: string) {
       if (clipPath && clipPath !== 'none') {
         const next = clip(clipPath, transform, viewport, () => {
           if (!SVG_SHAPES.has(tag)) return groupBounds(element, viewport, transform, state.scope);
-          local = svgContours(element, transform, viewport, warnings);
+          local = svgContours(element, transform, viewport, warnings, attr);
           return local.length ? curveBounds(local) : null;
         });
         if (!next) { warnings.add('svg-effects'); return; }
@@ -360,7 +365,7 @@ export function readVectorSvg(source: string) {
           }
           expanding.add(target);
           // CSS ancestor selectors cannot cross the root of a use shadow tree.
-          try { visit(target, { ...next, scope: target }, depth + 1, { width: attr('width'), height: attr('height') }); }
+          try { visit(target, { ...next, scope: target }, depth + 1, useSize(element)); }
           finally { expanding.delete(target); }
         } else {
           for (const child of element.children) visit(child, next, depth + 1);
@@ -369,7 +374,7 @@ export function readVectorSvg(source: string) {
         return;
       }
       if (resolved.visibility === 'hidden' || resolved.visibility === 'collapse') return;
-      local ??= svgContours(element, transform, viewport, warnings);
+      local ??= svgContours(element, transform, viewport, warnings, attr);
       let contours = svgTransformedContours(local, transform);
       if (!contours.length) return;
       if (!validContours(contours)) { warnings.add('svg-geometry'); return; }

@@ -5,14 +5,26 @@ import { svgDiagonal, svgRelativeLength, svgNumbers, SVG_MM_PER_PIXEL, type SvgV
 
 export const SVG_SHAPES = new Set(['path', 'rect', 'line', 'circle', 'ellipse', 'polyline', 'polygon']);
 
-function pathText(element: Element, viewport: SvgViewportSize): string {
-  const length = (key: string, extent: number, fallback = 0) => {
-    const value = element.getAttribute(key);
-    return value === null ? fallback : svgRelativeLength(value, extent);
-  };
+type ReadProperty = (key: string) => string | undefined;
+
+function pathText(element: Element, viewport: SvgViewportSize, attr: ReadProperty): string {
   const { width, height } = viewport;
+  const length = (key: string, extent: number) => {
+    const value = attr(key);
+    return value === undefined || (value === 'auto' && (key === 'width' || key === 'height')) ? 0 : svgRelativeLength(value, extent);
+  };
+  const radii = () => {
+    const rx = attr('rx'), ry = attr('ry');
+    const a = rx && rx !== 'auto' ? svgRelativeLength(rx, width) : undefined;
+    const b = ry && ry !== 'auto' ? svgRelativeLength(ry, height) : undefined;
+    return { rx: a ?? b ?? 0, ry: b ?? a ?? 0 };
+  };
   if (element.localName === 'path') return element.getAttribute('d') ?? '';
-  if (element.localName === 'line') return `M${length('x1', width)} ${length('y1', height)}L${length('x2', width)} ${length('y2', height)}`;
+  if (element.localName === 'line') {
+    // SVG line endpoints are attributes, unlike rect/circle geometry properties.
+    const end = (key: string, extent: number) => svgRelativeLength(element.getAttribute(key) ?? '0', extent);
+    return `M${end('x1', width)} ${end('y1', height)}L${end('x2', width)} ${end('y2', height)}`;
+  }
   if (element.localName === 'polygon' || element.localName === 'polyline') {
     const points = svgNumbers(element.getAttribute('points') ?? '', 2 * CAD_CURVE_NODE_LIMIT);
     if (points.length % 2) throw new Error('svg-format');
@@ -20,22 +32,23 @@ function pathText(element: Element, viewport: SvgViewportSize): string {
   }
   if (element.localName === 'circle' || element.localName === 'ellipse') {
     const cx = length('cx', width), cy = length('cy', height), circle = element.localName === 'circle';
-    const rx = circle ? length('r', svgDiagonal(viewport)) : length('rx', width), ry = circle ? rx : length('ry', height);
+    const radius = circle ? length('r', svgDiagonal(viewport)) : 0;
+    const { rx, ry } = circle ? { rx: radius, ry: radius } : radii();
     if (rx <= 0 || ry <= 0) return '';
     return `M${cx - rx} ${cy}A${rx} ${ry} 0 1 0 ${cx + rx} ${cy}A${rx} ${ry} 0 1 0 ${cx - rx} ${cy}Z`;
   }
   const x = length('x', width), y = length('y', height), w = length('width', width), h = length('height', height);
   if (w <= 0 || h <= 0) return '';
-  const radiusX = length('rx', width, length('ry', height));
-  const rx = Math.min(w / 2, Math.max(0, radiusX)), ry = Math.min(h / 2, Math.max(0, length('ry', height, radiusX)));
+  const radius = radii();
+  const rx = Math.min(w / 2, Math.max(0, radius.rx)), ry = Math.min(h / 2, Math.max(0, radius.ry));
   if (!rx || !ry) return `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
   return `M${x + rx} ${y}H${x + w - rx}A${rx} ${ry} 0 0 1 ${x + w} ${y + ry}` +
     `V${y + h - ry}A${rx} ${ry} 0 0 1 ${x + w - rx} ${y + h}H${x + rx}` +
     `A${rx} ${ry} 0 0 1 ${x} ${y + h - ry}V${y + ry}A${rx} ${ry} 0 0 1 ${x + rx} ${y}Z`;
 }
 
-export function svgContours(element: Element, matrix: VectorMatrix, viewport: SvgViewportSize, warnings: Set<string>): CadContour[] {
-  const path = new SVGPathData(pathText(element, viewport));
+export function svgContours(element: Element, matrix: VectorMatrix, viewport: SvgViewportSize, warnings: Set<string>, attr: ReadProperty): CadContour[] {
+  const path = new SVGPathData(pathText(element, viewport, attr));
   if (path.commands.length > 2 * CAD_CURVE_NODE_LIMIT) throw new Error('limit');
   const commands = path.toAbs().normalizeHVZ(false, true, true).normalizeST().qtToC().annotateArcs().commands;
   const contours: CadContour[] = [];

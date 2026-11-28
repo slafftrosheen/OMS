@@ -1,4 +1,6 @@
 import { DrawingPaintCatalog } from './DrawingPaintCatalog';
+import { CadPdfSourcePage, useImportPdf } from './CadPdfPagePicker';
+import type { VectorPdfSession } from './cad-pdf-client';
 import { readVectorDrawingFile } from "./cad-vector-import-client";
 import { drawingFileKind, VECTOR_FILE_ACCEPT } from "./drawing-file-types";
 import {drawingSolidFillSource, applyDrawingSolidFill} from './drawing-solid-fill';
@@ -236,7 +238,8 @@ function Preview({
 export { RasterTrace } from "./RasterTrace";
 
 async function loadVectorDrawing(file: File, page: number, outline: boolean, signal: AbortSignal,
-  options: import('./cad-pdf-page').PdfImportOptions) {
+  options: import('./cad-pdf-page').PdfImportOptions, session?: VectorPdfSession) {
+  if (session && !outline) return { ...await session.review(page, signal, options), sourcePage: page, kind: 'pdf' as const };
   const source = await readVectorDrawingFile(file, page, outline, signal);
   if (source.kind === 'svg') return { ...source, preview: undefined };
   const { readVectorPdf } = await import('./cad-pdf-client');
@@ -264,11 +267,14 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
   const stagedImages = useRef<VectorImportImages>();
   const consumedFocus = useRef<number>();
   const kind = drawingFileKind(file);
+  const pdf = useImportPdf(kind === 'pdf' ? file : undefined);
   const automaticOutlines = kind === 'eps' || kind === 'cdr';
   const svg = kind === 'svg';
   const singlePage = svg || kind === 'eps';
   const pageNumber = Number(page);
-  const validPage = singlePage || Number.isInteger(pageNumber) && pageNumber >= 1 && pageNumber <= 5000;
+  const maxPage = pdf.session && !outline ? pdf.session.pages : Math.min(pdf.session?.pages ?? 5000, 5000);
+  const validPage = singlePage || Number.isInteger(pageNumber) && pageNumber >= 1 && pageNumber <= maxPage;
+  const waitingForPdf = kind === 'pdf' && !outline && !pdf.session;
   function clearReview() {
     stagedImages.current?.dispose();
     stagedImages.current = undefined;
@@ -325,7 +331,7 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
           <input
             type="number"
             min="1"
-            max="5000"
+            max={maxPage}
             step="1"
             value={page}
             disabled={singlePage}
@@ -333,6 +339,7 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
             onChange={(e) => setPage(e.target.value)}
           />
         </Field>
+        {kind === 'pdf' && <CadPdfSourcePage pdf={pdf} page={pageNumber} valid={validPage} maxPage={maxPage} onSelect={value => setPage(String(value))} />}
         {file && !validPage && <p className="drawing-help is-error" role="alert">{t('pageError')}</p>}
         {!svg && <Field label={t('pdfMode')}><select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="auto">{t('pdfAuto')}</option><option value="editable">{t('pdfEditable')}</option><option value="appearance">{t('pdfAppearance')}</option></select></Field>}
         {!svg&&mode!=='editable'&&<Field label={t('renderDpi')}><select value={dpi} onChange={event=>setDpi(Number(event.target.value))}>{[72,150,300,600].map(value=><option key={value} value={value}>{value} DPI</option>)}</select></Field>}
@@ -352,11 +359,11 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
         {dropPoint && <p className="drawing-help">{t('dropPlacement')}</p>}
         <button
           type="button"
-          disabled={!file || !validPage}
+          disabled={!file || !validPage || waitingForPdf}
           onClick={() =>
             void work.run(async (signal) => {
               clearReview();
-              if (!file || !settings || !validPage) return;
+              if (!file || !settings || !validPage || waitingForPdf) return;
               const images = createVectorImportImages(editor);
               stagedImages.current = images;
               let ready = false;
@@ -365,7 +372,7 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
               try {
                 const result = await loadVectorDrawing(file, pageNumber, outline, signal, {
                   mode, dpi, name: file.name, store: images.stage,
-                }).catch(error => {
+                }, pdf.session).catch(error => {
                   if (vectorError(error) === 'limit') throw new Error('vector-import-geometry');
                   throw error;
                 });

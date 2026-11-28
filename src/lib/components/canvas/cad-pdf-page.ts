@@ -9,6 +9,49 @@ export type PdfImportOptions = {
   dpi?: number;
   name?: string;
 };
+async function renderPdfCanvas(page: any, canvas: HTMLCanvasElement, viewport: unknown, signal: AbortSignal, background?: string) {
+  const check = () => { if (signal.aborted) throw new Error("cancelled"); };
+  check();
+  const task = page.render({ canvasContext: canvas.getContext("2d")!, viewport, background });
+  const cancel = () => task.cancel?.();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await task.promise;
+    check();
+  } catch (error) {
+    check();
+    throw error;
+  } finally { signal.removeEventListener("abort", cancel); }
+}
+
+function physicalViewport(page: any) {
+  const baseViewport = page.getViewport({ scale: 1 });
+  // PDF.js 4.x reports UserUnit on the page but does not apply it to the viewport.
+  // Newer viewports include it in their transform already.
+  const baseScale = baseViewport.userUnit === undefined && Number.isFinite(page.userUnit) && page.userUnit > 0
+    ? page.userUnit : 1;
+  const viewport = baseScale === 1 ? baseViewport : page.getViewport({ scale: baseScale });
+  if (![viewport.width, viewport.height].every(value => Number.isFinite(value) && value > 0))
+    throw new Error("limit");
+  return { viewport, baseScale };
+}
+
+async function renderPdfProof(page: any, signal: AbortSignal, width: number, height: number, baseScale: number, limit: number) {
+  const viewport = page.getViewport({ scale: baseScale * Math.min(1, limit / Math.max(width, height)) });
+  const canvas = window.document.createElement("canvas");
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  try {
+    await renderPdfCanvas(page, canvas, viewport, signal);
+    return canvas.toDataURL("image/png");
+  } finally { canvas.width = 0; canvas.height = 0; }
+}
+
+export async function thumbnailVectorPdfPage(page: any, signal: AbortSignal) {
+  const { viewport, baseScale } = physicalViewport(page);
+  return renderPdfProof(page, signal, viewport.width, viewport.height, baseScale, 320);
+}
+
 /** Page processing is shared by the browser loader and native renderer regression tests. */
 export async function readVectorPdfPage(
   page: any,
@@ -20,37 +63,10 @@ export async function readVectorPdfPage(
 ) {
   const check = () => { if (signal.aborted) throw new Error("cancelled"); };
   check();
-  async function render(canvas: HTMLCanvasElement, viewport: unknown, background?: string) {
-    check();
-    const task = page.render({ canvasContext: canvas.getContext("2d")!, viewport, background });
-    const cancel = () => task.cancel?.();
-    signal.addEventListener("abort", cancel, { once: true });
-    try {
-      await task.promise;
-      check();
-    } catch (error) {
-      check();
-      throw error;
-    } finally { signal.removeEventListener("abort", cancel); }
-  }
   const pdfjs = { OPS };
-  const baseViewport = page.getViewport({ scale: 1 });
-  // PDF.js 4.x reports UserUnit on the page but does not apply it to the viewport.
-  // Newer viewports include it in their transform already.
-  const baseScale = baseViewport.userUnit === undefined && Number.isFinite(page.userUnit) && page.userUnit > 0
-    ? page.userUnit : 1;
-  const viewport = baseScale === 1 ? baseViewport : page.getViewport({ scale: baseScale });
-  if (![viewport.width, viewport.height].every(value => Number.isFinite(value) && value > 0))
-    throw new Error("limit");
-  const list = await page.getOperatorList();
-
-  const preview = page.getViewport({
-    scale: baseScale * Math.min(1, 720 / Math.max(viewport.width, viewport.height)),
-  });
-  const canvas = window.document.createElement("canvas");
-  canvas.width = Math.ceil(preview.width);
-  canvas.height = Math.ceil(preview.height);
-  await render(canvas, preview);
+  const { viewport, baseScale } = physicalViewport(page);
+  const list = options.mode === "appearance" ? undefined : await page.getOperatorList();
+  const preview = await renderPdfProof(page, signal, viewport.width, viewport.height, baseScale, 720);
   const get = (id: string) => {
     try {
       return (id.startsWith("g_") ? page.commonObjs : page.objs).get(id);
@@ -58,6 +74,9 @@ export async function readVectorPdfPage(
       return undefined;
     }
   };
+  const result = (document: ReturnType<typeof pdfOperatorsToVectors>) => ({
+    document, pages, preview, widthMm: (viewport.width * 25.4) / 72,
+  });
   const renderAppearance = async () => {
     const dpi = options.dpi ?? 300;
     if (![72, 150, 300, 600].includes(dpi)) throw new Error("limit");
@@ -69,58 +88,53 @@ export async function readVectorPdfPage(
     const imageCanvas = window.document.createElement("canvas");
     imageCanvas.width = w;
     imageCanvas.height = h;
-    await render(imageCanvas, full, "rgba(0,0,0,0)");
-    const raster = await encodePdfRaster(
-      { width: w, height: h, bitmap: imageCanvas },
-      {
-        store: options.store,
-        name: `${options.name ?? "PDF"}-page-${pageNumber}.png`,
-      },
-    );
+    let raster;
+    try {
+      await renderPdfCanvas(page, imageCanvas, full, signal, "rgba(0,0,0,0)");
+      raster = await encodePdfRaster(
+        { width: w, height: h, bitmap: imageCanvas },
+        { store: options.store, name: `${options.name ?? "PDF"}-page-${pageNumber}.png` },
+      );
+    } finally { imageCanvas.width = 0; imageCanvas.height = 0; }
     check();
-    return {
-      document: {
-        width: viewport.width,
-        height: viewport.height,
-        warnings: ["pdf-rendered-appearance"],
-        paths: [
-          {
-            contours: [
-              {
-                closed: true,
-                nodes: [
-                  { x: 0, y: 0 },
-                  { x: viewport.width, y: 0 },
-                  { x: viewport.width, y: viewport.height },
-                  { x: 0, y: viewport.height },
-                ].map(nodeAt),
-              },
-            ],
-            fillRule: "nonzero" as const,
-            paint: {
-              ...VECTOR_DEFAULT_PAINT,
-              stroke: "none",
-              raster: {
-                ...raster,
-                matrix: [viewport.width, 0, 0, viewport.height, 0, 0] as [
-                  number,
-                  number,
-                  number,
-                  number,
-                  number,
-                  number,
-                ],
-              },
+    return result({
+      width: viewport.width,
+      height: viewport.height,
+      warnings: ["pdf-rendered-appearance"],
+      paths: [
+        {
+          contours: [
+            {
+              closed: true,
+              nodes: [
+                { x: 0, y: 0 },
+                { x: viewport.width, y: 0 },
+                { x: viewport.width, y: viewport.height },
+                { x: 0, y: viewport.height },
+              ].map(nodeAt),
+            },
+          ],
+          fillRule: "nonzero" as const,
+          paint: {
+            ...VECTOR_DEFAULT_PAINT,
+            stroke: "none",
+            raster: {
+              ...raster,
+              matrix: [viewport.width, 0, 0, viewport.height, 0, 0] as [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+              ],
             },
           },
-        ],
-      },
-      pages: pages,
-      preview: canvas.toDataURL("image/png"),
-      widthMm: (viewport.width * 25.4) / 72,
-    };
+        },
+      ],
+    });
   };
-  if (options.mode === "appearance") return await renderAppearance();
+  if (!list) return await renderAppearance();
   if (options.mode === "auto") {
     let scan;
     try {
@@ -135,6 +149,8 @@ export async function readVectorPdfPage(
     }
     if (scan.warnings.some((w) => ["pdf-effects", "pdf-text"].includes(w)))
       return await renderAppearance();
+    // The first pass flags every unresolved image. A vector-only page is already complete.
+    if (!scan.warnings.includes("pdf-images")) return result(scan);
   }
   const images = new Map(),
     imageWarnings = new Set<string>();
@@ -190,10 +206,5 @@ export async function readVectorPdfPage(
     )
   )
     return await renderAppearance();
-  return {
-    document,
-    pages: pages,
-    preview: canvas.toDataURL("image/png"),
-    widthMm: (viewport.width * 25.4) / 72,
-  };
+  return result(document);
 }

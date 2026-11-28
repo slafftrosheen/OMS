@@ -23,9 +23,9 @@ import { prepareCadJoin, type CadJoinOptions, type CadJoinPlan } from './cad-joi
 import { prepareCadKnife, type CadKnifePlan } from './cad-knife';
 import { applyCadCompound } from './cad-compound';
 import { prepareCadShaping, type CadShapingOptions } from './cad-shaping';
-import { decodeDxf } from './cad-dxf-decode';
+import { decodeDxfAsync, dxfContainsText } from './cad-dxf-decode';
 import { prepareCadText, getCadFont, isCadTextSingleLine, DEFAULT_TEXT_LAYOUT, type CadTextLayout, type CadTextPlan } from './cad-text';
-import { planDxfImport, readCadDxf, type CadImportPlan, type DxfDrawing } from './cad-import';
+import { planDxfImport, readCadDxfAsync, type CadImportPlan, type DxfDrawing } from './cad-import';
 import { readProductionLayers } from './cad-production-layers';
 import { drawingFileKind, DXF_FILE_ACCEPT } from './drawing-file-types';
 import type { DrawingImportQueue, QueuedImportControls } from './drawing-ui-requests';
@@ -596,13 +596,14 @@ function DxfImport({ settings, revision, disabled, focusRequest, queued }: Share
   const productionLayers = useValue('DXF import layers', () => readProductionLayers(editor), [editor]);
   const [message, setMessage] = useState<CadAdvancedLabel | ''>(''); const [failed, setFailed] = useState(false); const [busy, setBusy] = useState(false);
   const request = useRef(0); const alive = useRef(true);
+  const parseJob = useRef<AbortController>();
   const section = useRef<HTMLDetailsElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const consumedFocus = useRef<number>();
   const inputKey = JSON.stringify([file?.name, file?.size, file?.lastModified, unit, keepCoordinates, dropPoint, group, preserveLayers, projection, font, fontFile?.name, fontFile?.lastModified, settings]);
   const currentKey = useRef(inputKey); currentKey.current = inputKey;
-  useEffect(() => { alive.current = true; return () => { alive.current = false; request.current++; }; }, []);
-  useEffect(() => { request.current++; setBusy(false); setAcknowledged(false); }, [revision, inputKey]);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; request.current++; parseJob.current?.abort(); }; }, []);
+  useEffect(() => { request.current++; parseJob.current?.abort(); setBusy(false); setAcknowledged(false); }, [revision, inputKey]);
   useEffect(() => {
     if (!focusRequest || !section.current || consumedFocus.current === focusRequest.sequence || (focusRequest.file && disabled)) return;
     consumedFocus.current = focusRequest.sequence;
@@ -610,7 +611,7 @@ function DxfImport({ settings, revision, disabled, focusRequest, queued }: Share
     section.current.querySelector('summary')?.focus();
     section.current.scrollIntoView?.({ block: 'nearest' });
     if (!focusRequest.file || disabled) return;
-    request.current++; setBusy(false); setFile(focusRequest.file);
+    request.current++; parseJob.current?.abort(); setBusy(false); setFile(focusRequest.file);
     setDropPoint(focusRequest.dropPoint); setKeepCoordinates(!focusRequest.dropPoint);
     setLayerDestinations(new Map());
     setReview(null); setAcknowledged(false); setMessage('');
@@ -619,23 +620,29 @@ function DxfImport({ settings, revision, disabled, focusRequest, queued }: Share
   async function prepare() {
     if (!settings || !file || disabled || !canChange(editor, false)) return;
     if (file.size > FILE_LIMIT || drawingFileKind(file) !== 'dxf') { setFailed(true); setMessage(file.size > FILE_LIMIT ? 'fileTooLarge' : 'invalidDxf'); return; }
+    parseJob.current?.abort();
+    const job = parseJob.current = new AbortController();
     const id = ++request.current; const key = inputKey; const before = cadRevision(editor); setBusy(true); setReview(null); setAcknowledged(false); setMessage('');
     try {
       const [bytes,fontData]=await Promise.all([file.arrayBuffer(),font==='custom'?fontFile?.arrayBuffer():Promise.resolve(undefined)]);
-      const content = decodeDxf(new Uint8Array(bytes));
+      const content = await decodeDxfAsync(new Uint8Array(bytes), job.signal);
       // Geometry can import even when a lettering font is unavailable. The
       // importer reports each affected text entity in the omission list.
-      const selectedFont = /(?:^|\n)[\t ]*0[\t ]*\r?\n[\t ]*(?:TEXT|MTEXT|ATTRIB|ATTDEF)[\t ]*(?:\r?\n|$)/i.test(content)
+      const selectedFont = dxfContainsText(content)
         ? await getCadFont(font, fontData).catch(() => undefined) : undefined;
       if (!alive.current || id !== request.current) return;
       if (currentKey.current !== key || cadRevision(editor) !== before || !canChange(editor, false)) { setFailed(true); setMessage('stale'); return; }
-      const drawing = readCadDxf(settings, content, { unit: unit || undefined, keepCoordinates,
-        centerAt: dropPoint, font: selectedFont, projection });
-      const plan = planDxfImport(editor, drawing, { groupName: group ? file.name : undefined, preserveLayers, layerDestinations });
+      const drawing = await readCadDxfAsync(settings, content, { unit: unit || undefined, keepCoordinates,
+        centerAt: dropPoint, font: selectedFont, projection }, job.signal);
+      if (!alive.current || id !== request.current) return;
       if (currentKey.current !== key || cadRevision(editor) !== before || !canChange(editor, false)) { setFailed(true); setMessage('stale'); return; }
+      const plan = planDxfImport(editor, drawing, { groupName: group ? file.name : undefined, preserveLayers, layerDestinations });
       setReview({ drawing, plan, inputKey: key });
     } catch (error) { if (alive.current && id === request.current) { setFailed(true); setMessage(errorLabel(error, 'invalidDxf')); } }
-    finally { if (alive.current && id === request.current) setBusy(false); }
+    finally {
+      if (parseJob.current === job) parseJob.current = undefined;
+      if (alive.current && id === request.current) setBusy(false);
+    }
   }
   function changeDestination(source: string, choice: string) {
     if (!review || disabled || busy || review.inputKey !== inputKey || review.plan.revision !== cadRevision(editor) || !canChange(editor, false)) return;
