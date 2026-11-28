@@ -145,23 +145,9 @@
   let savePresetPublic = $state(false);
   let savingPreset = $state(false);
   let selectedFileIndex = $state<number | null>(null);
-  let previewZoom = $state(1);
   function selectFile(index: number) {
     if (!uploadedFiles[index]) return;
     selectedFileIndex = index;
-    previewZoom = 1;
-  }
-
-  function zoomIn() {
-    previewZoom = Math.min(previewZoom + 0.25, 3);
-  }
-
-  function zoomOut() {
-    previewZoom = Math.max(previewZoom - 0.25, 0.5);
-  }
-
-  function resetZoom() {
-    previewZoom = 1;
   }
 
   async function loadProfilePresets() {
@@ -1133,25 +1119,11 @@
           {@const selectedFile = uploadedFiles[selectedFileIndex]}
           <div class="preview-header">
             <span class="preview-filename">{selectedFile.file.name}</span>
-            {#if selectedFile.type === 'image' || selectedFile.type === 'dxf'}
-            <div class="preview-controls">
-              <button class="btn-icon-sm" onclick={zoomOut} title={$t('common.zoom_out')} aria-label={$t('common.zoom_out')} disabled={previewZoom <= 0.5}>
-                <Icon name="zoom-out" size="sm" />
-              </button>
-              <span class="zoom-level">{Math.round(previewZoom * 100)}%</span>
-              <button class="btn-icon-sm" onclick={zoomIn} title={$t('common.zoom_in')} aria-label={$t('common.zoom_in')} disabled={previewZoom >= 3}>
-                <Icon name="zoom-in" size="sm" />
-              </button>
-              <button class="btn-icon-sm" onclick={resetZoom} title={$t('common.reset')} aria-label={$t('common.reset')}>
-                <Icon name="maximize" size="sm" />
-              </button>
-            </div>
-            {/if}
           </div>
           <div class="preview-container">
             {#key selectedFile.uploadId}
               <FilePreview src={selectedFile.url} name={selectedFile.file.name} mime={selectedFile.file.type}
-                file={selectedFile.file} downloadUrl={selectedFile.url} zoom={previewZoom} />
+                file={selectedFile.file} downloadUrl={selectedFile.url} />
             {/key}
           </div>
         {:else}
@@ -2022,32 +1994,6 @@
     min-width: 100px;
   }
 
-  .preview-controls {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .page-indicator {
-    font-size: 12px;
-    color: var(--muted, var(--ink-tertiary));
-    min-width: 50px;
-    text-align: center;
-  }
-
-  .divider {
-    color: var(--border, var(--border));
-    margin: 0 4px;
-  }
-
-  .zoom-level {
-    font-size: 12px;
-    color: var(--muted, var(--ink-tertiary));
-    min-width: 40px;
-    text-align: center;
-  }
-
   .preview-container {
     flex: 1;
     display: flex;
@@ -2319,7 +2265,6 @@
     .profile-card-header { flex-wrap:wrap; }
     .profile-title { flex:1 1 150px; }
     .profile-actions { width:100%; }
-    .preview-controls { flex-wrap:wrap; }
   }
   .creation-workspace-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-md); margin-bottom:var(--space-lg); }
   .creation-view { display:flex; padding:4px; gap:4px; background:var(--bg-2); border:1px solid var(--border); border-radius:var(--radius-md); }

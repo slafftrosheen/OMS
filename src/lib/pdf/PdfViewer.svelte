@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { locale, t } from 'svelte-i18n';
-  import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
+  import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
   import PdfAnnotationsLayer from './PdfAnnotationsLayer.svelte';
   import { pdfRasterSize } from './raster-size';
   import { expandPdfViewer } from './expand-viewer';
@@ -81,34 +81,22 @@
   $effect(() => {
     const source = src;
     if (!mounted || !visible) return;
-    let active = true;
-    let task: PDFDocumentLoadingTask | undefined;
-    let loaded: PDFDocumentProxy | undefined;
+    const controller = new AbortController();
     pdfDoc = null;
     pageNum = 1; pageCount = 1; error = '';
     documentLoading = !!source;
     if (source) void (async () => {
       try {
-        const { loadBrowserPdf, pdfPreviewSource } = await import('./browser-pdf');
-        if (!active) return;
-        const library = await loadBrowserPdf();
-        if (!active) return;
-        task = library.getDocument(pdfPreviewSource(source));
-        const doc = await task.promise;
-        if (!active) { await doc.destroy(); return; }
-        loaded = doc;
+        const { openPreviewPdf } = await import('./browser-pdf');
+        const doc = await openPreviewPdf(source, controller.signal);
+        if (controller.signal.aborted) return;
         pageCount = doc.numPages;
         pdfDoc = doc;
       } catch (err) {
-        if (active) { console.error('Unable to load PDF', err); error = $t('pdf.error'); }
-      } finally { if (active) documentLoading = false; }
+        if (!controller.signal.aborted) { console.error('Unable to load PDF', err); error = $t('pdf.error'); }
+      } finally { if (!controller.signal.aborted) documentLoading = false; }
     })();
-    return () => {
-      active = false;
-      // Loading-task destruction also closes its worker and loaded document.
-      if (task) void task.destroy().catch(() => {});
-      else if (loaded) void loaded.destroy().catch(() => {});
-    };
+    return () => controller.abort();
   });
 
   $effect(() => {

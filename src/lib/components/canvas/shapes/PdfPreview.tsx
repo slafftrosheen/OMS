@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
+import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { pdfRasterSize } from '$lib/pdf/raster-size';
 import { useToolkitText } from '../use-toolkit-text';
 
@@ -31,20 +31,16 @@ export function PdfPreview({ url, page, width, onPageChange }: Props) {
 
   useEffect(() => {
     if (!visible) return;
-    let active = true;
-    let task: PDFDocumentLoadingTask | undefined;
+    const controller = new AbortController();
     setDoc(null); setStatus('Opening PDF…');
     void (async () => {
       try {
-        const { loadBrowserPdf, pdfPreviewSource } = await import('$lib/pdf/browser-pdf');
-        const pdfjs = await loadBrowserPdf();
-        if (!active) return;
-        task = pdfjs.getDocument(pdfPreviewSource(url));
-        const pdf = await task.promise;
-        if (active) setDoc(pdf);
-      } catch { if (active) setStatus('Could not preview PDF. Use Open file instead.'); }
+        const { openPreviewPdf } = await import('$lib/pdf/browser-pdf');
+        const pdf = await openPreviewPdf(url, controller.signal);
+        if (!controller.signal.aborted) setDoc(pdf);
+      } catch { if (!controller.signal.aborted) setStatus('Could not preview PDF. Use Open file instead.'); }
     })();
-    return () => { active = false; if (task) void task.destroy().catch(() => {}); };
+    return () => controller.abort();
   }, [url, visible]);
 
   useEffect(() => {

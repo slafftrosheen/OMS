@@ -1,8 +1,9 @@
 <script lang="ts">
+  import ArtworkViewport from '../files/ArtworkViewport.svelte';
   import {locale} from 'svelte-i18n';
   import {loadDxfPreview, type DxfPreviewData} from './dxf-preview';
   import {filePreviewCopy} from './file-preview-copy';
-  let {source, title, zoom = 1, openedFile = false}: {source: File | string; title: string; zoom?: number; openedFile?: boolean} = $props();
+  let {source, title, openedFile = false}: {source: File | string; title: string; openedFile?: boolean} = $props();
   const copy = $derived(filePreviewCopy($locale));
   let data = $state.raw<DxfPreviewData | null>(null);
   let viewport = $state<DOMRectReadOnly>();
@@ -36,13 +37,21 @@
 <div use:watchViewport class="dxf-preview" aria-label={copy.preview}>
   {#if problem}<p role="alert">{problem === 'limit' ? copy.limit : copy.failed}</p>
   {:else if data}
-    <svg data-testid="dxf-preview-svg" role="img" aria-label={`${copy.preview}: ${title}`} viewBox={data.viewBox.join(' ')} bind:contentRect={viewport}
-      style:transform={`scale(${zoom})`} preserveAspectRatio="xMidYMid meet">
-      {#each data.paths as path}
-        <path d={path.d} fill={path.fill} stroke={path.stroke} fill-rule={path.fillRule}
-          stroke-width={Math.max(1.2, fit * path.strokeWidth)} vector-effect="non-scaling-stroke" />
-      {/each}
-    </svg>
+    {@const proof = data}
+    {#snippet drawing()}
+      <svg data-testid="dxf-preview-svg" role="img" aria-label={`${copy.preview}: ${title}`} viewBox={proof.viewBox.join(' ')} bind:contentRect={viewport}
+        preserveAspectRatio="xMidYMid meet">
+        {#each proof.paths as path}
+          <path d={path.d} fill={path.fill} stroke={path.stroke} fill-rule={path.fillRule}
+            stroke-width={Math.max(1.2, fit * path.strokeWidth)} vector-effect="non-scaling-stroke" />
+        {/each}
+      </svg>
+    {/snippet}
+    {#if openedFile}
+      <ArtworkViewport width={data.viewBox[2]} height={data.viewBox[3]} name={title} children={drawing} />
+    {:else}
+      <div class="card-drawing">{@render drawing()}</div>
+    {/if}
     {#if data.substitutedFont}<p>{copy.substitutedFont}</p>{/if}
     {#if !data.unit}<p>{copy.units}</p>{/if}
     {#if data.omitted.length}<p role="status">{copy.partial} {Array.from(new Set(data.omitted.map(item => item.type))).join(', ')}</p>{/if}
@@ -50,6 +59,8 @@
 </div>
 <style>
   .dxf-preview{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;width:100%;height:100%;min-height:180px;color:var(--ink-primary,var(--text));background:var(--bg-1);overflow:auto}
-  svg{background:#ededeb;display:block;width:100%;height:100%;min-height:200px;flex:1;transform-origin:center}
+  svg{background:#ededeb;display:block;width:100%;height:100%;}
+  .card-drawing{position:relative;flex:1;min-height:200px;width:100%}
+  .card-drawing svg{position:absolute;inset:0}
   p{padding:8px;margin:0;font-size:12px;overflow-wrap:anywhere}
 </style>

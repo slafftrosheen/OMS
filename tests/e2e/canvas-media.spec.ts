@@ -401,14 +401,14 @@ test('native order canvas edits real production configuration and preserves cust
 });
 
 test('native order canvas opens production pocket previews on demand for readers', async ({page}) => {
-  const name='Rīga proof.png', id='proof-image';
+  const name='Rīga proof.svg', id='proof-image';
   let reads=0;
   await page.route('**/api/files?**',route=>route.fulfill({
-    json:[{id, originalName:name, mimeType:'image/png', file_type:'cnc'}], headers:{'X-Total-Count':'1'}
+    json:[{id, originalName:name, mimeType:'image/svg+xml', file_type:'cnc'}], headers:{'X-Total-Count':'1'}
   }));
   await page.route('**/api/files/proof-image/download**',route=>{
     reads++;
-    return route.fulfill({contentType:'image/png', body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=','base64')});
+    return route.fulfill({contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1600"><path d="M0 0L2400 1600" stroke="black"/></svg>'});
   });
   await page.goto('/order-canvas-bridge.html');
   await expect(page.getByTestId('editor-mounts')).toHaveText('1',{timeout:45000});
@@ -422,6 +422,19 @@ test('native order canvas opens production pocket previews on demand for readers
   await open.click();
   const dialog=page.getByRole('dialog',{name});
   await expect(dialog.getByRole('img',{name})).toBeVisible();
+  const region = dialog.getByRole('region', { name: /Artwork preview/ });
+  const image = dialog.getByRole('img', { name });
+  const fit = dialog.getByRole('button', { name: 'Fit', exact: true });
+  await expect(fit).toBeEnabled();
+  await expect.poll(() => image.evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(2400);
+  await dialog.getByRole('button', { name: 'Actual pixels' }).click();
+  await expect.poll(() => image.evaluate(el => el.getBoundingClientRect().width)).toBe(2400);
+  await region.evaluate(el => { el.scrollLeft = 0; el.scrollTop = 0; });
+  await region.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => region.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await fit.click();
+  await expect.poll(() => region.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await expect.poll(()=>reads).toBe(1);
   await expect(dialog.getByRole('link',{name:'Download'})).toHaveAttribute('href','/api/files/proof-image/download');
   await page.keyboard.press('Escape');
@@ -451,4 +464,31 @@ test('a saved order document opens production instructions on demand in read-onl
   expect(reads).toBe(1);
   await page.keyboard.press('Escape');
   await expect(open).toBeFocused();
+});
+
+test('the PDF card and its full viewer share one live source', async ({page}) => {
+  const body = readFileSync(new URL('../fixtures/cad-external/advanced-effects.pdf', import.meta.url));
+  let reads = 0;
+  await page.route('**/api/files?**', route => route.fulfill({json: [], headers: {'X-Total-Count':'0'}}));
+  await page.route('**/api/files/drawing-proof/download?inline=true', route => {
+    reads++;
+    return route.fulfill({contentType: 'application/pdf', body});
+  });
+  await page.goto('/order-canvas-bridge.html');
+  await expect(page.getByTestId('editor-mounts')).toHaveText('1', {timeout:45000});
+  await page.evaluate(() => (window as any).__orderCanvasBridge.focusFileCard('drawing-proof', 'Drawing proof.pdf', 'application/pdf'));
+  const painted = (canvas: Locator) => canvas.evaluate((node: HTMLCanvasElement) =>
+    node.width > 0 && node.height > 0 && node.getContext('2d')!.getImageData(0, 0, 1, 1).data[3] > 0);
+  const card = page.locator('.tl-shape canvas[aria-label]');
+  await expect.poll(() => painted(card)).toBe(true);
+  expect(reads).toBe(1);
+  const open = page.getByRole('button', {name:'Open Drawing proof.pdf', exact:true});
+  for (let visit = 0; visit < 2; visit++) {
+    await open.click();
+    const dialog = page.getByRole('dialog', {name:'Drawing proof.pdf'});
+    await expect.poll(() => painted(dialog.locator('canvas.viewer'))).toBe(true);
+    expect(reads).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(open).toBeFocused();
+  }
 });
