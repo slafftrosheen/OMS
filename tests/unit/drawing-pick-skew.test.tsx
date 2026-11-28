@@ -79,6 +79,8 @@ async function harness(run: (value: any) => Promise<void>) {
   editor.updateViewportScreenBounds(new tldraw.Box(100, 60, 800, 600));
   editor.updateInstanceState({ isFocused: true });
   const stopSkew = skew.installDrawingSkewMode(editor);
+  const { installDrawingPickResize } = await import('../../src/lib/components/canvas/drawing-pick-resize');
+  const stopResize = installDrawingPickResize(editor);
   const stopDragCopy = installDrawingPickDragCopy(editor);
   function Canvas() {
     useDocumentEvents();
@@ -123,12 +125,101 @@ async function harness(run: (value: any) => Promise<void>) {
     await run({ env, editor, container, canvas: container.querySelector('.tl-canvas'), act, tick, pointer, key, add, enable,
       edge, screen, skew, numeric, pointerClaim, tldraw, VECTOR_DEFAULT_PAINT, nodeAt });
   } finally {
-    await act(async () => { root.unmount(); stopDragCopy(); stopSkew(); });
+    await act(async () => { root.unmount(); stopDragCopy(); stopResize(); stopSkew(); });
     editor.dispose(); container.remove(); env.restore();
   }
 }
 
 describe('Pick rotate/skew with native tldraw and DOM events', () => {
+  it('retains intervening edits when dropping a native handle copy', async () => {
+    await harness(async ({ editor, container, canvas, act, pointer, add, screen, tldraw }) => {
+      const source = await add('copy-source'), before = structuredClone(editor.getShape(source));
+      const start = screen({ x: 210, y: 190 }), end = screen({ x: 280, y: 230 });
+      const begin = async () => {
+        await pointer(container.querySelector('[data-drawing-pick-size="bottom_right"]'), 'pointerdown', start);
+        await pointer(canvas, 'pointermove', end);
+        await pointer(canvas, 'pointermove', end, { button: 2, buttons: 3 });
+      };
+      const drop = async () => {
+        await pointer(canvas, 'pointermove', end, { button: 2, buttons: 1 });
+        await pointer(canvas, 'pointerup', end);
+      };
+      await begin();
+      const other = tldraw.createShapeId('other-writer');
+      await act(async () => editor.createShape({ ...before, id: other, x: 650 }));
+      await drop();
+      assert.ok(editor.getShape(other)); assert.deepEqual(editor.getShape(source), before);
+      assert.equal(editor.getCurrentPageShapeIds().size, 3);
+
+      await act(async () => editor.select(source));
+      await begin();
+      await act(async () => editor.updateShape({ id: source, type: before.type, meta: { review: 'changed during resize' } }));
+      await drop();
+      assert.deepEqual(editor.getShape(source), { ...before, meta: { review: 'changed during resize' } });
+      assert.equal(editor.getCurrentPageShapeIds().size, 3);
+    });
+  });
+  for (const kind of ['resize', 'rotate'] as const) {
+    for (const first of ['left', 'right'] as const) {
+      it(`copies a grouped native ${kind} with ${first} released first and preserves the ordinary handle result`, async () => {
+        await harness(async ({ editor, container, canvas, act, pointer, key, add, enable, screen, skew }) => {
+          const a = await add('handle-a'), b = await add('handle-b', { x: 240 });
+          await act(async () => editor.groupShapes([a, b]));
+          const group = editor.getOnlySelectedShape().id;
+          const ids = [group, a, b];
+          const before = ids.map(id => structuredClone(editor.getShape(id)));
+          const start = screen({ x: 350, y: 190 });
+          const end = screen(kind === 'resize' ? { x: 420, y: 215 } : { x: 190, y: 250 });
+          const modifiers = kind === 'resize' ? { shiftKey: true } : { ctrlKey: true };
+          const handle = () => container.querySelector(kind === 'resize' ? '[data-drawing-pick-size="bottom_right"]' :
+            '[data-drawing-rotate-corner="bottom_right_rotate"]');
+          const begin = async () => {
+            if (kind === 'rotate') await enable();
+            await pointer(handle(), 'pointerdown', start);
+            await pointer(canvas, 'pointermove', end, modifiers);
+          };
+          const geometry = (id: string) => {
+            const shape = editor.getShape(id);
+            return [shape.x, shape.y, shape.rotation, shape.props];
+          };
+          await begin(); await pointer(canvas, 'pointerup', end, modifiers);
+          const expected = ids.map(geometry);
+          assert.notDeepEqual(expected, before.map(s => [s.x, s.y, s.rotation, s.props]));
+          await act(async () => editor.undo());
+          await begin(); await pointer(canvas, 'pointermove', end, { ...modifiers, button: 2, buttons: 3 });
+          assert.ok(container.classList.contains('drawing-pick-copy-pending'));
+          await key(canvas, 'keydown', 'Escape'); await key(canvas, 'keyup', 'Escape');
+          await pointer(canvas, 'pointerup', end);
+          assert.deepEqual(ids.map(id => editor.getShape(id)), before);
+          assert.equal(editor.getCurrentPageShapeIds().size, 3);
+          assert.equal(container.classList.contains('drawing-pick-copy-pending'), false);
+
+          await begin(); await pointer(canvas, 'pointermove', end, { ...modifiers, button: 2, buttons: 3 });
+          if (first === 'left') {
+            await pointer(canvas, 'pointermove', end, { ...modifiers, button: 0, buttons: 2 });
+            const beyond = { x: end.x + 75, y: end.y + 30 };
+            await pointer(canvas, 'pointermove', beyond, { button: -1, buttons: 2 });
+            await pointer(canvas, 'pointerup', beyond, { button: 2 });
+          } else {
+            await pointer(canvas, 'pointermove', end, { ...modifiers, button: 2, buttons: 1 });
+            await pointer(canvas, 'pointerup', end, modifiers);
+          }
+          assert.deepEqual(ids.map(id => editor.getShape(id)), before);
+          const copy = editor.getOnlySelectedShape().id, children = editor.getSortedChildIdsForParent(copy);
+          assert.notEqual(copy, group); assert.equal(children.length, 2);
+          assert.deepEqual([copy, ...children].map(geometry), expected);
+          assert.equal(editor.getCurrentPageShapeIds().size, 6);
+          assert.equal(skew.isDrawingSkewMode(editor), kind === 'rotate');
+          assert.equal((await pointer(canvas, 'contextmenu', end, { button: 2 })).defaultPrevented, true);
+          await act(async () => editor.undo());
+          assert.equal(editor.getCurrentPageShapeIds().size, 3);
+          assert.deepEqual(ids.map(id => editor.getShape(id)), before);
+          await act(async () => editor.redo());
+          assert.deepEqual([copy, ...children].map(geometry), expected);
+        });
+      });
+    }
+  }
   for (const gesture of ['skew', 'rotate'] as const) {
     for (const releaseFirst of ['left', 'right'] as const) {
       it(`copies a multiselection during ${gesture} when ${releaseFirst} is released first`, async () => {

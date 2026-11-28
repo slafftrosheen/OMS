@@ -1,39 +1,66 @@
-import type { Editor, TLShapeId } from '@tldraw/tldraw';
-import { CAD_APPEARANCE_TYPES, cadAppearanceGeometry } from './cad-shape-appearance';
-import { vectorPaint, paintMetadata, validVectorPaint } from './cad-vector';
+import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
+import { CAD_APPEARANCE_TYPES } from './cad-shape-appearance';
+import { paintMetadata } from './cad-vector';
 import { assertCadEditable } from './cad-plans';
 import { drawingTransaction } from './drawing-commands';
+import { canWriteCadSnapSettings } from './cad-snap-settings';
+import { readOutlineSelection, readVectorPaintSource } from './drawing-outline';
+
+export type DrawingPaintSource = ReturnType<typeof readVectorPaintSource>;
+
+/** Properties can show individual artwork in a frame and CAD-only groups. */
+export function readPropertyPaintSelection(editor: Editor): DrawingPaintSource[] | null {
+  const single = editor.getOnlySelectedShape();
+  try {
+    if (single && single.type !== 'group') return CAD_APPEARANCE_TYPES.has(single.type) ? [readVectorPaintSource(single)] : null;
+    return readOutlineSelection(editor);
+  } catch { return null; }
+}
 
 export function drawingSolidFillSource(editor: Editor) {
   const shape = editor.getOnlySelectedShape();
   if (!shape || !CAD_APPEARANCE_TYPES.has(shape.type)) return null;
   try {
-    if (!cadAppearanceGeometry(shape).closed || shape.meta.omsVectorPaint && !validVectorPaint(shape.meta.omsVectorPaint)) return null;
-    return { shape, signature: JSON.stringify(shape), paint: vectorPaint(shape.meta, (shape.props as {color?:string}).color) };
+    const source = readVectorPaintSource(shape);
+    return source.closed ? { ...source, signature: JSON.stringify(shape) } : null;
   } catch { return null; }
 }
 
-/** A solid-fill edit owns only fill colour and its replaced gradient/material.
- * Outline, clipping, opacity, source links and original geometry are retained. */
-export function applyDrawingSolidFill(editor: Editor, id: TLShapeId, signature: string, fill: string): boolean {
-  if (!/^(none|#[0-9a-f]{6})$/i.test(fill)) return false;
+/** Replace only the fill ink and its material/gradient. Validate the complete
+ * batch before opening history and roll it back if the editor refuses a member. */
+function applySolidFill(editor: Editor, sources: DrawingPaintSource[], fill: string): boolean {
+  if (!/^(none|#[0-9a-f]{6})$/i.test(fill) || !sources.length || sources.some(source => !source.closed)) return false;
   try {
-    assertCadEditable(editor, [id]);
-    const source = drawingSolidFillSource(editor);
-    if (!source || source.shape.id !== id || source.signature !== signature) return false;
-    const {shape,paint} = source;
-    paint.fill = fill;
-    delete paint.gradient;
-    delete paint.raster;
-    const meta = {...shape.meta, omsMaterialTexture: null, omsVectorPaint: paintMetadata(paint)};
-    const encoded = JSON.stringify(meta);
-    const current = editor.store ? JSON.stringify(editor.store.getStoreSnapshot()).length : JSON.stringify(shape.meta).length;
-    const next = current - JSON.stringify(shape.meta).length + encoded.length;
-    if (next > 1_900_000 && next >= current) return false;
+    assertCadEditable(editor, sources.map(({shape}) => shape.id));
+    const updates = sources.map(({shape,paint}) => {
+      const next = { ...paint, fill };
+      delete next.gradient;
+      delete next.raster;
+      return { shape, meta: { ...shape.meta, omsMaterialTexture: null, omsVectorPaint: paintMetadata(next) } };
+    });
+    const oldSize = sources.reduce((n, {shape}) => n + JSON.stringify(shape.meta).length, 0);
+    const current = editor.store ? JSON.stringify(editor.store.getStoreSnapshot()).length : oldSize;
+    const nextSize = current - oldSize + updates.reduce((n, {meta}) => n + JSON.stringify(meta).length, 0);
+    if (nextSize > 1_900_000 && nextSize >= current) return false;
     return drawingTransaction(editor, () => {
-      editor.updateShape({id, type:shape.type, meta});
-      const result = editor.getShape(id);
-      if (!result || JSON.stringify(result) !== JSON.stringify({...shape,meta})) throw new Error('fill-failed');
+      for (const {shape,meta} of updates) editor.updateShape({ id: shape.id, type: shape.type, meta });
+      for (const {shape,meta} of updates) {
+        if (JSON.stringify(editor.getShape(shape.id)) !== JSON.stringify({...shape, meta})) throw new Error('fill-failed');
+      }
     });
   } catch { return false; }
+}
+
+/** The full fill editor exposes a staged plan for one source. */
+export function applyDrawingSolidFill(editor: Editor, id: TLShapeId, signature: string, fill: string): boolean {
+  const source = drawingSolidFillSource(editor);
+  return !!source && source.shape.id === id && source.signature === signature && applySolidFill(editor, [source], fill);
+}
+
+/** A property control edits the immutable records it last displayed. */
+export function applyDrawingSelectionFill(editor: Editor, expected: readonly TLShape[], fill: string): boolean {
+  if (!canWriteCadSnapSettings(editor)) return false;
+  const sources = readPropertyPaintSelection(editor);
+  return !!sources && sources.length === expected.length && sources.every(({shape}, i) => shape === expected[i]) &&
+    applySolidFill(editor, sources, fill);
 }

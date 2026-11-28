@@ -26,3 +26,6 @@
 .drawing-pick-size-handle:hover .drawing-pick-square { fill: var(--color-selected, #2f66cf); }
 .drawing-pick-move-center { cursor: move; }
 .drawing-pick-move-center > path { fill: none; stroke: currentColor; stroke-width: 1.5; }
+
+.drawing-pick-copy-pending .tl-canvas,
+.drawing-pick-copy-pending .tl-canvas * { cursor: copy !important; }

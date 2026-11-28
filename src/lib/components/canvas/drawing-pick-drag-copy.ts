@@ -1,4 +1,5 @@
 import { getPointerInfo, type Editor, type StateNode } from '@tldraw/tldraw';
+import { dropDrawingHandleCopy, trackDrawingHandlePreview, type PickHandleTransform } from './drawing-pick-handle-copy';
 import { canDuplicateMovingSelection } from './drawing-duplicate';
 
 const transformCopyMenus = new WeakSet<Editor>();
@@ -19,6 +20,15 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
   const translating = editor.getStateDescendant('select.translating') as (StateNode & { isCloning?: boolean }) | undefined;
   if (!win || !translating?.onKeyDown) return () => {};
   let pointerId: number | null = null;
+  let handle: PickHandleTransform | null = null, handleCopy = false;
+  let preview: ReturnType<typeof trackDrawingHandlePreview> | undefined;
+  const clearHandle = () => {
+    preview?.dispose();
+    preview = undefined;
+    handle = null;
+    handleCopy = false;
+    container.classList.remove('drawing-pick-copy-pending');
+  };
   let copying = false, leftReleased = false, suppressMenu = false;
   const nativeKeyUp = translating.onKeyUp, nativeExit = translating.onExit;
   const withCopyModifier = (action: () => void) => {
@@ -39,21 +49,45 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
 
   const down = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse') return;
+    clearHandle();
     transformCopyMenus.delete(editor);
     suppressMenu = false;
     leftReleased = false;
     pointerId = event.button === 0 && event.target instanceof Element && container.contains(event.target) &&
       event.target.closest('.tl-canvas') ? event.pointerId : null;
+    if (pointerId !== null && event.target instanceof Element) {
+      if (event.target.closest('[data-drawing-pick-size]')) handle = 'resizing';
+      else if (event.target.closest('[data-drawing-rotate-corner][data-custom-pivot="false"]')) handle = 'rotating';
+      if (handle) preview = trackDrawingHandlePreview(editor, handle, () => handleCopy);
+    }
+  };
+  const dropHandle = (event: PointerEvent) => {
+    const kind = handle;
+    if (kind && preview) dropDrawingHandleCopy(editor, kind, event, preview);
+    clearHandle();
+    event.stopPropagation();
   };
   const move = (event: PointerEvent) => {
     if (pointerId !== event.pointerId) return;
     // Chorded mouse buttons produce pointermove for the intermediate presses
     // and releases. Only the final button release produces pointerup.
     const rightPressedDuringMove = !copying && event.button === 2 && (event.buttons & 3) === 3;
-    if (rightPressedDuringMove && editor.isInAny('select.pointing_shape', 'select.pointing_selection', 'select.pointing_pick_member')) {
+    if (rightPressedDuringMove && editor.isInAny('select.pointing_shape', 'select.pointing_selection', 'select.pointing_pick_member',
+        'select.pointing_resize_handle', 'select.pointing_rotate_handle')) {
       // The editor batches pointer motion until the next frame. Apply the last
       // move before deciding whether this fast button chord belongs to a drag.
       editor.dispatch({ type: 'misc', name: 'tick', elapsed: 0 });
+    }
+    if (handle && editor.isIn(`select.${handle}`) && !editor.getIsMenuOpen()) {
+      if (!handleCopy && rightPressedDuringMove && takeDrawingTransformCopyPress(editor, event)) {
+        handleCopy = true;
+        container.classList.add('drawing-pick-copy-pending');
+        event.stopPropagation(); return;
+      }
+      if (handleCopy && !(event.buttons & 1)) {
+        leftReleased = true; dropHandle(event); return;
+      }
+      if (handleCopy && event.button === 2) { event.stopPropagation(); return; }
     }
     if (rightPressedDuringMove && editor.isIn('select.translating') &&
         editor.getCurrentToolId() === 'select' && !editor.getIsMenuOpen()) {
@@ -85,6 +119,10 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
     }
   };
   const up = (event: PointerEvent) => {
+    if (pointerId === event.pointerId && handleCopy && handle && editor.isIn(`select.${handle}`)) {
+      pointerId = null; dropHandle(event); return;
+    }
+    if (pointerId === event.pointerId && handle) clearHandle();
     if (transformCopyMenus.has(editor) && event.button === 2 && event.pointerType === 'mouse') {
       pointerId = null;
       event.stopPropagation();
@@ -108,7 +146,8 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
   };
   const cancel = () => {
     transformCopyMenus.delete(editor);
-    if (copying && editor.isIn('select.translating')) editor.cancel();
+    if (copying && editor.isIn('select.translating') || handleCopy && handle && editor.isIn(`select.${handle}`)) editor.cancel();
+    clearHandle();
     pointerId = null;
     leftReleased = suppressMenu = false;
   };
@@ -119,6 +158,10 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
       transformCopyMenus.delete(editor);
     }
   };
+  const native = () => {
+    if (handleCopy && handle && !editor.isIn(`select.${handle}`)) clearHandle();
+  };
+  editor.on('event', native);
   win.addEventListener('pointerdown', down, true);
   win.addEventListener('pointermove', move, true);
   win.addEventListener('pointerup', up, true);
@@ -128,6 +171,7 @@ export function installDrawingPickDragCopy(editor: Editor): () => void {
   win.addEventListener('keydown', keyboardMenu, true);
   return () => {
     cancel();
+    editor.off('event', native);
     if (translating.onKeyUp === keyUp) translating.onKeyUp = nativeKeyUp;
     if (translating.onExit === exit) translating.onExit = nativeExit;
     win.removeEventListener('pointerdown', down, true);

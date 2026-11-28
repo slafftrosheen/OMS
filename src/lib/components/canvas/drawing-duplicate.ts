@@ -8,6 +8,9 @@ import { canWriteCadSnapSettings } from './cad-snap-settings';
 export const DRAWING_DUPLICATE_META_KEY = 'omsDuplicate';
 export const DEFAULT_DRAWING_DUPLICATE_OFFSET: Readonly<CadPoint> = { x: 24, y: 24 };
 const MAX_DRAWING_BYTES = 1_900_000;
+export function drawingCopyFitsDocument(editor: Editor): boolean {
+  return !editor.store || JSON.stringify(editor.store.getStoreSnapshot()).length <= MAX_DRAWING_BYTES;
+}
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-7, Math.abs(b) * 1e-10);
 const sameIds = (a: readonly TLShapeId[], b: readonly TLShapeId[]) =>
   a.length === b.length && new Set(a).size === a.length && a.every(id => b.includes(id));
@@ -154,7 +157,7 @@ export function duplicateDrawingSelection(editor: Editor, explicitOffset?: CadPo
       if (!near(point.x, origins[index].x + offset.x) || !near(point.y, origins[index].y + offset.y))
         throw new Error('Duplicate displacement was not applied');
     }
-    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > MAX_DRAWING_BYTES)
+    if (!drawingCopyFitsDocument(editor))
       throw new Error('Duplicate exceeds drawing capacity');
   });
   if (!success) {

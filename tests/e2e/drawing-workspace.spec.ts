@@ -75,7 +75,34 @@ for (const mode of ['idea', 'order']) {
     await expect(page.getByTestId('drawing-docker-switcher')).toHaveValue('properties');
     await objects.press('Enter');
     await expect(page.getByTestId('drawing-docker-switcher')).toHaveValue('objects');
+    await objects.press('End');
+    await expect(rail.getByTestId('drawing-clipart-toggle')).toBeFocused();
+    await expect(rail.locator('button[tabindex="0"]')).toHaveAttribute('data-testid','drawing-clipart-toggle');
     await expect.poll(async () => (await scene(page)).selected).toEqual([id]);
+  });
+
+  test(`${mode} edits a mixed vector selection in Properties in one undo step`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);
+    await page.getByRole('button', {name: 'Load Corel editing example'}).click();
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    await tree.getByRole('treeitem', {name: 'Letter A',exact:true}).click();
+    await tree.getByRole('treeitem', {name: 'Panel B',exact:true}).click({modifiers:['Control']});
+    await page.getByTestId('drawing-property-paint').click();
+    const paint = page.getByTestId('drawing-inspector-paint');
+    const fill = paint.getByTestId('drawing-inspector-fill');
+    const artwork = async () => (await scene(page)).shapes.filter((s:any)=>['shape:corel-a','shape:corel-b'].includes(s.id));
+    const before = await artwork();
+    await expect(fill).toHaveValue('mixed');
+    await expect(paint.getByTestId('drawing-inspector-outline-width')).toHaveValue('');
+    await fill.selectOption({label:'Red'});
+    await expect(fill).toHaveValue(/^#/);
+    const selectedFill = await fill.inputValue();
+    await expect.poll(async () => (await artwork()).every((s:any)=>s.meta.omsVectorPaint?.fill===selectedFill)).toBe(true);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(artwork).toEqual(before);
+    await expect(fill).toHaveValue('mixed');
   });
 
   test(`${mode} edits the selected artwork in Properties and shares its values with the property bar`, async ({ page }) => {

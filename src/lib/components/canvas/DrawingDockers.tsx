@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import type { DrawingDocker } from './drawing-command-map';
 import type { DrawingLabel } from './drawing-copy';
 import { DrawingIcon } from './drawing-icons';
@@ -37,7 +37,7 @@ export function DrawingDockerTabs({ panel, contentId, label, panelLabel, onSelec
   panel: DrawingDocker | null; contentId: string;
 }) {
   const [focusMode, setFocusMode] = useState<DrawingDocker>(panel ?? 'properties');
-  useEffect(() => { if (panel) setFocusMode(panel); }, [panel]);
+  useLayoutEffect(() => { if (panel) setFocusMode(panel); }, [panel]);
   return <div className="drawing-docker-tabs" role="toolbar" aria-label={label('panels')} aria-orientation="vertical"
     onKeyDown={event => {
       if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;

@@ -13,6 +13,12 @@ export type OutlinePatch = Partial<Pick<VectorPaint,OutlineField>>;
 export type OutlineInput = OutlinePatch; // Width, dash lengths and offset use the active document unit.
 export interface OutlinePlan { revision:string; patch:OutlinePatch; count:number; samples:VectorPaint[]; }
 
+export function readVectorPaintSource(shape: TLShape) {
+  const { closed } = cadAppearanceGeometry(shape);
+  if (shape.meta.omsVectorPaint && !validVectorPaint(shape.meta.omsVectorPaint)) throw new CadOperationError('selection');
+  return { shape, closed, paint: vectorPaint(shape.meta, (shape.props as {color?:string}).color) };
+}
+
 /** Groups are expanded once; mixed native/CAD or protected content is never silently skipped. */
 export function readOutlineSelection(editor:Editor) {
   const selected=[...editor.getSelectedShapeIds()];
@@ -22,17 +28,15 @@ export function readOutlineSelection(editor:Editor) {
   if(shapes.some(shape=>!shape||shape.type!=='group'&&!CAD_APPEARANCE_TYPES.has(shape.type)))throw new CadOperationError('selection');
   const leaves=(shapes as TLShape[]).filter(shape=>shape.type!=='group');
   if(!leaves.length)throw new CadOperationError('selection');
-  for(const shape of leaves){
-    cadAppearanceGeometry(shape);
-    if(shape.meta.omsVectorPaint&&!validVectorPaint(shape.meta.omsVectorPaint))throw new CadOperationError('selection');
+  return leaves.map(shape => {
     const seen=new Set<string>();let parent=editor.getShape(shape.parentId as TLShapeId);
     while(parent&&!seen.has(parent.id)){
       if(parent.type!=='group')throw new CadOperationError('selection');
       seen.add(parent.id);parent=editor.getShape(parent.parentId as TLShapeId);
     }
     if(parent)throw new CadOperationError('selection');
-  }
-  return leaves.map(shape=>({shape,paint:vectorPaint(shape.meta,(shape.props as {color?:string}).color)}));
+    return readVectorPaintSource(shape);
+  });
 }
 export function outlinePatchFromInput(input:OutlineInput,settings:CadSettings):OutlinePatch {
   if(!validateCadSettings(settings)||!input||typeof input!=='object'||Array.isArray(input))throw new CadOperationError('invalid');

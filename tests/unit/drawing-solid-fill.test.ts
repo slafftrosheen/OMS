@@ -1,7 +1,7 @@
 import {describe,it} from 'vitest';
 import assert from 'node:assert/strict';
 import type {Editor,TLShape} from '@tldraw/tldraw';
-import {applyDrawingSolidFill,drawingSolidFillSource} from '../../src/lib/components/canvas/drawing-solid-fill';
+import {applyDrawingSolidFill,drawingSolidFillSource,applyDrawingSelectionFill,readPropertyPaintSelection} from '../../src/lib/components/canvas/drawing-solid-fill';
 import {VECTOR_DEFAULT_PAINT} from '../../src/lib/components/canvas/cad-paint';
 
 const node=(x:number,y:number)=>({x,y,inX:0,inY:0,outX:0,outY:0,mode:'corner'});
@@ -16,20 +16,21 @@ function artwork(type='cad-ellipse',props:Record<string,unknown>={w:80,h:40}){
 }
 function setup(initial=artwork()){
  const records=new Map<string,TLShape>([[initial.id,structuredClone(initial)]]),marks=new Map<string,TLShape[]>();
- let selected:string=initial.id,readonly=false,refuse=false,alter=false,before:TLShape[]=[];
+ let selected=[initial.id],readonly=false,refuse='',alter=false,before:TLShape[]=[];
  const editor={
-  getOnlySelectedShape:()=>records.get(selected),getShape:(id:string)=>records.get(id),
-  getShapeAndDescendantIds:(ids:string[])=>new Set(ids),
+  getOnlySelectedShape:()=>selected.length===1?records.get(selected[0]):undefined,getShape:(id:string)=>records.get(id),
+  getSelectedShapeIds:()=>selected,
+  getShapeAndDescendantIds:(ids:string[])=>{const found=new Set(ids);for(const id of found)for(const shape of records.values())if(shape.parentId===id)found.add(shape.id);return found;},
   getInstanceState:()=>({isReadonly:readonly}),
   isShapeOrAncestorLocked:(s:TLShape)=>s.isLocked||!!records.get(s.parentId)?.isLocked,
   store:{getStoreSnapshot:()=>[...records.values()]},
   mark:(name:string)=>{marks.set(name,structuredClone([...records.values()]));if(!name.endsWith('-complete'))before=structuredClone([...records.values()]);},
   run:(fn:()=>void)=>fn(),
   bailToMark:(name:string)=>{records.clear();for(const s of marks.get(name)??[])records.set(s.id,s);},
-  updateShape:(patch:any)=>{if(refuse)return;const old=records.get(patch.id)!;records.set(patch.id,{...old,...patch,...(alter?{x:999}:{})});},
+  updateShape:(patch:any)=>{if(refuse===patch.id)return;const old=records.get(patch.id)!;records.set(patch.id,{...old,...patch,...(alter?{x:999}:{})});},
  } as unknown as Editor;
- return {editor,records,readonly:()=>{readonly=true;},select:(id:string)=>{selected=id;},
-  refuse:()=>{refuse=true;},alter:()=>{alter=true;},marks,
+ return {editor,records,readonly:()=>{readonly=true;},select:(...ids:string[])=>{selected=ids as TLShape['id'][];},
+  refuse:(id:string=initial.id)=>{refuse=id;},alter:()=>{alter=true;},marks,
   undo:()=>{records.clear();for(const s of before)records.set(s.id,s);}};
 }
 describe('solid CAD fill editor',()=>{
@@ -95,5 +96,54 @@ describe('solid CAD fill editor',()=>{
   const second=env.records.get('shape:fill')!;delete second.meta.omsVectorPaint;delete second.meta.omsMaterialTexture;
   const small=drawingSolidFillSource(env.editor)!;
   assert.equal(applyDrawingSolidFill(env.editor,small.shape.id,small.signature,'#ff2200'),false);
+ });
+});
+
+describe('Properties paint selection',()=>{
+ function pair() {
+  const env=setup(), first=env.editor.getShape('shape:fill' as TLShape['id'])!;
+  const second={...structuredClone(first),id:'shape:second' as TLShape['id']};
+  env.records.set(second.id,second);
+  env.select(first.id,second.id);
+  return {...env,first,second};
+ }
+ it('updates every closed group member once and restores all original paint in one undo',()=>{
+  const f=pair();
+  const group={...artwork(),id:'shape:group',type:'group'} as TLShape;
+  f.records.set(group.id,group);
+  f.first.parentId=group.id;f.second.parentId=group.id;
+  f.select(group.id,f.second.id);
+  const before=structuredClone([...f.records]),sources=readPropertyPaintSelection(f.editor)!;
+  assert.equal(sources.length,2);
+  assert.equal(applyDrawingSelectionFill(f.editor,sources.map(s=>s.shape),'#cc33bb'),true);
+  for(const id of [f.first.id,f.second.id]){
+   const paint=f.records.get(id)!.meta.omsVectorPaint as any;
+   assert.equal(paint.fill,'#cc33bb');assert.equal(paint.gradient,undefined);
+   assert.equal(paint.stroke,'#aabbcc');assert.equal(paint.clips.length,1);
+  }
+  assert.equal(f.records.get(group.id),group);assert.equal(f.marks.size,2);
+  f.undo();assert.deepEqual([...f.records],before);
+ });
+ it('refuses open, mixed, stale and locked selections without changing any member',()=>{
+  for(const failure of ['open','native','stale','locked','readonly']){
+   const f=pair();
+   const seen=[f.first,f.second];
+   if(failure==='open')f.records.set(f.second.id,{...artwork('cad-path',{closed:false,points:[{x:0,y:0},{x:2,y:2}]}),id:f.second.id});
+   if(failure==='native')f.records.set(f.second.id,{...artwork('text'),id:f.second.id});
+   if(failure==='locked')f.second.isLocked=true;
+   if(failure==='stale')f.records.set(f.second.id,{...f.second,x:300});
+   if(failure==='readonly')f.readonly();
+   const before=structuredClone([...f.records]),current=readPropertyPaintSelection(f.editor);
+   if(failure==='open')assert.equal(current?.every(s=>s.closed),false);
+   if(failure==='native')assert.equal(current,null);
+   assert.equal(applyDrawingSelectionFill(f.editor,failure==='open' ? current!.map(s=>s.shape) : seen,'none'),false);
+   assert.deepEqual([...f.records],before);assert.equal(f.marks.size,0);
+  }
+ });
+ it('rolls back the first update when the editor refuses the second',()=>{
+  const f=pair(),before=structuredClone([...f.records]);
+  f.refuse(f.second.id);
+  assert.equal(applyDrawingSelectionFill(f.editor,[f.first,f.second],'none'),false);
+  assert.deepEqual([...f.records],before);
  });
 });

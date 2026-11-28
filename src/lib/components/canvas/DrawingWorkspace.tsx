@@ -23,7 +23,7 @@ import {DrawingObjectsPanel} from './DrawingObjectsPanel';
 import {DrawingPanelSession} from './DrawingPanelSession';
 import { DrawingDockerTabs, DrawingDockerTitle, drawingDockerModes } from './DrawingDockers';
 import { DrawingSelectionPaint } from './DrawingSelectionPaint';
-import { CAD_APPEARANCE_TYPES } from './cad-shape-appearance';
+import { readPropertyPaintSelection } from './drawing-solid-fill';
 import { installDrawingToolboxHold } from './drawing-toolbox-hold';
 import {DrawingTransformPanel} from './DrawingTransformPanel';
 import {DrawingGuidesPanel} from './DrawingGuidesPanel';
@@ -596,6 +596,9 @@ export function DrawingChrome() {
   const state = useValue('drawing display', () => ({ page: editor.getCurrentPageId(), shapes: editor.getCurrentPageShapesSorted(), selected: editor.getSelectedShapeIds(), selectedShapes: editor.getSelectedShapes(),
     grid: drawingGridVisible(editor).get(), snap: editor.user.getIsSnapMode(), snapTargets: readCadSnapSettings(editor),
     opacity: editor.getSharedOpacity(), single: editor.getOnlySelectedShape() }), [editor]);
+  const inspectedPaint = useValue('Properties vector paint', () =>
+    context?.panel === 'properties' && editor.isIn('select.idle') && editor.getSelectedShapeIds().length
+      ? readPropertyPaintSelection(editor) : null, [editor, context?.panel]);
   const selectionSummary = useMemo(() => summarizeDrawingSelection(state.selectedShapes, getDefaultColorTheme({ isDarkMode: false }) as any), [state.selectedShapes]);
   const [notice, setNotice] = useState('');
   const guides = useValue('Guidelines toolbar state', () => ({ ...readDrawingGuides(editor), valid: drawingGuidesAreValid(editor) }), [editor]);
@@ -1488,7 +1491,6 @@ export function DrawingChrome() {
     : selectionSummary.count === 1 ? `${shapeName(selectionSummary.type)}${cadSelection && settings ? ` · ${Number(cadSelection.w?.toFixed(settings.precision) ?? 0)} × ${Number(cadSelection.h?.toFixed(settings.precision) ?? 0)} ${settings.unit}` : ''}`
     : `${selectionSummary.count} ${words.ui.objectsSelected}${selectionSummary.type ? ` · ${shapeName(selectionSummary.type)}` : ''}`;
   const inspectingSelection = controls.tool === 'select' && state.selected.length > 0;
-  const inspectedVector = inspectingSelection && state.single && CAD_APPEARANCE_TYPES.has(state.single.type) ? state.single : null;
   const inspectingPage = controls.tool === 'select' && !inspectingSelection;
   const inspectorTarget = inspectingSelection ? selectionText
     : controls.tool === 'select' ? pages.find(page => page.id === state.page)?.name ?? label('pageNavigator')
@@ -1621,7 +1623,9 @@ export function DrawingChrome() {
       {controls.tool === 'select' && !nodeEditing && <ToolButton icon="skew" label={skewSelection.error ? `${pickSkewLabel('mode')}: ${skewErrorText(skewSelection.error)}` : pickSkewLabel('mode')}
         active={skewMode} disabled={!skewMode && !!skewSelection.error} onClick={togglePickSkew} testId="drawing-skew-mode">{pickSkewLabel('mode')}</ToolButton>}
       <span className="drawing-unit">{settings ? `${settings.unit} · 1:${settings.scale}` : label('units')}</span>
-      {cadStyleSelection ? <div className="drawing-property-actions"><ToolButton icon="paint" label={vectorLabel('paint')} onClick={() => focusCad('paint')} testId="drawing-property-paint">{vectorLabel('paint')}</ToolButton></div>
+      {cadStyleSelection ? <div className="drawing-property-actions"><ToolButton icon="paint" label={vectorLabel('paint')}
+        onClick={() => state.single && state.single.type !== 'group' ? focusCad('paint') : setPanel('properties')}
+        testId="drawing-property-paint">{vectorLabel('paint')}</ToolButton></div>
         : nativePropertyFields.length > 0 && <><span className="drawing-divider" /><fieldset className="drawing-context-properties" disabled={!controls.canStyle}
           aria-label={label(controls.selected && controls.tool === 'select' ? 'selectionStyle' : 'nextObject')} data-testid="drawing-native-properties">
           {nativePropertyFields.map(field => renderStyleSelect(field, true))}
@@ -1712,13 +1716,13 @@ export function DrawingChrome() {
           </div>
           {inspectorStyles.map(group => {
             const appearance = group.id === 'appearance';
-            const fields = inspectedVector ? [] : styleFields.filter(field => group.ids.includes(field.id)).map(field => renderStyleSelect(field)).filter(Boolean);
-            const paintLinks = appearance && inspectingSelection && !protectedForm && !inspectedVector && (selectionSummary.fill || selectionSummary.outline);
+            const fields = inspectedPaint || (appearance && cadStyleSelection) ? [] : styleFields.filter(field => group.ids.includes(field.id)).map(field => renderStyleSelect(field)).filter(Boolean);
+            const paintLinks = appearance && inspectingSelection && !protectedForm && !inspectedPaint && (!cadStyleSelection || state.single) && (selectionSummary.fill || selectionSummary.outline);
             const textLink = group.id === 'text' && textProperties;
-            if (!fields.length && !(appearance && (inspectedVector || state.opacity)) && !paintLinks && !textLink) return null;
+            if (!fields.length && !(appearance && (inspectedPaint || state.opacity)) && !paintLinks && !textLink) return null;
             return <fieldset key={group.id} className="drawing-style-fields drawing-inspector-fields">
               <legend>{group.name}</legend>
-              {appearance && inspectedVector && panel === 'properties' && <DrawingSelectionPaint shape={inspectedVector}
+              {appearance && inspectedPaint && <DrawingSelectionPaint sources={inspectedPaint} selectedIds={state.selected}
                 settings={settings} disabled={!controls.canEditSelection} onOpen={focusCad} onError={() => setNotice(label('changedFailed'))}/>}
               {fields}
               {appearance && state.opacity && <label><span>{label('opacity')}</span><select aria-label={label('opacity')} disabled={!controls.canStyle} value={state.opacity.type === 'shared' ? state.opacity.value : ''}
