@@ -2,13 +2,18 @@ import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ariaDrawingKeys, drawingToolbox, drawingToolKeys, type DrawingToolId } from './drawing-command-map';
 import { DrawingIcon } from './drawing-icons';
+import { FloatingToolPalette } from './FloatingToolPalette';
 import './drawing-toolbox.css';
 
 type Section = (typeof drawingToolbox)[number];
 type Group = Section['groups'][number];
 interface Props {
   name: string;
+  namesLabel: string;
   moreLabel: string;
+  floatLabel: string;
+  moveLabel: string;
+  closeLabel: string;
   sectionLabel: (id: Section['id']) => string;
   groupLabel: (group: Group) => string;
   toolLabel: (tool: DrawingToolId) => string;
@@ -40,16 +45,21 @@ function arrowFocus(event: React.KeyboardEvent, buttons: HTMLButtonElement[], fr
 }
 
 export function DrawingToolbox(props: Props) {
+  const [showNames, setShowNames] = useState(() => {
+    try { return localStorage.getItem('oms-draw-tool-names') === 'on'; } catch { return false; }
+  });
   const popupId = useId();
   const popup = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
+  const tearOffStart = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const focusRequest = useRef<string | null>(null);
   const [tabGroup, setTabGroup] = useState('select');
+  const [palettes, setPalettes] = useState<Array<{ group: Group; x: number; y: number }>>([]);
   const opened = drawingToolbox.flatMap(section => section.groups).find(group => group.id === props.openId);
   function focusPopup() {
     const panel = popup.current;
     (panel?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ??
-      panel?.querySelector<HTMLElement>('button:not(:disabled)') ?? panel)?.focus();
+      panel?.querySelector<HTMLElement>('[role="menuitemradio"]:not(:disabled)') ?? panel)?.focus();
   }
   useLayoutEffect(() => {
     if (props.openId && focusRequest.current === props.openId) focusPopup();
@@ -64,6 +74,18 @@ export function DrawingToolbox(props: Props) {
     focusRequest.current = focus ? group.id : null;
     props.toggle(group, trigger);
   }
+  function closePalette(id: string) {
+    setPalettes(previous => previous.filter(item => item.group.id !== id));
+    rail.current?.querySelector<HTMLElement>(`[data-drawing-tool-group="${id}"] [data-rail-focus]`)?.focus();
+  }
+  function floatGroup(group: Group, drop?: { x: number; y: number }) {
+    const rootBounds = props.root?.getBoundingClientRect(), bounds = popup.current?.getBoundingClientRect();
+    if (!rootBounds || !bounds) return;
+    const x = (drop?.x ?? bounds.left + 12) - rootBounds.left;
+    const y = (drop?.y ?? bounds.top) - rootBounds.top;
+    setPalettes(previous => [...previous.filter(item => item.group.id !== group.id), { group, x, y }]);
+    props.close();
+  }
   function returnFocus() {
     const group = rail.current?.querySelector<HTMLElement>('[data-toolbox-expanded="true"]');
     const trigger = group?.querySelector<HTMLButtonElement>('[data-rail-focus]');
@@ -71,6 +93,16 @@ export function DrawingToolbox(props: Props) {
     props.close();
   }
   return <>
+    <button type="button" className="drawing-toolbox-layout" aria-label={props.namesLabel} title={props.namesLabel}
+      data-testid="drawing-tool-names" aria-pressed={showNames} onClick={() => {
+        props.close();
+        setShowNames(!showNames);
+        try { localStorage.setItem('oms-draw-tool-names', showNames ? 'off' : 'on'); } catch { /* Session only. */ }
+      }}>
+      <svg viewBox="0 0 18 16" width="16" height="16" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M1.5 2h15v12h-15zM6 2v12M8 6h6M8 10h6"/>
+      </svg><span>{props.name}</span>
+    </button>
     <div role="toolbar" aria-label={props.name} aria-orientation="vertical" className="drawing-tools drawing-corel-tools" ref={rail}
       onKeyDown={event => {
         if (event.ctrlKey || event.metaKey || event.altKey && event.key !== 'ArrowDown') return;
@@ -103,7 +135,9 @@ export function DrawingToolbox(props: Props) {
               disabled={disabled} data-rail-focus={disabled ? undefined : ''} tabIndex={tabIndex}
               aria-controls={expanded ? popupId : undefined} onKeyDown={openKeys}
               onClick={() => props.choose(tool)} onDoubleClick={() => props.doubleClick(tool)}
-              data-testid={tool === 'paint' ? 'drawing-paint' : `drawing-tool-${tool}`}><DrawingIcon name={tool} /></button>
+              data-testid={tool === 'paint' ? 'drawing-paint' : `drawing-tool-${tool}`}><DrawingIcon name={tool} />
+              <span className="drawing-rail-tool-name">{props.toolLabel(tool)}</span>
+              {props.shortcuts[tool] && <kbd className="drawing-rail-shortcut">{props.shortcuts[tool]}</kbd>}</button>
             {multiple && <button type="button" className="drawing-tool-expand" aria-label={more} title={more}
               data-rail-focus={disabled ? '' : undefined} tabIndex={disabled ? tabIndex : -1}
               aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? popupId : undefined} onKeyDown={openKeys}
@@ -119,23 +153,52 @@ export function DrawingToolbox(props: Props) {
       className="drawing-tool-flyout drawing-corel-flyout" aria-label={props.groupLabel(opened)} style={props.position}
       onKeyDown={event => {
         if (event.ctrlKey || event.altKey || event.metaKey) return;
-        if (event.key === 'Tab') { returnFocus(); return; }
+        if (event.key === 'Tab') {
+          const detach = event.currentTarget.querySelector<HTMLButtonElement>('.drawing-flyout-detach');
+          if (!event.shiftKey && detach && event.target !== detach) {
+            event.preventDefault(); event.stopPropagation(); detach.focus();
+          } else returnFocus();
+          return;
+        }
         if (event.key === 'Escape' || event.key === 'ArrowLeft') {
           event.preventDefault(); event.stopPropagation(); returnFocus(); return;
         }
-        const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+        const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)'));
         if (event.key === 'ArrowRight' && choices.length) {
           event.preventDefault(); event.stopPropagation();
           choices[(choices.indexOf(event.target as HTMLButtonElement) + 1) % choices.length].focus();
         } else arrowFocus(event, choices);
       }}>
-      <h3>{props.groupLabel(opened)}</h3>
+      <h3 className="drawing-flyout-grip" title={props.floatLabel}
+        onPointerDown={event => {
+          if (event.button !== 0 || !event.isPrimary) return;
+          tearOffStart.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerUp={event => {
+          const start = tearOffStart.current;
+          if (start?.pointer === event.pointerId && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 5)
+            floatGroup(opened, { x: event.clientX - 12, y: event.clientY - 10 });
+        }}
+        onLostPointerCapture={() => { tearOffStart.current = null; }}
+      >{props.groupLabel(opened)}</h3>
       <div className="drawing-flyout-tools">{opened.tools.map(tool => <button type="button" key={tool} role="menuitemradio" aria-checked={props.active(tool)}
         disabled={!props.enabled(tool)} title={props.buttonLabel(tool)} tabIndex={-1} onClick={() => props.choose(tool)}
         data-testid={`drawing-flyout-${tool}`}>
         <DrawingIcon name={tool} /><span>{props.toolLabel(tool)}</span>
         {props.shortcuts[tool] && <kbd>{props.shortcuts[tool]}</kbd>}
       </button>)}</div>
+      <button type="button" className="drawing-flyout-detach" title={props.floatLabel} aria-label={props.floatLabel}
+        data-testid="drawing-float-tool-group" role="menuitem" onClick={() => floatGroup(opened)}>
+        <DrawingIcon name="float-tools" size={14}/>
+      </button>
     </div>, props.root, 'tool-flyout')}
+    {props.root && palettes.map(({ group, x, y }) => createPortal(
+      <FloatingToolPalette root={props.root!} initial={{ x, y }} name={props.groupLabel(group)}
+        moveLabel={props.moveLabel} closeLabel={props.closeLabel} close={() => closePalette(group.id)}>
+        {group.tools.map(tool => <button type="button" key={tool} aria-label={props.buttonLabel(tool)}
+          title={props.buttonLabel(tool)} aria-pressed={props.active(tool)} disabled={!props.enabled(tool)}
+          onClick={() => props.choose(tool)} data-testid={`drawing-palette-${tool}`}><DrawingIcon name={tool}/></button>)}
+      </FloatingToolPalette>, props.root!, `palette-${group.id}-${x}-${y}`))}
   </>;
 }

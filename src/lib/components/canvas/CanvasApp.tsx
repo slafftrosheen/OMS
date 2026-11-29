@@ -13,7 +13,7 @@ import { installDrawingDimensionCopies } from './drawing-dimension-copies';
 import {CadCircleTool,CadDimensionTool} from './CadTwoPointTool';
 import {CadAngularDimensionTool} from './CadAngularDimensionTool';
 import {CadRectangleTool,CadEllipseTool,CadPentagonTool,CadStarTool,CadTriangleTool,CadDiamondTool} from './CadBoxTool';
-import {CadArcThreePointTool,CadCircleThreePointTool} from './CadThreePointTool';
+import {CadArcThreePointTool,CadCircleThreePointTool,CadRectangleThreePointTool,CadEllipseThreePointTool} from './CadThreePointTool';
 import {CadConstructionOverlay} from './CadConstructionOverlay';
 import {CadNodeSelectionOverlay} from './CadNodeSelectionOverlay';
 import { DrawingPageSheet } from './DrawingPageSetup';
@@ -120,6 +120,7 @@ const drawingUiOverrides: TLUiOverrides = {
 };
 
 export interface CanvasAppProps {
+    accountId?: string;
     initialSnapshot?: unknown;
     onSave?: (snapshot: unknown) => void;
     onDocumentChange?: () => void;
@@ -146,6 +147,7 @@ export interface CanvasAppProps {
 }
 
 export function CanvasApp({
+    accountId,
     initialSnapshot,
     onSave,
     onDocumentChange,
@@ -366,7 +368,7 @@ export function CanvasApp({
     return (
         <div ref={containerRef} style={{ width: '100%', height: '100%' }}>
             <CanvasModeContext.Provider value={toolkitBoardId ? 'toolkit' : 'order'}>
-                <DrawingWorkspace order={!toolkitBoardId && !!orderSeed} hidden={hideUI}
+                <DrawingWorkspace accountId={accountId} order={!toolkitBoardId && !!orderSeed} hidden={hideUI}
                   onImport={async (files, point) => {
                     const editor = editorRef.current;
                     if (!editor || editor.getInstanceState().isReadonly) return;
@@ -380,7 +382,7 @@ export function CanvasApp({
                     snapshot={initialSnapshot as any}
                     cameraOptions={DRAWING_CAMERA_OPTIONS}
                     shapeUtils={customShapeUtils}
-                    tools={[CadLineTool, CadPolylineTool, CadBezierTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadAngularDimensionTool, CadArcThreePointTool, CadCircleThreePointTool]}
+                    tools={[CadLineTool, CadPolylineTool, CadBezierTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadAngularDimensionTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
                     onMount={handleMount}
                     hideUi={hideUI}
                     components={drawingUi}

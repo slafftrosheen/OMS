@@ -14,8 +14,23 @@ export interface DrawingObjectRow {
   siblings: number;
 }
 
+export const objectFamilies = ['vectors', 'geometry', 'lettering', 'bitmaps', 'containers', 'dimensions', 'other'] as const;
+export type ObjectFamily = typeof objectFamilies[number];
+
+export function objectFamily(shape: TLShape): ObjectFamily {
+  switch (String(shape.type)) {
+    case 'cad-path': case 'cad-bezier': case 'line': case 'arrow': case 'draw': case 'highlight': return 'vectors';
+    case 'geo': case 'cad-ellipse': case 'cad-arc': return 'geometry';
+    case 'text': return 'lettering';
+    case 'image': return 'bitmaps';
+    case 'frame': case 'group': return 'containers';
+    case 'cad-dimension': return 'dimensions';
+    default: return 'other';
+  }
+}
+
 /** Object indices are local to their parent, never a single global stack. */
-export function drawingObjectTree(shapes: readonly TLShape[], collapsed: ReadonlySet<TLShapeId>, search = '', members?: ReadonlySet<TLShapeId>): DrawingObjectRow[] {
+export function drawingObjectTree(shapes: readonly TLShape[], collapsed: ReadonlySet<TLShapeId>, search = '', members?: ReadonlySet<TLShapeId>, family?: ObjectFamily): DrawingObjectRow[] {
   const byId = new Map(shapes.map(shape => [shape.id, shape]));
   const children = new Map<TLShapeId | null, TLShape[]>();
   for (const shape of shapes) {
@@ -39,8 +54,11 @@ export function drawingObjectTree(shapes: readonly TLShape[], collapsed: Readonl
       for (const child of children.get(id) ?? []) { included.add(child.id); pending.push(child.id); }
     }
   }
-  if (members) for (const id of included) if (!members.has(id)) included.delete(id);
-  if (query || members) {
+  if (members || family) for (const id of included) {
+    if ((members && !members.has(id)) || (family && objectFamily(byId.get(id)!) !== family)) included.delete(id);
+  }
+  const exact = new Set([...included].filter(id => matches.has(id)));
+  if (query || members || family) {
     // Follow each shared ancestry path once, including in damaged cyclic imports.
     const pending = [...included];
     while (pending.length) {
@@ -61,8 +79,8 @@ export function drawingObjectTree(shapes: readonly TLShape[], collapsed: Readonl
       if (visited.has(item.shape.id)) continue;
       visited.add(item.shape.id);
       const own = children.get(item.shape.id) ?? [];
-      const expanded = !!query || !!members || !collapsed.has(item.shape.id);
-      rows.push({ ...item, children: members ? own.filter(child => included.has(child.id)).length : own.length, expanded, matched: matches.has(item.shape.id) && (!members || members.has(item.shape.id)) });
+      const expanded = !!query || !!members || !!family || !collapsed.has(item.shape.id);
+      rows.push({ ...item, children: members || family ? own.filter(child => included.has(child.id)).length : own.length, expanded, matched: exact.has(item.shape.id) });
       if (expanded) add(own, item.shape.id, item.depth + 1);
       else {
         // Mark collapsed descendants as visited so they cannot become orphan roots.

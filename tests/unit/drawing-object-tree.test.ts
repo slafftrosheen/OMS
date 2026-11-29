@@ -39,6 +39,13 @@ describe('Objects hierarchy and selection', () => {
     assert.deepEqual(names(drawingObjectTree(fixture(), collapsed, '', new Set())), []);
     assert.deepEqual([...collapsed], [id('group'), id('nested')]);
   });
+  it('keeps ancestor context when a type filter exposes a deeply nested curve', () => {
+    const shapes = [...fixture(), shape('cut', id('nested'), 'a4', 'cad-path')];
+    const rows = drawingObjectTree(shapes, new Set([id('group')]), '', undefined, 'vectors');
+    assert.deepEqual(names(rows), ['group', 'nested', 'cut'].map(id));
+    assert.deepEqual(rows.map(row => row.matched), [false, false, true]);
+    assert.deepEqual(drawingObjectTree(shapes, new Set(), '', new Set([id('front')]), 'vectors'), []);
+  });
   it('sorts each sibling stack front-first and retains nested depth', () => {
     const rows = drawingObjectTree(fixture(), new Set());
     assert.deepEqual(names(rows), ['front', 'group', 'nested', 'needle', 'low', 'back'].map(id));

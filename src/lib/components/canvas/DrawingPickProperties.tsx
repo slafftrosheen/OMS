@@ -8,6 +8,8 @@ import { DRAWING_PAGE_PRESETS, DRAWING_STOCK_PRESETS, readDrawingPageSize, saveD
 import { useCadText, type CadLabel } from './cad-copy';
 import { useDrawingText } from './drawing-copy';
 import { DrawingIcon } from './drawing-icons';
+import { useTransformText } from './transform-copy';
+import { readPickLine, editPickLine } from './drawing-pick-line';
 import './drawing-pick-properties.css';
 
 type Field = 'x' | 'y' | 'w' | 'h' | 'rotation';
@@ -119,13 +121,13 @@ function batchGeometry(editor: Editor, settings: CadSettings | null, anchor: Cad
     rotation:same ? (settings ? ((-angle % 360) + 360) % 360 : angle) : undefined };
 }
 
-function batchEdit(editor: Editor, field: Field, value: number, settings: CadSettings | null, anchor: CadAnchor, proportional: boolean) {
+function batchEdit(editor: Editor, field: Field, value: number, settings: CadSettings | null, anchor: CadAnchor, proportional: boolean, relativeRotation: boolean) {
   const bounds = getTransformSelectionBounds(editor);
   if (!bounds) return false;
   const origin = transformAnchorPoint(bounds, anchor);
   try {
     if (field === 'rotation') {
-      const angle = batchGeometry(editor, settings, anchor)?.rotation;
+      const angle = relativeRotation ? 0 : batchGeometry(editor, settings, anchor)?.rotation;
       if (angle === undefined) return false;
       const delta = ((value-angle) * (settings ? 1 : -1)) % 360;
       return Math.abs(delta) < 1e-8 || applyRadialPlan(editor, prepareRadialPlan(editor, {center:origin, angle:delta, copies:0, rotateCopies:true}));
@@ -144,12 +146,15 @@ function batchEdit(editor: Editor, field: Field, value: number, settings: CadSet
 
 export function DrawingPickProperties({settings, anchor, onAnchor, proportional, onProportional, disabled}: Props) {
   const editor = useEditor(), {label} = useDrawingText(), {label:cad} = useCadText();
+  const t = useTransformText();
+  const [relative, setRelative] = useState(false);
+  const [percent, setPercent] = useState(false);
   const state = useValue('Pick selection properties', () => {
     const ids = editor.getSelectedShapeIds(), shape = editor.getOnlySelectedShape();
     const batch = ids.length > 1 || shape?.type === 'group';
     const values = ids.length && (batch ? batchGeometry(editor, settings, anchor) : getCadSelection(editor, settings, anchor));
     const util = shape && editor.getShapeUtil(shape);
-    return {page:editor.getCurrentPageId(), ids:ids.join('|'), batch, values:values || null,
+    return {page:editor.getCurrentPageId(), ids:ids.join('|'), batch, values:values || null, line:readPickLine(editor, settings),
       resize:batch || !!(shape && util?.canResize(shape)), rotate:batch || !!(shape && (shape.type === 'cad-arc' || !util?.hideRotateHandle(shape))),
       fixed:!!(shape && !batch && util?.isAspectRatioLocked(shape))};
   }, [editor, settings, anchor]);
@@ -157,25 +162,45 @@ export function DrawingPickProperties({settings, anchor, onAnchor, proportional,
   const unit = settings?.unit ?? 'px';
   const version = JSON.stringify([state.page,state.ids,anchor,settings?.unit,settings?.scale,settings?.precision,settings?.originX,settings?.originY]);
   const field = (kind: Field) => {
-    const value = state.values?.[kind];
-    const extent = kind==='w' || kind==='h';
-    return <PickValue key={kind+version+value} name={label(fieldLabel[kind])+' ('+(kind === 'rotation' ? '°' : unit)+')'} symbol={mark[kind]}
-      value={value} disabled={disabled || value === undefined || (extent && (!state.resize || !value)) || (kind === 'rotation' && !state.rotate)}
-      step={kind === 'rotation' ? 1 : settings?.nudge ?? 1} precision={settings?.precision ?? 2} invalid={cad('invalidNumber')}
-      onCommit={next => {
+    const current = state.values?.[kind];
+    const extent = kind === 'w' || kind === 'h';
+    const ratio = extent && percent, increment = !extent && relative;
+    const value = ratio ? 100 : increment ? 0 : current;
+    const suffix = ratio ? '%' : kind === 'rotation' ? '°' : unit;
+    const name = increment ? t(kind === 'rotation' ? 'relativeAngle' : kind === 'x' ? 'xOffset' : 'yOffset') : label(fieldLabel[kind]);
+    const canEdit = state.values && (current !== undefined || increment && kind === 'rotation') &&
+      (!extent || state.resize && !!current) && (kind !== 'rotation' || state.rotate);
+    return <PickValue key={JSON.stringify([kind, version, current, ratio, increment])}
+      name={name+' ('+suffix+')'} symbol={increment ? 'Δ'+mark[kind] : mark[kind]}
+      value={canEdit ? value : current} disabled={disabled || !canEdit}
+      step={kind === 'rotation' || ratio ? 1 : settings?.nudge ?? 1} precision={settings?.precision ?? 2} invalid={cad('invalidNumber')}
+      onCommit={input => {
         if (editor.getCurrentPageId() !== state.page || editor.getSelectedShapeIds().join('|') !== state.ids) return false;
-        if (extent && next <= 0) return false;
-        return state.batch ? batchEdit(editor,kind,next,settings,anchor,proportional) : transformCadSelection(editor,kind,next,settings,anchor,proportional);
+        if (extent && input <= 0) return false;
+        const batchRotation = state.batch && kind === 'rotation' && increment;
+        const next = ratio ? current! * input / 100 : increment && !batchRotation ? current! + input : input;
+        return state.batch ? batchEdit(editor,kind,next,settings,anchor,proportional,batchRotation) : transformCadSelection(editor,kind,next,settings,anchor,proportional);
       }}/>;
   };
   return <div className="drawing-pick-bar" role="group" aria-label={label('properties')} data-testid="drawing-pick-selection">
     <Origin anchor={anchor} onAnchor={onAnchor}/>
+    <button type="button" className="drawing-pick-button" title={t('incremental')} aria-label={t('incremental')}
+      aria-pressed={relative} onClick={() => setRelative(!relative)}>Δ</button>
     <div className="drawing-pick-pair">{field('x')}{field('y')}</div>
     <div className="drawing-pick-pair drawing-pick-part">{field('w')}{field('h')}</div>
     <button type="button" className="drawing-pick-button" title={cad('proportional')} aria-label={cad('proportional')}
       aria-pressed={state.fixed || proportional} disabled={disabled || !state.resize || state.fixed} onClick={onProportional} data-testid="drawing-cad-proportional">
       <DrawingIcon name={state.fixed || proportional ? 'lock' : 'unlock'}/></button>
+    <button type="button" className="drawing-pick-button" title={t('scalePercent')} aria-label={t('scalePercent')}
+      aria-pressed={percent} onClick={() => setPercent(!percent)} disabled={disabled || !state.resize}>%</button>
     <div className="drawing-pick-part">{field('rotation')}</div>
+    {state.line && <div className="drawing-pick-pair drawing-pick-part">
+      {(['length','bearing'] as const).map(key => <PickValue key={JSON.stringify([version,key,state.line!.start,state.line!.end])}
+        name={t(key)+' ('+(key === 'length' ? unit : '°')+')'} symbol={key === 'length' ? 'L' : '↗'}
+        value={state.line![key]} disabled={disabled} step={key === 'length' ? settings?.nudge ?? 1 : 1}
+        precision={settings?.precision ?? 2} invalid={cad('invalidNumber')}
+        onCommit={next => editPickLine(editor, state.line!.id, settings, key, next)}/>)}
+    </div>}
     <span className="drawing-unit">{settings ? `${unit} · 1:${settings.scale}` : unit}</span>
   </div>;
 }

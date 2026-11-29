@@ -126,11 +126,26 @@ for (const mode of ['idea', 'order']) {
     await expect(page.getByTestId('drawing-snap-grid')).toBeChecked();
   });
 
+  test(`${mode} compact menu keeps tool families and their commands within the drawing window`, async ({ page }) => {
+    await open(page, mode);
+    await page.setViewportSize({ width: 540, height: 680 });
+    const tools = page.locator('[data-drawing-menu="tools"]');
+    await tools.locator('> summary').click();
+    const family = tools.locator('[data-drawing-submenu="drawTools"]');
+    await family.locator('summary').click();
+    const popup = tools.locator('> .drawing-menu-popover');
+    await expect(popup).toHaveAttribute('data-inline', 'true');
+    const box = await popup.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= 540 && box.y + box.height <= 680).toBe(true);
+    await family.locator('[data-drawing-tool="rectangle"]').click();
+    await expect(page.getByTestId('drawing-tool-rectangle')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test(`${mode} lists every instrument and activates every drawing mode`, async ({ page }) => {
     test.setTimeout(60_000);
     await open(page, mode);
     const tools = page.locator('[data-drawing-menu="tools"] > summary');
-    const directory = page.locator('[data-drawing-menu="tools"] .drawing-tool-directory');
+    const directory = page.locator('[data-drawing-menu="tools"]');
     await tools.click();
     await expect(directory.locator('[data-drawing-tool]')).toHaveCount(drawingToolIds.length);
     for (const tool of drawingToolIds) {
@@ -138,9 +153,11 @@ for (const mode of ['idea', 'order']) {
       if (target.kind === 'command') continue;
       const button = directory.locator(`[data-drawing-tool="${tool}"]`);
       // The preceding activation closed the menu and may have opened a docker.
-      if (!await button.isVisible()) await tools.click();
+      if (await directory.getAttribute('open') === null) await tools.click();
+      await directory.locator('details').filter({ has: page.locator(`[data-drawing-tool="${tool}"]`) }).locator('> summary').click();
       await button.click();
-      await expect.poll(async () => (await scene(page)).tool).toBe(target.kind === 'geometry' ? 'geo' : target.tool);
+      const expectedTool = 'calibratedTool' in target ? target.calibratedTool : target.tool;
+      await expect.poll(async () => (await scene(page)).tool).toBe(expectedTool);
       await expect(page.getByTestId(`drawing-tool-${tool}`)).toHaveAttribute('aria-pressed', 'true');
     }
     await page.getByRole('button', { name: 'Toggle read only' }).click();
@@ -202,8 +219,8 @@ for (const mode of ['idea', 'order']) {
     await open(page, mode);
     await page.locator('.drawing-viewport').click({ position: { x: 30, y: 30 } });
     await page.keyboard.press('Control+e');
-    await expect(page.locator('[data-drawing-menu="file"]')).toHaveAttribute('open', '');
-    await expect(page.locator('[data-drawing-menu="file"] .drawing-export-options select').first()).toBeFocused();
+    const dialog = page.getByRole('dialog', { name: 'Export settings' });
+    await expect(dialog.locator('.drawing-export-options select').first()).toBeFocused();
     await page.keyboard.press('Escape');
     await page.getByTestId('drawing-tools-hand').click();
     await page.getByTestId('drawing-flyout-zoom').click();

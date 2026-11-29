@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { locale } from 'svelte-i18n';
 import { get } from 'svelte/store';
 const en = {
+  objectType: 'Object type', allTypes: 'All types', vectors: 'Paths and curves', geometry: 'Geometric shapes', lettering: 'Text', bitmaps: 'Bitmaps', containers: 'Groups and frames', dimensions: 'Dimensions', other: 'Other objects', selectMatches: 'Select matches', numberSelection: 'Number selected objects', prefix: 'Name prefix', startNumber: 'Start number', applyNames: 'Apply names',
   title: 'Objects', search: 'Find objects', count: '{total} objects · {selected} selected', hidden: '{count} selected outside this view',
   showLayer: 'Filter by layer', allLayers: 'All layers', emptyLayer: 'No objects on this layer.',
   expandAll: 'Expand all', collapseAll: 'Collapse all', reveal: 'Reveal selection', expand: 'Expand', collapse: 'Collapse',
@@ -19,6 +20,7 @@ const en = {
 };
 type Key = keyof typeof en;
 const ru: Record<Key, string> = {
+  objectType: 'Тип объекта', allTypes: 'Все типы', vectors: 'Линии и кривые', geometry: 'Геометрические фигуры', lettering: 'Текст', bitmaps: 'Растровые изображения', containers: 'Группы и рамки', dimensions: 'Размеры', other: 'Другие объекты', selectMatches: 'Выбрать совпадения', numberSelection: 'Пронумеровать выбранные объекты', prefix: 'Префикс имени', startNumber: 'Начальный номер', applyNames: 'Применить имена',
   title: 'Объекты', search: 'Найти объекты', count: 'Объектов: {total} · Выбрано: {selected}', hidden: 'Выбрано вне этого списка: {count}',
   showLayer: 'Фильтр по слою', allLayers: 'Все слои', emptyLayer: 'На этом слое нет объектов.',
   expandAll: 'Развернуть всё', collapseAll: 'Свернуть всё', reveal: 'Показать выбранные', expand: 'Развернуть', collapse: 'Свернуть',
@@ -35,6 +37,7 @@ const ru: Record<Key, string> = {
   empty: 'На этой странице нет объектов.', noMatches: 'Совпадений нет.', failed: 'Не удалось применить действие. Проверьте текущее выделение, порядок объектов и блокировку родителей.'
 };
 const lv: Record<Key, string> = {
+  objectType: 'Objekta tips', allTypes: 'Visi tipi', vectors: 'Līnijas un līknes', geometry: 'Ģeometriskas figūras', lettering: 'Teksts', bitmaps: 'Rastra attēli', containers: 'Grupas un rāmji', dimensions: 'Izmēri', other: 'Citi objekti', selectMatches: 'Atlasīt atbilstības', numberSelection: 'Numurēt atlasītos objektus', prefix: 'Nosaukuma prefikss', startNumber: 'Sākuma numurs', applyNames: 'Lietot nosaukumus',
   title: 'Objekti', search: 'Meklēt objektus', count: '{total} objekti · Atlasīti: {selected}', hidden: '{count} atlasīti ārpus šī skata',
   showLayer: 'Filtrēt pēc slāņa', allLayers: 'Visi slāņi', emptyLayer: 'Šajā slānī nav objektu.',
   expandAll: 'Izvērst visu', collapseAll: 'Sakļaut visu', reveal: 'Parādīt atlasi', expand: 'Izvērst', collapse: 'Sakļaut',

@@ -72,7 +72,7 @@ describe('drawing workspace tool wiring', () => {
   });
 
   it('keeps view tools on read-only drawings and starts backwards at the last object', () => {
-    assert.deepEqual([...drawingReadOnlyTools].sort(), ['cad-measure-tools', 'clipart', 'hand', 'nodes', 'paint', 'select', 'zoom']);
+    assert.deepEqual([...drawingReadOnlyTools].sort(), ['cad-measure-tools', 'clipart', 'gradient-fill', 'hand', 'nodes', 'paint', 'select', 'zoom']);
     assert.equal(drawingCycleIndex(4, -1, -1), 3);
     assert.equal(drawingCycleIndex(4, -1, 1), 0);
     assert.equal(drawingCycleIndex(4, 3, 1), 0);

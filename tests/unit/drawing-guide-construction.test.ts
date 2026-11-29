@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { fixture } from '../helpers/cad-editor';
-import { bisectDrawingGuides, drawingGuidesFromSelection, middleDrawingGuide } from '../../src/lib/components/canvas/drawing-guide-construction';
+import { bisectDrawingGuides, divideParallelGuides, parallelGuideCopies, drawingGuidesFromSelection, middleDrawingGuide } from '../../src/lib/components/canvas/drawing-guide-construction';
 import { snapDrawingGuideToObjects } from '../../src/lib/components/canvas/drawing-guide-object-snap';
 import { drawingGuideLine, projectToDrawingGuide, type DrawingGuideGeometry } from '../../src/lib/components/canvas/drawing-guides';
 import { nodeAt } from '../../src/lib/components/canvas/cad-curves';
@@ -97,6 +97,22 @@ describe('Guideline construction from existing geometry', () => {
     assert.deepEqual(f.editor.getSelectedShapeIds(), ['shape:a', 'shape:b']);
     f.shapes.get('shape:b').props.contours[0].nodes[0].outX = 20;
     assert.equal(drawingGuidesFromSelection(f.editor).bisectors, null, 'a bowed cubic does not define an infinite straight source');
+  });
+
+  it('uses signed perpendicular spacing and rejects an invalid or out-of-range batch as a whole', () => {
+    assert.deepEqual(parallelGuideCopies({ axis: 'y', position: 300 }, 10, 2),
+      [{ axis: 'y', position: 290 }, { axis: 'y', position: 280 }]);
+    assert.deepEqual(parallelGuideCopies({ axis: 'x', position: 300 }, -10, 2),
+      [{ axis: 'x', position: 290 }, { axis: 'x', position: 280 }]);
+    assert.deepEqual(parallelGuideCopies({ axis: 'x', position: CAD_MAX_COORDINATE - 15 }, 10, 2), []);
+    assert.deepEqual(parallelGuideCopies({ axis: 'x', position: 0 }, 10, 1.5), []);
+    const first: DrawingGuideGeometry = { axis: 'angle', pivot: { x: 20, y: 70 }, angle: 30 };
+    const partner: DrawingGuideGeometry = { axis: 'angle', pivot: { x: 100, y: 100 }, angle: 210 };
+    const cuts = divideParallelGuides(first, partner, 4);
+    assert.equal(cuts.length, 3);
+    const span = signedDistance(first, partner.pivot);
+    cuts.forEach((guide, i) => near(signedDistance(first, drawingGuideLine(guide).point), span * (i + 1) / 4));
+    assert.deepEqual(divideParallelGuides(first, { ...partner, angle: 209 }, 4), []);
   });
 
   it('constructs the exact middle of oppositely directed angled guides without averaging their angles', () => {

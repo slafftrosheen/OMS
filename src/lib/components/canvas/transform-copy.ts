@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { get } from 'svelte/store';
 import { locale } from 'svelte-i18n';
 export const enTransform = {
+  incremental:'Relative position and rotation', relativeAngle:'Rotation increment', xOffset:'X offset', yOffset:'Y offset', scalePercent:'Scale by percentage', length:'Line length', bearing:'Line direction from start',
   skew:'Skew curves', rotation:'Rotation / copies',
   title:'Transformations', position:'Position', scale:'Scale / size', reference:'Reference point', relative:'Relative position', percent:'Percentage', dimensions:'Overall dimensions', proportionsLabel:'Keep proportions', x:'X', y:'Y', width:'Width', height:'Height', copies:'Additional copies', preview:'Review transformation', apply:'Apply transformation', original:'Original', result:'Result', objects:'New objects (including group children)', done:'Transformation applied.',
   help:'Transform the whole selection, including groups. Reference points use page-axis geometry bounds, excluding outlines. Positive Y moves up with drawing units, down in px.',
@@ -12,6 +13,7 @@ export const enTransform = {
 };
 type Copy = Record<keyof typeof enTransform,string>;
 const lv:Copy = {
+  incremental:'Relatīvais novietojums un pagrieziens', relativeAngle:'Pagrieziena solis', xOffset:'Nobīde X', yOffset:'Nobīde Y', scalePercent:'Mērogot procentos', length:'Līnijas garums', bearing:'Līnijas virziens no sākumpunkta',
   skew:'Līkņu sašķiebšana', rotation:'Pagriešana / kopijas',
   title:'Transformācijas',position:'Novietojums',scale:'Mērogs / izmērs',reference:'Atskaites punkts',relative:'Relatīvs novietojums',percent:'Procenti',dimensions:'Kopējie izmēri',proportionsLabel:'Saglabāt proporcijas',x:'X',y:'Y',width:'Platums',height:'Augstums',copies:'Papildu kopijas',preview:'Pārbaudīt transformāciju',apply:'Lietot transformāciju',original:'Oriģināls',result:'Rezultāts',objects:'Jauni objekti (ieskaitot grupu saturu)',done:'Transformācija lietota.',
   help:'Transformējiet visu atlasi, ieskaitot grupas. Atskaites punkti izmanto ģeometrijas robežas lapas asīs, neieskaitot kontūru biezumu. Pozitīvs Y ar rasējuma mērvienībām pārvieto uz augšu, ar px — uz leju.',copyHelp:'0 maina atlasi. Kopijas saglabā oriģinālu: katra nākamā kopija atkārto nobīdi vai reizina iepriekšējās izmēru ar mēroga procentu. Absolūtais novietojums nosaka pirmo kopiju; pārējās atkārto nobīdi.',previewHelp:'Rāmji rāda atlases robežas. Viena atsaukšana atceļ visu transformāciju.',
@@ -19,6 +21,7 @@ const lv:Copy = {
   'top-left':'Augšā pa kreisi',top:'Augšā centrā','top-right':'Augšā pa labi',left:'Vidū pa kreisi',center:'Centrā',right:'Vidū pa labi','bottom-left':'Apakšā pa kreisi',bottom:'Apakšā centrā','bottom-right':'Apakšā pa labi'
 };
 const ru:Copy = {
+  incremental:'Относительное смещение и поворот', relativeAngle:'Угол поворота относительно текущего', xOffset:'Смещение по X', yOffset:'Смещение по Y', scalePercent:'Масштаб в процентах', length:'Длина отрезка', bearing:'Направление от начала отрезка',
   skew:'Наклон кривых', rotation:'Поворот / копии',
   title:'Преобразования',position:'Положение',scale:'Масштаб / размер',reference:'Опорная точка',relative:'Относительное положение',percent:'Проценты',dimensions:'Общие размеры',proportionsLabel:'Сохранять пропорции',x:'X',y:'Y',width:'Ширина',height:'Высота',copies:'Дополнительные копии',preview:'Проверить преобразование',apply:'Применить преобразование',original:'Оригинал',result:'Результат',objects:'Новые объекты (включая содержимое групп)',done:'Преобразование применено.',
   help:'Преобразование всего выделения, включая группы. Опорные точки используют границы геометрии вдоль осей страницы, без толщины обводки. Положительный Y направлен вверх в единицах чертежа и вниз в px.',copyHelp:'0 изменяет выделение. Копии сохраняют оригинал: каждая следующая повторяет смещение или умножает предыдущий размер на процент масштаба. Абсолютное положение задаёт первую копию; следующие повторяют это смещение.',previewHelp:'Рамки показывают границы выделения. Одна отмена восстанавливает всё преобразование.',

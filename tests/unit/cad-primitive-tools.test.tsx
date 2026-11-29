@@ -32,7 +32,7 @@ async function harness(run: (h: any) => Promise<void>) {
   const boxes = await import('../../src/lib/components/canvas/CadBoxTool');
   const { CadBezierTool } = await import('../../src/lib/components/canvas/CadBezierTool');
   const { CadPolylineTool, CadLineTool } = await import('../../src/lib/components/canvas/CadPolylineTool');
-  const { CadArcThreePointTool, CadCircleThreePointTool } = await import('../../src/lib/components/canvas/CadThreePointTool');
+  const { CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool } = await import('../../src/lib/components/canvas/CadThreePointTool');
   const { nodeAt } = await import('../../src/lib/components/canvas/cad-curves');
   const cad = await import('../../src/lib/components/canvas/cad-settings');
   const defaults = await import('../../src/lib/components/canvas/drawing-outline-defaults');
@@ -42,7 +42,7 @@ async function harness(run: (h: any) => Promise<void>) {
   const shapeUtils = [...tl.defaultShapeUtils, CadPathShapeUtil, CadEllipseShapeUtil, CadArcShapeUtil, CadBezierShapeUtil];
   const editor = new tl.Editor({ store: tl.createTLStore({ shapeUtils, bindingUtils: tl.defaultBindingUtils }), shapeUtils,
     bindingUtils: tl.defaultBindingUtils, tools: [...tl.defaultTools, ...tl.defaultShapeTools, boxes.CadRectangleTool, boxes.CadEllipseTool,
-      boxes.CadPentagonTool, boxes.CadStarTool, boxes.CadTriangleTool, boxes.CadDiamondTool, CadBezierTool, CadPolylineTool, CadLineTool, CadArcThreePointTool, CadCircleThreePointTool], getContainer: () => host, initialState: 'select' });
+      boxes.CadPentagonTool, boxes.CadStarTool, boxes.CadTriangleTool, boxes.CadDiamondTool, CadBezierTool, CadPolylineTool, CadLineTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool], getContainer: () => host, initialState: 'select' });
   editor.updateViewportScreenBounds(new tl.Box(0, 0, 1600, 1200)); editor.updateInstanceState({ isFocused: true });
   editor.updatePage({ id: editor.getCurrentPageId(), meta: { omsCad: {...cad.DEFAULT_CAD_SETTINGS} } });
   const root = createRoot(host), tick = async () => { await act(async () => { await new Promise<void>(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve()))); }); };
@@ -57,6 +57,60 @@ async function harness(run: (h: any) => Promise<void>) {
 }
 
 describe('native CAD construction gesture boundaries', () => {
+  for (const kind of ['rectangle', 'ellipse']) {
+    it(`constructs a rotated ${kind} from a dragged baseline and a final click, with one undo step`, async () =>
+      harness(async ({ editor, change, pointer, snapshot, drafts }) => {
+        await change(() => editor.setCurrentTool(`cad-${kind}-three`));
+        const before = snapshot();
+        // Direction (3/5,4/5); third point lies on the negative-normal side.
+        await pointer('pointer_down', 150, 100);
+        await pointer('pointer_up', 210, 180);
+        await pointer('pointer_move', 212, 116);
+        const preview = drafts.getCanvasDraftShape(editor);
+        assert.ok(preview);
+        const saved = drafts.captureCanvasDocument(editor);
+        assert.equal(saved.document.store[preview.id], undefined);
+        await pointer('pointer_down', 212, 116);
+        await pointer('pointer_up', 212, 116);
+        const shape = editor.getOnlySelectedShape();
+        assert.equal(editor.getCurrentToolId(), 'select');
+        near(shape.rotation, Math.atan2(4, 3));
+        near(shape.x, 182); near(shape.y, 76);
+        if (kind === 'rectangle') {
+          assert.equal(shape.type, 'cad-path');
+          assert.deepEqual(shape.props.points, [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 40 }, { x: 0, y: 40 }]);
+          assert.equal(shape.props.closed, true);
+        } else {
+          assert.equal(shape.type, 'cad-ellipse'); near(shape.props.w, 100); near(shape.props.h, 80);
+        }
+        const { buildCadDxf } = await import('../../src/lib/components/canvas/cad-dxf');
+        const { DEFAULT_CAD_SETTINGS } = await import('../../src/lib/components/canvas/cad-settings');
+        const exported = buildCadDxf(editor, 'selected', DEFAULT_CAD_SETTINGS);
+        assert.equal(exported.entities, 1); assert.equal(exported.omitted.length, 0);
+        assert.ok(exported.text.split(/\r?\n/).includes(kind === 'rectangle' ? 'LWPOLYLINE' : 'ELLIPSE'));
+        const after = snapshot();
+        await change(() => editor.undo()); assert.deepEqual(snapshot(), before);
+        await change(() => editor.redo()); assert.deepEqual(snapshot(), after);
+      }));
+  }
+
+  it('accepts three separate clicks, snaps the first corner, and cancels a three-point box preview', async () =>
+    harness(async ({ editor, change, pointer, snapshot }) => {
+      await change(() => {
+        editor.user.updateUserPreferences({ isSnapMode: true });
+        editor.createShape({ id: 'shape:target', type: 'cad-path', x: 100, y: 100,
+          props: { points: [{ x: 0, y: 0 }, { x: 0, y: 80 }], closed: false } });
+        editor.setCurrentTool('cad-rectangle-three');
+      });
+      const before = snapshot();
+      await pointer('pointer_down', 102, 103); await pointer('pointer_up', 102, 103);
+      await pointer('pointer_down', 200, 100); await pointer('pointer_up', 200, 100);
+      await pointer('pointer_move', 200, 150);
+      const shape = editor.getCurrentPageShapes().find((s: any) => s.id !== 'shape:target');
+      near(shape.x, 100); near(shape.y, 100);
+      await change(() => editor.cancel()); assert.deepEqual(snapshot(), before);
+    }));
+
   it('uses the exact Bezier release point even without a final pointer move and keeps one undo step', async () => harness(async h => {
     const { editor, change, pointer, snapshot } = h;
     await change(() => { editor.setCurrentTool('cad-bezier'); editor.mark('before-curve'); });

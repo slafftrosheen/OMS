@@ -8,7 +8,7 @@ import {
   beginDrawingGuideDrag, cancelDrawingGuideDrag, canDragDrawingGuide, drawingGuideDrag,
   drawingGuideNotice,
 } from './drawing-guide-drag';
-import { readCadSettings, unitLengthToCanvas, type CadPoint } from './cad-settings';
+import { canvasPointToCad, readCadSettings, unitLengthToCanvas, type CadPoint } from './cad-settings';
 import { requestDrawingUi } from './drawing-ui-requests';
 import { useGuideText } from './guide-copy';
 import { drawingPickGrabIndicator, drawingPickGuideSnap } from './drawing-pick-guide-snap';
@@ -80,6 +80,16 @@ export function DrawingGuideOverlay() {
   };
   const guideName = (guide: DrawingGuide) => guide.axis === 'angle' ? `${t('angled')} · ${Number(guide.angle.toFixed(2))}°`
     : `${t(guide.axis === 'x' ? 'vertical' : 'horizontal')} · ${Number(guidePositionToUnit(guide.axis, guide.position, state.settings).toFixed(state.settings?.precision ?? 2))} ${state.settings?.unit ?? 'px'}`;
+  const preview = state.preview;
+  function previewLabel(geometry: DrawingGuideGeometry) {
+    const precision = state.settings?.precision ?? 2, unit = state.settings?.unit ?? 'px';
+    const format = (value: number) => String(Number(value.toFixed(precision)));
+    if (geometry.axis !== 'angle') {
+      return `${geometry.axis.toUpperCase()} ${format(guidePositionToUnit(geometry.axis, geometry.position, state.settings))} ${unit}`;
+    }
+    const pivot = state.settings ? canvasPointToCad(geometry.pivot, state.settings) : geometry.pivot;
+    return `${format(geometry.angle)}° · X ${format(pivot.x)} / Y ${format(pivot.y)} ${unit}`;
+  }
   const visibleGuides = state.guides.visible ? state.guides.guides.filter(guide => guide.visible) : [];
   const selectedGuide = visibleGuides.find(guide => guide.id === state.selected && !guide.locked);
   const selectedPose = selectedGuide && drawingGuideRotationPose(selectedGuide,
@@ -93,6 +103,11 @@ export function DrawingGuideOverlay() {
       </g>)}
       {state.preview?.valid && !state.preview.outside && <line {...lineProps(state.preview)} className="drawing-guide-preview"
         data-testid="drawing-guide-preview" strokeWidth={2 * scale} strokeDasharray={`${6 * scale} ${3 * scale}`} />}
+      {preview?.valid && !preview.outside && <text data-testid="drawing-guide-readout"
+        x={preview.pointer.x + (preview.pointer.x > state.bounds.center.x ? -12 : 12) * scale}
+        y={preview.pointer.y + (preview.pointer.y > state.bounds.maxY - 30 * scale ? -26 : 24) * scale}
+        textAnchor={preview.pointer.x > state.bounds.center.x ? 'end' : 'start'} fontSize={12 * scale} strokeWidth={3 * scale}
+        className="rf-cv-label drawing-guide-target-label">{preview.copying ? '+ ' : ''}{previewLabel(preview)}</text>}
       {state.pickSnap?.guides.map(guide => <line key={guide.id} {...lineProps(guide)} className="drawing-guide-snap"
         data-testid="drawing-pick-guide-snap" data-guide-snap-id={guide.id} data-guide-axis={guide.axis}
         data-guide-anchor={guide.anchor} strokeWidth={2.5 * scale} />)}

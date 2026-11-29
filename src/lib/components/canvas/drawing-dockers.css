@@ -37,3 +37,14 @@
 }
 .drawing-workspace .drawing-docker-heading:focus-within { outline: 2px solid var(--brand); outline-offset: -2px; }
 .drawing-workspace .drawing-docker-collapse { flex: none; }
+
+.drawing-docker-resize {
+  grid-column: 3; grid-row: 4; justify-self: start; align-self: stretch;
+  position: relative; z-index: 3; width: 8px; transform: translateX(-50%);
+  cursor: col-resize; touch-action: none; user-select: none;
+}
+.drawing-docker-resize:is(:hover, :focus-visible, :active)::after {
+  position: absolute; content: ""; inset: 0 3px; background: var(--focus, var(--brand));
+}
+.drawing-docker-resize:focus-visible { outline: none; }
+@media (pointer: coarse) { .drawing-docker-resize { width: 18px; } }

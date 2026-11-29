@@ -45,6 +45,29 @@ export function renameDrawingObject(editor: Editor, id: TLShapeId, name: string)
   return drawingTransaction(editor, () => { editor.updateShapes([{ id, type: shape.type, meta }]); });
 }
 
+export function numberedObjectName(prefix: string, start: string, index: number): string | null {
+  const base = prefix.trim();
+  if (!base || !/^\d{1,8}$/.test(start)) return null;
+  const name = `${base} ${String(Number(start) + index).padStart(start.length, '0')}`;
+  return name.length <= 80 ? name : null;
+}
+
+/** Number a selection in displayed stacking order, in a single undo step. */
+export function numberDrawingObjects(editor: Editor, ids: readonly TLShapeId[], prefix: string, start: string): boolean {
+  if (editor.getInstanceState().isReadonly || ids.length < 2) return false;
+  const selected = new Set(editor.getSelectedShapeIds());
+  const current = editor.getCurrentPageShapesSorted().filter(shape => selected.has(shape.id)).reverse();
+  if (current.length !== ids.length || current.some((shape, index) => shape.id !== ids[index])) return false;
+  for (const id of editor.getShapeAndDescendantIds([...ids])) if (editor.isShapeOrAncestorLocked(id)) return false;
+  const updates = [];
+  for (const [index, shape] of current.entries()) {
+    const name = numberedObjectName(prefix, start, index);
+    if (!name) return false;
+    if (name !== drawingObjectAlias(shape)) updates.push({ id: shape.id, type: shape.type, meta: { ...shape.meta, [NAME_KEY]: name } });
+  }
+  return !updates.length || drawingTransaction(editor, () => editor.updateShapes(updates));
+}
+
 interface RepeatSpacing {
   gapX: number;
   gapY: number;

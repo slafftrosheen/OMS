@@ -39,3 +39,13 @@
   .drawing-tree-row, .drawing-tree-toolbar button, .drawing-tree-stack button { min-height: 44px; }
   .drawing-tree-row .drawing-tree-expander, .drawing-tree-row .drawing-tree-lock { min-width: 32px; width: 32px; min-height: 40px; flex-basis: 32px; }
 }
+
+.drawing-object-type-filter { display: flex; align-items: stretch; gap: 4px; margin-block: 4px; }
+.drawing-object-type-filter select { flex: 1; min-width: 0; }
+.drawing-object-type-filter button { flex: none; }
+.drawing-object-numbering { margin-block: 8px; }
+.drawing-object-numbering form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 6px; margin-top: 6px; }
+.drawing-object-numbering label { display: grid; min-width: 0; gap: 3px; }
+.drawing-object-numbering input { width: 100%; }
+.drawing-object-numbering output, .drawing-object-numbering form > button, .drawing-object-numbering form > p { grid-column: 1 / -1; }
+.drawing-object-numbering output { display: grid; overflow-wrap: anywhere; font-size: 11px; }

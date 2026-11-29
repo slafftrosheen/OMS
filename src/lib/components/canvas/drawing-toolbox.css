@@ -63,3 +63,53 @@
     .drawing-corel-flyout .drawing-flyout-tools button:hover { background: var(--brand-soft); }
   }
 }
+
+.drawing-corel-flyout.drawing-tool-flyout .drawing-flyout-grip { padding-right: 30px; cursor: grab; touch-action: none; user-select: none; }
+.drawing-corel-flyout.drawing-tool-flyout .drawing-flyout-grip:active { cursor: grabbing; }
+.drawing-corel-flyout.drawing-tool-flyout .drawing-flyout-detach {
+  position: absolute; right: 3px; top: 2px; display: grid; place-items: center;
+  width: 25px; min-height: 22px; padding: 0; animation: none;
+}
+.drawing-floating-palette {
+  position: absolute; z-index: 413; width: max-content; max-width: 100%;
+  background: var(--bg-1); border: 1px solid var(--border); border-radius: 2px; box-shadow: var(--glass-shadow-lg);
+}
+.drawing-floating-header { display: flex; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+.drawing-floating-header button, .drawing-floating-tools button {
+  border: 0; background: transparent; color: var(--ink-primary);
+}
+.drawing-floating-header .drawing-palette-grip {
+  flex: 1; padding: 4px 8px; font-size: 11px; font-weight: 600; text-align: start;
+  cursor: move; touch-action: none; user-select: none;
+}
+.drawing-floating-header .drawing-palette-close { display: grid; place-items: center; width: 26px; }
+.drawing-floating-tools { display: flex; flex-wrap: wrap; padding: 2px; }
+.drawing-floating-tools button { display: grid; place-items: center; min-width: 32px; min-height: 30px; }
+.drawing-floating-tools [aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); }
+@media (pointer: coarse) {
+  .drawing-floating-tools button, .drawing-floating-header button { min-width: 44px; min-height: 44px; }
+  .drawing-corel-flyout.drawing-tool-flyout .drawing-flyout-detach { min-height: 40px; width: 44px; }
+  .drawing-corel-flyout.drawing-tool-flyout h3 { min-height: 42px; padding-right: 48px; }
+}
+
+.drawing-toolbox-layout {
+  display: flex; width: 100%; height: 23px; align-items: center; justify-content: center; gap: 7px;
+  border: 0; border-bottom: 1px solid var(--border); background: var(--bg-2); color: var(--ink-secondary);
+}
+.drawing-toolbox-layout span, .drawing-rail-tool-name, .drawing-rail-shortcut,
+.drawing-workspace.is-compact .drawing-toolbox-layout { display: none; }
+.drawing-workspace:not(.is-compact):has(.drawing-toolbox-layout[aria-pressed="true"]) { --drawing-rail: 180px; }
+.drawing-workspace:not(.is-compact) .drawing-toolbox:has(.drawing-toolbox-layout[aria-pressed="true"]) {
+  .drawing-toolbox-layout { justify-content: start; padding-inline: 8px; }
+  .drawing-toolbox-layout span { display: inline; }
+  .drawing-corel-tools { align-items: stretch; padding-inline: 3px; }
+  .drawing-tool-group { width: 100%; }
+  .drawing-tool-group > .drawing-button { gap: 6px; justify-content: flex-start; padding-inline: 6px 20px; }
+  .drawing-tool-group > .drawing-button svg { flex: none; }
+  .drawing-rail-tool-name { flex: 1; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .drawing-rail-shortcut { display: inline; font: 10px/1 var(--font-mono, monospace); color: var(--ink-secondary); }
+  .drawing-tool-expand { height: 100%; width: 17px; place-items: center; padding: 0; }
+}
+@media (pointer: coarse) {
+  .drawing-toolbox-layout { height: 44px; }
+}

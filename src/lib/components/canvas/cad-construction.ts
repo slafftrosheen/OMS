@@ -29,9 +29,41 @@ export function threePointGeometry(kind: 'arc' | 'circle', a: CadPoint, b: CadPo
   return { type: 'cad-arc', ...center, props: { radius, startAngle, endAngle: startAngle + sweep } };
 }
 
-export interface CadConstruction {
-  kind: 'arc' | 'circle' | 'angle'; points: CadPoint[]; pointer: CadPoint | null; valid: boolean;
+export type ThreePointKind = 'arc' | 'circle' | 'rectangle' | 'ellipse';
+
+/** A and B form an edge (rectangle) or diameter (ellipse). Only the component
+ * of C perpendicular to AB sets the height. Store the actual rotation so the
+ * native handles, dimensions and DXF exporter retain the two principal axes. */
+export function threePointBoxGeometry(kind: 'rectangle' | 'ellipse', a: CadPoint, b: CadPoint, c: CadPoint) {
+  if (![a, b, c].every(validCadPoint)) return null;
+  const dx = b.x - a.x, dy = b.y - a.y, w = Math.hypot(dx, dy);
+  if (w < 1e-6 || w > CAD_MAX_COORDINATE) return null;
+  const nx = -dy / w, ny = dx / w;
+  const distance = nx * (c.x - a.x) + ny * (c.y - a.y);
+  const h = Math.abs(distance) * (kind === 'ellipse' ? 2 : 1);
+  if (h < 1e-6 || h > CAD_MAX_COORDINATE) return null;
+  const offset = kind === 'ellipse' ? -h / 2 : Math.min(0, distance);
+  const x = a.x + offset * nx, y = a.y + offset * ny;
+  const rotation = Math.atan2(dy, dx);
+  if (![a, b].every(base => [offset, offset + h].every(v =>
+    validCadPoint({ x: base.x + v * nx, y: base.y + v * ny })))) return null;
+  if (kind === 'ellipse') return { type: 'cad-ellipse' as const, x, y, rotation, props: { w, h } };
+  return { type: 'cad-path' as const, x, y, rotation, props: { closed: true,
+    points: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }] } };
 }
+
+export interface CadConstruction {
+  kind: ThreePointKind | 'angle'; points: CadPoint[]; pointer: CadPoint | null; valid: boolean;
+}
+export function threePointHintKey({ kind, points }: CadConstruction) {
+  if (kind === 'rectangle' || kind === 'ellipse') {
+    if (!points.length) return kind === 'rectangle' ? 'startRectEdge' : 'startEllipseAxis';
+    if (points.length === 1) return 'endBaseline';
+    return kind === 'rectangle' ? 'setRectHeight' : 'setEllipseHeight';
+  }
+  return points.length === 0 ? 'pickFirst' : points.length === 1 ? 'pickThrough' : kind === 'arc' ? 'pickArcEnd' : 'pickThird';
+}
+
 function constructionAtom() { return atom<CadConstruction | null>('cad construction', null); }
 const sessions = new WeakMap<Editor, ReturnType<typeof constructionAtom>>();
 export function cadConstruction(editor: Editor) {

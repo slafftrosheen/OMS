@@ -72,6 +72,32 @@ for (const mode of ['idea', 'order']) {
     await expect(x).toHaveValue(origin[0]); await expect(y).toHaveValue(origin[1]);
   });
 
+  test(`${mode} offsets and percentage-scales artwork from the Pick property bar`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);
+    await page.getByRole('button', { name: 'Load Corel editing example' }).click();
+    const location = await page.evaluate(() => (window as any).__drawingFixture.point('shape:corel-a', .05, .2));
+    await page.mouse.click(location.x, location.y);
+    const pick = page.getByTestId('drawing-pick-selection');
+    const number = (name: string) => pick.getByRole('spinbutton', { name, exact: true });
+    const offset = pick.getByRole('button', {name:'Relative position and rotation'});
+    const scale = pick.getByRole('button', {name:'Scale by percentage'});
+    const x = Number(await number('X position (mm)').inputValue());
+    const w = Number(await number('Width (mm)').inputValue());
+    await offset.click();
+    await number('X offset (mm)').fill('-12');
+    await number('X offset (mm)').press('Enter');
+    await expect(number('X offset (mm)')).toHaveValue('0');
+    await offset.click();
+    expect(Number(await number('X position (mm)').inputValue())).toBeCloseTo(x-12,1);
+    await scale.click();
+    await number('Width (%)').fill('150');
+    await number('Width (%)').press('Enter');
+    await expect(number('Width (%)')).toHaveValue('100');
+    await scale.click();
+    expect(Number(await number('Width (mm)').inputValue())).toBeCloseTo(w*1.5,1);
+  });
+
   test(`${mode} edits vector paint in Properties and navigates the docker rail with one tab stop`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing`);
@@ -563,7 +589,8 @@ for (const mode of ['idea', 'order']) {
     await expect(page.getByText('Parallel separation', { exact: true })).toBeVisible();
     await page.locator('[data-drawing-menu="tools"] > summary').click();
     const toolDirectory = page.locator('[data-drawing-menu="tools"]');
-    await expect(toolDirectory.getByRole('heading', { name: 'Draw and construct' })).toBeVisible();
+    await expect(toolDirectory.locator('[data-drawing-submenu="drawTools"] > summary')).toBeVisible();
+    await toolDirectory.locator('[data-drawing-submenu="productionTools"] > summary').click();
     await toolDirectory.getByRole('button', { name: 'Production clipart', exact: true }).click();
     await page.getByTestId('drawing-clipart-mountingPlate').click();
     const clipart = page.locator('.drawing-clipart-form');
@@ -961,14 +988,19 @@ test('drawing menus retain invalid export options, restore keyboard focus, and e
   await expect(page.locator('.drawing-menu[open]')).toHaveCount(1);
   await object.press('Escape'); await expect(object).toBeFocused();
   await expect(page.locator('.drawing-menu[open]')).toHaveCount(0);
-  await drawRectangle(page);
-  const shape = (await scene(page)).shapes.find((item: any) => item.type === 'geo');
+  const hit = await page.evaluate(() => (window as any).__drawingFixture.pickStack());
+  await page.mouse.click(hit.x, hit.y);
+  await expect.poll(async () => (await scene(page)).selected.length).toBe(1);
+  const selectedScene = await scene(page);
+  const shape = selectedScene.shapes.find((item: any) => item.id === selectedScene.selected[0]);
   await file.click();
+  await page.locator('[data-drawing-menu="file"] [data-command="export"]').click();
+  const dialog = page.getByRole('dialog', { name: 'Export settings' });
   await page.getByLabel('Padding (px)', { exact: true }).fill('1001');
   await expect(page.getByRole('button', { name: 'Export drawing as PNG', exact: true })).toBeDisabled();
-  await expect(page.locator('[data-drawing-menu="file"]')).toHaveAttribute('open', '');
+  await expect(dialog).toBeVisible();
   await expect(page.getByLabel('Padding (px)', { exact: true })).toHaveValue('1001');
-  await expect(page.locator('[data-drawing-menu="file"]').getByRole('status')).toContainText('Check the values');
+  await expect(dialog.getByRole('status')).toContainText('Check the values');
   await page.getByLabel('Padding (px)', { exact: true }).fill('8');
   await page.getByRole('combobox', { name: 'PNG scale', exact: true }).selectOption('2');
   await page.getByRole('combobox', { name: 'Background', exact: true }).selectOption('transparent');
@@ -1010,5 +1042,30 @@ for (const mode of ['idea', 'order']) {
     await page.getByRole('button', { name: 'Toggle read only', exact: true }).click();
     await expect(assign).toBeDisabled();
     await expect(show).toBeEnabled();
+  });
+}
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} selects filtered vectors and numbers production parts in one undo`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing=1`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.getByRole('button', { name: 'Load Corel editing example', exact: true }).click();
+    await page.getByTestId('drawing-objects-toggle').click();
+    const objects = page.getByTestId('drawing-objects-panel');
+    await objects.getByLabel('Object type').selectOption('vectors');
+    await objects.getByRole('searchbox').fill('Panel');
+    await objects.getByRole('button', { name: 'Select matches' }).click();
+    await expect.poll(async () => (await scene(page)).selected.sort()).toEqual(['shape:corel-b', 'shape:corel-c']);
+    const numbering = objects.getByTestId('drawing-object-numbering');
+    await numbering.locator('summary').click();
+    await numbering.getByLabel('Name prefix').fill('Fascia');
+    await numbering.getByLabel('Start number').fill('007');
+    await expect(numbering.locator('output')).toContainText('Panel C → Fascia 007');
+    await numbering.getByRole('button', { name: 'Apply names' }).click();
+    const names = async () => (await scene(page)).shapes.filter((s: any) => /^shape:corel-[bc]$/.test(s.id)).sort((a: any,b: any)=>a.id.localeCompare(b.id)).map((s: any) => s.meta.omsObjectName);
+    await expect.poll(names).toEqual(['Fascia 008', 'Fascia 007']);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(names).toEqual(['Panel B', 'Panel C']);
   });
 }

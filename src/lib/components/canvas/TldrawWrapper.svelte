@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { currentUser } from '$lib/auth/authState.svelte';
   import { onMount } from 'svelte';
   import type { CanvasAppProps } from './CanvasApp';
   import type { OrderSeed } from './templates/DraftOrderTemplate';
@@ -60,6 +61,7 @@
   // tldraw would recreate the store and reset selection/history each edit.
   $effect(() => {
     renderCanvas?.({
+      accountId: $currentUser?.id,
       onSave, onDocumentChange, orderSeed, onOrderChange, onProfileChange, onFilesUpload, onStoreCanvasFile, onProfileQuantityChange,
       onAssetUploaded, hideUI, toolkitBoardId, onToolkitFilesDrop,
       onToolkitLinkDrop, onToolkitControlsChange, toolkitReadOnly,

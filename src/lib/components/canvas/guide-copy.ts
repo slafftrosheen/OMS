@@ -3,6 +3,10 @@ import { get } from 'svelte/store';
 import { locale } from 'svelte-i18n';
 
 export const enGuide = {
+  selectionEdges: 'Frame selection with guides', alongPath: 'Guide along selected line', artworkEdges: 'Selection bounds and line',
+  parallelCopies: 'Parallel copies', step: 'Spacing', copies: 'Number of copies', addCopies: 'Create parallel guides',
+  positiveOffset: 'Positive spacing points toward {angle}°. Enter a negative spacing for the opposite side.',
+  intervals: 'Equal intervals', divideGuides: 'Divide space between guides',
   title: 'Guidelines', open: 'Guidelines…', horizontal: 'Horizontal', vertical: 'Vertical', orientation: 'Direction', position: 'Position',
   fromArtwork: 'Guides from artwork', selectionCenter: 'Selection center', bothCenters: 'Both',
   selectionCenterHelp: 'Place guides through the exact center of the selected artwork bounds. Groups remain together.',
@@ -37,7 +41,7 @@ export const enGuide = {
   rulerHint: 'Drag into the drawing to add a guideline', dragHint: 'Drag to move; drag outside the drawing to delete. Escape cancels.',
   dragHorizontal: 'Drag down to add a horizontal guideline; Enter opens Guidelines',
   dragVertical: 'Drag right to add a vertical guideline; Enter opens Guidelines',
-  dragHelp: 'Drag the line to move and snap to enabled object targets near the pointer. Ctrl temporarily toggles snapping; hold Q to bypass it. Double-click a horizontal or vertical guide to rotate it. Drag outside the drawing to delete.',
+  dragHelp: 'Alt-drag a guide to copy it. Drag the line to move and snap to enabled object targets near the pointer. Ctrl temporarily toggles snapping; hold Q to bypass it. Double-click a horizontal or vertical guide to rotate it. Drag outside the drawing to delete.',
   created: 'Guideline added.', moved: 'Guideline moved.', removed: 'Guideline deleted.', canceled: 'Guideline change canceled.', editGuide: 'Edit guideline',
   alignTitle: 'Align artwork to this guideline', keepTogether: 'Keep relative positions',
   alignStartGuide: 'Start edge', alignCenterGuide: 'Center on guideline', alignEndGuide: 'End edge',
@@ -60,6 +64,10 @@ export const enGuide = {
 };
 type Copy = Record<keyof typeof enGuide, string>;
 const ru: Copy = {
+  selectionEdges: 'Направляющие по границам выделения', alongPath: 'Направляющая вдоль выбранной прямой', artworkEdges: 'Границы выделения и прямая',
+  parallelCopies: 'Параллельные копии', step: 'Шаг', copies: 'Количество копий', addCopies: 'Создать параллельные направляющие',
+  positiveOffset: 'Положительный шаг направлен под углом {angle}°. Для другой стороны введите отрицательный шаг.',
+  intervals: 'Равные интервалы', divideGuides: 'Разделить промежуток между направляющими',
   title: 'Направляющие', open: 'Направляющие…', horizontal: 'Горизонтальная', vertical: 'Вертикальная', orientation: 'Направление', position: 'Положение',
   fromArtwork: 'Направляющие по графике', selectionCenter: 'Центр выделения', bothCenters: 'Обе',
   selectionCenterHelp: 'Направляющие проходят через точный центр границ выделенной графики. Группы учитываются целиком.',
@@ -94,7 +102,7 @@ const ru: Copy = {
   rulerHint: 'Перетащите на чертёж, чтобы добавить направляющую', dragHint: 'Перетащите для перемещения, за пределы чертежа — для удаления. Escape отменяет.',
   dragHorizontal: 'Потяните вниз, чтобы добавить горизонтальную направляющую; Enter открывает направляющие',
   dragVertical: 'Потяните вправо, чтобы добавить вертикальную направляющую; Enter открывает направляющие',
-  dragHelp: 'Перетаскивайте линию с привязкой к включённым точкам объектов рядом с курсором. Ctrl временно переключает привязку, Q отключает её на время удержания. Двойной щелчок по горизонтальной или вертикальной направляющей включает поворот. Перетаскивание за пределы чертежа удаляет её.',
+  dragHelp: 'Чтобы скопировать направляющую, удерживайте Alt в начале перетаскивания. Перетаскивайте линию с привязкой к включённым точкам объектов рядом с курсором. Ctrl временно переключает привязку, Q отключает её на время удержания. Двойной щелчок по горизонтальной или вертикальной направляющей включает поворот. Перетаскивание за пределы чертежа удаляет её.',
   created: 'Направляющая добавлена.', moved: 'Направляющая перемещена.', removed: 'Направляющая удалена.', canceled: 'Изменение направляющей отменено.', editGuide: 'Редактировать направляющую',
   alignTitle: 'Выровнять графику по этой направляющей', keepTogether: 'Сохранить взаимное положение',
   alignStartGuide: 'Начальный край', alignCenterGuide: 'Центр на направляющую', alignEndGuide: 'Конечный край',
@@ -116,6 +124,10 @@ const ru: Copy = {
   failed: 'Не удалось сохранить изменение направляющих. Частичные изменения не сохранены.',
 };
 const lv: Copy = {
+  selectionEdges: 'Vadlīnijas gar atlases robežām', alongPath: 'Vadlīnija gar atlasīto taisni', artworkEdges: 'Atlases robežas un taisne',
+  parallelCopies: 'Paralēlās kopijas', step: 'Solis', copies: 'Kopiju skaits', addCopies: 'Izveidot paralēlas vadlīnijas',
+  positiveOffset: 'Pozitīvs solis ir vērsts {angle}° leņķī. Pretējam virzienam ievadiet negatīvu soli.',
+  intervals: 'Vienādi intervāli', divideGuides: 'Sadalīt atstarpi starp vadlīnijām',
   title: 'Vadlīnijas', open: 'Vadlīnijas…', horizontal: 'Horizontāla', vertical: 'Vertikāla', orientation: 'Virziens', position: 'Novietojums',
   fromArtwork: 'Vadlīnijas no grafikas', selectionCenter: 'Atlases centrs', bothCenters: 'Abas',
   selectionCenterHelp: 'Novieto vadlīnijas caur atlasītās grafikas robežu precīzo centru. Grupas tiek izmantotas kopumā.',
@@ -150,7 +162,7 @@ const lv: Copy = {
   rulerHint: 'Ievelciet rasējumā, lai pievienotu vadlīniju', dragHint: 'Velciet, lai pārvietotu; velciet ārpus rasējuma, lai dzēstu. Escape atceļ.',
   dragHorizontal: 'Velciet uz leju, lai pievienotu horizontālu vadlīniju; Enter atver vadlīnijas',
   dragVertical: 'Velciet pa labi, lai pievienotu vertikālu vadlīniju; Enter atver vadlīnijas',
-  dragHelp: 'Velciet līniju ar piesaisti ieslēgtajiem objektu punktiem kursora tuvumā. Ctrl īslaicīgi pārslēdz piesaisti; turot Q, tā tiek izslēgta. Dubultklikšķis uz horizontālas vai vertikālas vadlīnijas ieslēdz rotāciju. Velciet ārpus rasējuma, lai dzēstu.',
+  dragHelp: 'Lai kopētu vadlīniju, velciet to ar nospiestu Alt. Velciet līniju ar piesaisti ieslēgtajiem objektu punktiem kursora tuvumā. Ctrl īslaicīgi pārslēdz piesaisti; turot Q, tā tiek izslēgta. Dubultklikšķis uz horizontālas vai vertikālas vadlīnijas ieslēdz rotāciju. Velciet ārpus rasējuma, lai dzēstu.',
   created: 'Vadlīnija pievienota.', moved: 'Vadlīnija pārvietota.', removed: 'Vadlīnija dzēsta.', canceled: 'Vadlīnijas maiņa atcelta.', editGuide: 'Rediģēt vadlīniju',
   alignTitle: 'Līdzināt grafiku šai vadlīnijai', keepTogether: 'Saglabāt savstarpējo novietojumu',
   alignStartGuide: 'Sākuma mala', alignCenterGuide: 'Centrs uz vadlīnijas', alignEndGuide: 'Beigu mala',

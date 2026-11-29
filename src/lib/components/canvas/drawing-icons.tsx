@@ -23,6 +23,8 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   // Shapes
   rectangle: <rect x="4" y="5" width="16" height="14" rx="1" />,
   ellipse: <ellipse cx="12" cy="12" rx="9" ry="7" />,
+  'cad-rectangle-three': <><path d="m3 12 13-8 5 8-13 8Z"/><circle cx="3" cy="12" r="1.7"/><circle cx="16" cy="4" r="1.7"/><circle cx="21" cy="12" r="1.7"/></>,
+  'cad-ellipse-three': <><ellipse cx="12" cy="12" rx="10" ry="6" transform="rotate(-32 12 12)"/><path d="m3.5 17.3 17-10.6" strokeDasharray="2 2"/><circle cx="3.5" cy="17.3" r="1.5"/><circle cx="20.5" cy="6.7" r="1.5"/><circle cx="9" cy="7" r="1.5"/></>,
   'cad-circle': <><circle cx="12" cy="12" r="8"/><path d="M12 12h8M10 12h4m-2-2v4"/></>,
   'cad-circle-three': <><circle cx="12" cy="12" r="8"/><circle cx="12" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="19" cy="16" r="2"/></>,
   'cad-arc-three': <><path d="M4 18A9 9 0 1 1 20 7"/><circle cx="4" cy="18" r="1.5"/><circle cx="6" cy="5" r="1.5"/><circle cx="20" cy="7" r="1.5"/></>,
@@ -50,6 +52,9 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   eyedropper: <><path d="m14 4 6 6-2 2-6-6Z" /><path d="m12 6-8 8v4l2 2h4l8-8" /><path d="M16 2l6 6" /></>,
   paint: <><path d="m4 11 7-7 8 8-7 7-8-8Zm0 0h15M7 3l5 5m-9 13h18" /><path d="M20 14s-2 3-2 4a2 2 0 0 0 4 0c0-1-2-4-2-4Z" /></>,
   outline: <><path d="M4 20 18 6l2 2L6 22H4Z" /><path d="M3 3h12" strokeWidth="1.2" /><path d="M3 7h9" strokeWidth="2.2" /><path d="M3 11h5" strokeWidth="3" /></>,
+  'gradient-fill': <><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M7 6v12m3-12v12m2-12v12m2-12v12m2-12v12m1.5-12v12m1.5-12v12"/></>,
+  'outline-color': <><path d="m4 15 9-11 5 4-10 10H4Z"/><path d="M3 21h18" strokeWidth="2.5"/></>,
+  'float-tools': <><rect x="3" y="7" width="14" height="13" rx="1"/><path d="M10 3h11v11M21 3l-9 9"/></>,
   clipart: <><rect x="3" y="4" width="18" height="16" rx="1" /><path d="m4 17 5-5 4 4 2-2 5 5" /><circle cx="16" cy="9" r="1.5" /></>,
   trace: <><rect x="3" y="3" width="8" height="8" /><path d="M5 9l2-3 2 3" /><path d="M14 20c0-6 3-9 7-9M14 20h7v-9" /><path d="m11 7 3 3" /></>,
   preflight: <><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z" /><path d="m8.5 12 2.5 2.5 4.5-5" /></>,

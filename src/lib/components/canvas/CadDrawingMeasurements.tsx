@@ -24,16 +24,21 @@ function drawingMeasurement(editor: Editor) {
   if (!bounds) return null;
   const settings = readCadSettings(editor) ?? DEFAULT_CAD_SETTINGS;
   const format = (size: number) => canvasLengthToUnit(size, settings).toFixed(settings.precision);
-  const props = shape?.props as { radius?: number; w?: number; points?: Array<{ x: number; y: number }> } | undefined;
+  const props = shape?.props as { radius?: number; w?: number; h?: number; points?: Array<{ x: number; y: number }> } | undefined;
   let text = `${format(bounds.w)} × ${format(bounds.h)} ${settings.unit}`;
   if (shape?.type === 'cad-arc' && props?.radius) text = `R ${format(props.radius)} ${settings.unit}`;
-  if (shape?.type === 'cad-ellipse' && props?.w) text = `Ø ${format(props.w)} ${settings.unit}`;
+  if (shape?.type === 'cad-ellipse' && props?.w && props.h) {
+    text = Math.abs(props.w - props.h) < 1e-6 ? `Ø ${format(props.w)} ${settings.unit}` :
+      `${format(props.w)} × ${format(props.h)} ${settings.unit}`;
+  }
   if (shape?.type === 'cad-path' || shape?.type === 'line') {
     const points = shape.type === 'cad-path' ? props?.points :
       editor.getShapeHandles(shape)?.filter(handle => handle.type === 'vertex')
         .sort((a, b) => a.index.localeCompare(b.index));
     const a = points?.at(-2), b = points?.at(-1);
-    if (a && b) text = `${format(Math.hypot(b.x - a.x, b.y - a.y))} ${settings.unit}`;
+    if (['cad-rectangle', 'cad-rectangle-three'].includes(editor.getCurrentToolId()) && points?.length === 4) {
+      text = `${format(points[1].x)} × ${format(points[2].y)} ${settings.unit}`;
+    } else if (a && b) text = `${format(Math.hypot(b.x - a.x, b.y - a.y))} ${settings.unit}`;
   }
   const view = editor.getViewportPageBounds(), scale = 1 / editor.getZoomLevel();
   const y = Math.min(view.maxY - 16 * scale, Math.max(view.minY + 16 * scale, bounds.maxY + 15 * scale));

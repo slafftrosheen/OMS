@@ -15,7 +15,7 @@
   color: var(--ink-primary); background: var(--bg-2); font: 12px/1.4 var(--font-sans, system-ui, sans-serif);
   border: 1px solid var(--border); border-radius: 4px;
 }
-.drawing-workspace.has-docker { grid-template-columns: var(--drawing-rail) minmax(0, 1fr) 280px var(--drawing-docker-rail) var(--drawing-palette); }
+.drawing-workspace.has-docker { grid-template-columns: var(--drawing-rail) minmax(0, 1fr) var(--drawing-docker-width, 280px) var(--drawing-docker-rail) var(--drawing-palette); }
 .drawing-workspace.is-compact.has-docker { grid-template-columns: var(--drawing-rail) minmax(0, 1fr) 0 var(--drawing-docker-rail) var(--drawing-palette); }
 .drawing-workspace--hidden, .drawing-workspace--hidden .drawing-page { display: block; border: 0; }
 .drawing-workspace--hidden .drawing-page { height: 100%; }
@@ -444,16 +444,6 @@
 @container (max-width: 940px) {
   .drawing-fullscreen-action .drawing-button span { display: none; }
 }
-.drawing-menu-popover.drawing-tool-directory { max-height: min(65vh, 500px); overflow: auto; }
-@container (min-width: 521px) {
-  .drawing-menu-popover.drawing-tool-directory { left: auto; right: 0; }
-}
-.drawing-tool-directory section + section { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; }
-.drawing-tool-directory h3 { margin: 0; padding: 4px 8px; color: var(--ink-secondary); font-size: 11px; }
-.drawing-tool-directory section button { display: flex; align-items: center; gap: 8px; }
-.drawing-tool-directory section button > svg { flex: none; }
-.drawing-tool-directory section button > span { flex: 1; }
-.drawing-tool-directory kbd { font: inherit; color: var(--ink-secondary); }
 .drawing-tool-flyout h3 {
   margin: 0;
   padding: 4px 8px;
@@ -580,7 +570,6 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 
 /* ── R8 command chrome: one command map drives menus, toolbox, Quick access and keys ── */
 .drawing-menu-popover--list { width: 300px; gap: 0; overflow: visible; max-height: none; padding: 4px 0; }
-.drawing-menu-popover--list.drawing-menu-popover--wide { width: 320px; }
 .drawing-menu-popover--list > hr, .drawing-submenu-popover > hr { margin: 4px 0; }
 .drawing-workspace .drawing-menu-item {
   display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
@@ -607,19 +596,9 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 .drawing-menu:nth-last-child(-n+3) .drawing-submenu-popover { left: auto; right: calc(100% - 2px); }
 .drawing-menu[open] > .drawing-menu-popover { animation: drawing-menu-in .12s ease-out; transform-origin: top left; }
 @keyframes drawing-menu-in { from { opacity: 0; transform: translateY(-3px) scale(.985); } to { opacity: 1; transform: none; } }
-.drawing-menu-embed { padding: 4px 8px 6px 42px; border-block: 1px dashed var(--border); margin-block: 2px; background: var(--bg-0); }
-.drawing-menu-embed .drawing-export-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; border: 0; padding: 0; margin: 0; }
-.drawing-menu-embed .drawing-export-options label { display: grid; gap: 2px; font-size: 11px; color: var(--ink-secondary); }
-.drawing-menu-embed .drawing-export-actions { display: flex; gap: 6px; margin-top: 6px; }
-.drawing-menu-embed .drawing-export-actions button { flex: 1; border: 1px solid var(--border); background: var(--bg-1); text-align: center; padding: 6px; min-height: 30px; border-radius: 2px; }
-.drawing-menu-embed p { margin: 4px 0; }
-.drawing-menu-embed--toolDirectory { padding: 0; max-height: min(48vh, 420px); overflow: auto; background: transparent; border-bottom: 0; }
-.drawing-menu-embed--toolDirectory button { width: 100%; text-align: left; background: transparent; border: 0; padding: 4px 12px; min-height: 28px; }
-.drawing-menu-embed--toolDirectory kbd { font: 500 11px/1 var(--font-mono, ui-monospace, monospace); color: var(--ink-tertiary); }
 @container (max-width: 520px) {
   .drawing-submenu-popover, .drawing-menu:nth-last-child(-n+3) .drawing-submenu-popover { position: static; width: auto; box-shadow: none; border: 0; border-left: 2px solid var(--brand-soft); margin-left: 20px; animation: none; }
   .drawing-menu-popover--list { max-height: 70dvh; max-width: calc(100% - 8px); overflow: auto; }
-  .drawing-menu-embed { padding-left: 8px; }
 }
 @media (pointer: coarse) { .drawing-workspace .drawing-menu-item { min-height: 44px; } }
 

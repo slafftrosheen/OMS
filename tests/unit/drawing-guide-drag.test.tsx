@@ -268,6 +268,28 @@ describe('Guideline drag with a real editor and DOM events', () => {
     });
   });
 
+  it('Alt-drags a guide copy, shows its live coordinate, and cancels an outside drop without deleting the original', async () => {
+    await harness(async ({ editor, env, guides, pointer, container, addGuide, snapshot, line, rect, act, tick }) => {
+      await addGuide('x', 150);
+      const initial = snapshot();
+      const screen = (x: number) => {
+        const p = editor.pageToScreen({ x, y: 100 });
+        return { clientX: p.x, clientY: p.y };
+      };
+      await pointer(line(), 'pointerdown', { ...screen(150), altKey: true });
+      await pointer(env.win, 'pointermove', screen(200));
+      assert.match(container.querySelector('[data-testid="drawing-guide-readout"]').textContent, /^\+ X /);
+      assert.deepEqual(snapshot(), initial);
+      await pointer(env.win, 'pointerup', screen(200));
+      assert.deepEqual(guides.readDrawingGuides(editor).guides.map((g: any) => g.position), [150, 200]);
+      await act(async () => editor.undo()); await tick();
+      assert.deepEqual(snapshot(), initial);
+      await pointer(line(), 'pointerdown', { ...screen(150), altKey: true });
+      await pointer(env.win, 'pointerup', { clientX: rect.x - 25, clientY: rect.y + 20 });
+      assert.deepEqual(snapshot(), initial);
+    });
+  });
+
   it('moves an angled pivot along its line and rotates about it in one undoable operation', async () => {
     await harness(async ({ editor, env, container, drag, guides, pointer, snapshot, act, tick }) => {
       await act(async () => {

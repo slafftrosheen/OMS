@@ -3,7 +3,7 @@ import { arrangementRoots } from './drawing-arrange';
 import { getCadShapePageBounds } from './cad-bounds';
 import { contourSegments, type CadContour } from './cad-curves';
 import { validCadPoint, type CadPoint } from './cad-settings';
-import { drawingGuideLine, type DrawingGuideGeometry } from './drawing-guides';
+import { MAX_DRAWING_GUIDES, drawingGuideLine, type DrawingGuideGeometry } from './drawing-guides';
 
 const EPSILON = 1e-7;
 const PARALLEL_EPSILON = 1e-12;
@@ -21,6 +21,40 @@ export function middleDrawingGuide(a: DrawingGuideGeometry, b: DrawingGuideGeome
   const pivot = { x: (first.point.x + second.point.x) / 2, y: (first.point.y + second.point.y) / 2 };
   if (!validCadPoint(pivot)) return null;
   return { axis: 'angle', pivot, angle: a.axis === 'angle' ? a.angle : a.axis === 'x' ? 270 : 0 };
+}
+
+/** Positive spacing is right for verticals, up for horizontals, and to the
+ * left of an angled guide's heading. Work in page space, independent of zoom. */
+export function parallelGuideCopies(source: DrawingGuideGeometry, step: number, count: number): DrawingGuideGeometry[] {
+  if (!Number.isFinite(step) || Math.abs(step) <= EPSILON ||
+      !Number.isInteger(count) || count < 1 || count > MAX_DRAWING_GUIDES) return [];
+  const copies: DrawingGuideGeometry[] = [];
+  const { normal } = drawingGuideLine(source);
+  for (let i = 1; i <= count; i++) {
+    const offset = step * i;
+    if (source.axis === 'angle') {
+      const pivot = { x: source.pivot.x - normal.x * offset, y: source.pivot.y - normal.y * offset };
+      if (!validCadPoint(pivot)) return [];
+      copies.push({ axis: 'angle', pivot, angle: source.angle });
+    } else {
+      const position = source.position + (source.axis === 'x' ? offset : -offset);
+      if (!validCadPoint({ x: position, y: 0 })) return [];
+      copies.push({ axis: source.axis, position });
+    }
+  }
+  return copies;
+}
+
+/** Insert only the interior boundaries. Opposite headings describe parallel
+ * lines too, so interpolate their page-space anchor points, never their angles. */
+export function divideParallelGuides(a: DrawingGuideGeometry, b: DrawingGuideGeometry, intervals: number): DrawingGuideGeometry[] {
+  if (!Number.isInteger(intervals) || intervals < 2 || intervals > MAX_DRAWING_GUIDES + 1 || !middleDrawingGuide(a, b)) return [];
+  const first = drawingGuideLine(a), second = drawingGuideLine(b);
+  return Array.from({ length: intervals - 1 }, (_, index): DrawingGuideGeometry => {
+    const t = (index + 1) / intervals;
+    const pivot = { x: first.point.x + (second.point.x - first.point.x) * t, y: first.point.y + (second.point.y - first.point.y) * t };
+    return a.axis === 'angle' ? { axis: 'angle', pivot, angle: a.angle } : { axis: a.axis, position: pivot[a.axis] };
+  });
 }
 
 type AngledGuide = Extract<DrawingGuideGeometry, { axis: 'angle' }>;
@@ -94,6 +128,8 @@ function straightShapeGuide(editor: Editor, shape: TLShape): DrawingGuideGeometr
 
 export interface DrawingGuideConstruction {
   centers: DrawingGuideGeometry[];
+  edges: DrawingGuideGeometry[];
+  alongPath: DrawingGuideGeometry | null;
   gapX: DrawingGuideGeometry | null;
   gapY: DrawingGuideGeometry | null;
   parallel: DrawingGuideGeometry | null;
@@ -103,7 +139,7 @@ export interface DrawingGuideConstruction {
 /** Construction reads exact page-space bounds; selected groups count as one
  * object. Creating guides never changes the source artwork or its selection. */
 export function drawingGuidesFromSelection(editor: Editor): DrawingGuideConstruction {
-  const empty: DrawingGuideConstruction = { centers: [], gapX: null, gapY: null, parallel: null, bisectors: null };
+  const empty: DrawingGuideConstruction = { centers: [], edges: [], alongPath: null, gapX: null, gapY: null, parallel: null, bisectors: null };
   try {
     const roots = arrangementRoots(editor);
     if (!roots.length || roots.length > MAX_CONSTRUCTION_SHAPES) return empty;
@@ -127,6 +163,12 @@ export function drawingGuidesFromSelection(editor: Editor): DrawingGuideConstruc
     const result: DrawingGuideConstruction = { ...empty, centers: [
       { axis: 'x', position: common.center.x }, { axis: 'y', position: common.center.y },
     ] };
+    for (const axis of ['x', 'y'] as const) {
+      const start = common[axis], end = axis === 'x' ? common.maxX : common.maxY;
+      result.edges.push({ axis, position: start });
+      if (end - start > EPSILON) result.edges.push({ axis, position: end });
+    }
+    if (roots.length === 1) result.alongPath = straightShapeGuide(editor, editor.getShape(roots[0])!);
     if (boxes.length === 2) {
       for (const axis of ['x', 'y'] as const) {
         const [first, second] = [...boxes].sort((a, b) => a[axis] - b[axis]);

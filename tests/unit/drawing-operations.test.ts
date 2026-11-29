@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { Box } from '@tldraw/tldraw';
-import { drawingObjectAlias, drawingObjectName, drawingPngSize, renameDrawingObject, repeatDrawingSelection, prepareRepeatGrid, applyRepeatGrid, planDrawingExport, type RepeatSheetOptions } from '../../src/lib/components/canvas/drawing-operations';
+import { drawingObjectAlias, drawingObjectName, drawingPngSize, numberDrawingObjects, renameDrawingObject, repeatDrawingSelection, prepareRepeatGrid, applyRepeatGrid, planDrawingExport, type RepeatSheetOptions } from '../../src/lib/components/canvas/drawing-operations';
 import { DEFAULT_CAD_SETTINGS } from '../../src/lib/components/canvas/cad-settings';
 
 function fixture() {
@@ -63,6 +63,19 @@ describe('Drawing names and repeat grid', () => {
     f.a.isLocked = false; f.state.isReadonly = true;
     assert.equal(renameDrawingObject(f.editor, f.a.id, 'New'), false);
     assert.equal(f.calls.length, 0);
+  });
+  it('rejects stale numbering order, protected descendants and names that exceed the alias limit', () => {
+    const f = fixture(), ids = [f.b.id, f.a.id];
+    assert.equal(numberDrawingObjects(f.editor, [...ids].reverse(), 'Letter', '01'), false);
+    assert.equal(numberDrawingObjects(f.editor, ids, 'L'.repeat(79), '01'), false);
+    f.shapes.set('shape:child', { id: 'shape:child', parentId: f.a.id, isLocked: true });
+    assert.equal(numberDrawingObjects(f.editor, ids, 'Letter', '01'), false);
+    assert.equal(f.calls.length, 0);
+    f.shapes.delete('shape:child');
+    assert.equal(numberDrawingObjects(f.editor, ids, 'Letter', '099'), true);
+    assert.deepEqual(ids.map(id => drawingObjectAlias(f.shapes.get(id))), ['Letter 099', 'Letter 100']);
+    assert.equal(f.shapes.get(f.a.id).meta.audit, 'keep');
+    assert.equal(f.calls.filter(call => call[0] === 'update').length, 1);
   });
   it('duplicates the same complete selection for every cell in one history transaction, using edge gaps', () => {
     const f = fixture();

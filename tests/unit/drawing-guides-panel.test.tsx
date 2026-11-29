@@ -83,6 +83,41 @@ async function harness(run: (h: any) => Promise<void>) {
 }
 
 describe('Guidelines docker with a real React and tldraw editor', () => {
+  it('constructs a guide on a rotated vector, repeats it at calibrated spacing and divides the gap in one undo', async () => {
+    await harness(async ({ editor, guides, settings, get, input, click, select, act, tick }) => {
+      await act(async () => {
+        editor.createShape({ id: 'shape:reference', type: 'line', x: 120, y: 170, rotation: -Math.PI / 6,
+          props: { spline: 'line', points: { a: { id: 'a', index: 'a1', x: 0, y: 0 }, b: { id: 'b', index: 'a2', x: 100, y: 0 } } } });
+        editor.select('shape:reference');
+      }); await tick();
+      await click('drawing-guide-along-path');
+      const read = () => guides.readDrawingGuides(editor).guides;
+      const source = read()[0];
+      assert.ok(Math.abs(source.angle - 30) < 1e-8);
+      await input('drawing-guide-copy-step', '25.4');
+      await input('drawing-guide-copy-count', '2');
+      await click('drawing-guide-copy-add');
+      const added = read();
+      assert.equal(added.length, 3);
+      const distance = (guide: any) => Math.hypot(guide.pivot.x - source.pivot.x, guide.pivot.y - source.pivot.y);
+      assert.ok(Math.abs(distance(added[1]) - settings.unitLengthToCanvas(25.4, settings.readCadSettings(editor))) < 1e-8);
+      assert.ok(Math.abs(distance(added[2]) - 192) < 1e-8);
+      await select('drawing-guide-middle-second', added[1].id);
+      await input('drawing-guide-divisions', '3');
+      await click('drawing-guide-divide');
+      assert.equal(read().length, 5);
+      assert.ok(Math.abs(distance(read()[3]) - 160) < 1e-8);
+      assert.ok(Math.abs(distance(read()[4]) - 128) < 1e-8);
+      await act(async () => editor.undo()); await tick();
+      assert.deepEqual(read(), added);
+      assert.deepEqual(editor.getSelectedShapeIds(), ['shape:reference']);
+      await click('drawing-guide-frame-selection');
+      assert.deepEqual(read().slice(3).map((g: any) => g.axis), ['x', 'x', 'y', 'y']);
+      await act(async () => editor.updateInstanceState({ isReadonly: true })); await tick();
+      assert.equal(get('drawing-guide-copy-add').matches(':disabled'), true);
+    });
+  });
+
   it('shows physical angle-bisector readouts and creates both from selected native lines in one undo step', async () => {
     await harness(async ({ editor, guides, settings, container, get, click, act, tick }) => {
       const points = { a: { id: 'a', index: 'a1', x: 0, y: 0 }, b: { id: 'b', index: 'a2', x: 100, y: 0 } };

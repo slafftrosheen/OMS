@@ -166,14 +166,13 @@ export const drawingCommands = {
 } as const satisfies Record<string, DrawingCommandSpec>;
 
 export type DrawingCommandId = keyof typeof drawingCommands;
-export const drawingSubmenuIds = ['zoomViews', 'selection', 'exportFormats', 'order', 'transformations', 'alignDistribute', 'shapingTools', 'nodeTools', 'shapeProperties', 'snapTo', 'options', 'dockers'] as const;
+export const drawingSubmenuIds = ['zoomViews', 'selection', 'importFormats', 'appearance', 'order', 'transformations', 'alignDistribute', 'shapingTools', 'nodeTools', 'shapeProperties', 'snapTo', 'options', 'dockers'] as const;
 export type DrawingSubmenuId = typeof drawingSubmenuIds[number];
-/** Embedded blocks keep live forms inside a menu (export settings, tool directory). */
-export type DrawingMenuEmbed = 'exportSettings' | 'saveToOrder' | 'toolDirectory';
-export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId; items: readonly DrawingMenuEntry[] } | { embed: DrawingMenuEmbed };
+
+export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId; items: readonly DrawingMenuEntry[] } | { embed: 'toolDirectory' };
 
 export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly DrawingMenuEntry[] }> = [
-  { id: 'file', items: ['import', 'importDxf', 'importVector', '-', 'export', { embed: 'exportSettings' }, 'exportDxf', 'publishPdf', { embed: 'saveToOrder' }, '-', 'files', 'preflight'] },
+  { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'publishPdf', '-', 'files', 'preflight'] },
   { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectNext', 'selectPrevious', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
   { id: 'view', items: [{ sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
   { id: 'layout', items: ['pageSetup', 'document', 'previousPage', 'nextPage', '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
@@ -186,7 +185,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
     'artworkClip', '-', 'convert', 'outlineObject', '-',
     { sub: 'nodeTools', items: ['nodes', 'nodeArrange', 'nodeReduce'] },
     { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'ellipseSegments'] },
-    '-', 'paint', 'gradientFill', 'outline', 'outlineColor',
+    '-', { sub: 'appearance', items: ['paint', 'gradientFill', '-', 'outline', 'outlineColor', 'copyProperties'] },
   ] },
   { id: 'effects', items: ['contour', 'midline', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
   { id: 'bitmaps', items: ['trace'] },
@@ -207,11 +206,11 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
 export const drawingToolIds = [
   'select', 'free-transform', 'nodes', 'knife', 'eraser', 'hand', 'zoom',
   'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'draw', 'highlight',
-  'rectangle', 'ellipse', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
+  'rectangle', 'cad-rectangle-three', 'ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
   'pentagon', 'star', 'triangle', 'diamond',
   'text', 'cad-dimension', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
   'fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping',
-  'eyedropper', 'paint', 'outline', 'clipart',
+  'eyedropper', 'paint', 'gradient-fill', 'outline', 'outline-color', 'outline-object', 'node-arrange', 'node-reduce', 'corners', 'clipart',
 ] as const;
 export type DrawingToolId = typeof drawingToolIds[number];
 
@@ -236,6 +235,8 @@ export const drawingToolTargets = {
   highlight: { kind: 'editor', tool: 'highlight' },
   rectangle: { kind: 'geometry', shape: 'rectangle', calibratedTool: 'cad-rectangle' },
   ellipse: { kind: 'geometry', shape: 'ellipse', calibratedTool: 'cad-ellipse' },
+  'cad-rectangle-three': { kind: 'editor', tool: 'cad-rectangle-three' },
+  'cad-ellipse-three': { kind: 'editor', tool: 'cad-ellipse-three' },
   'cad-circle': { kind: 'editor', tool: 'cad-circle', panel: 'measure' },
   'cad-circle-three': { kind: 'editor', tool: 'cad-circle-three', panel: 'measure' },
   'cad-arc-three': { kind: 'editor', tool: 'cad-arc-three', panel: 'measure' },
@@ -256,6 +257,12 @@ export const drawingToolTargets = {
   eyedropper: { kind: 'command', command: 'copyProperties' },
   paint: { kind: 'command', command: 'paint' },
   outline: { kind: 'command', command: 'outline' },
+  'gradient-fill': { kind: 'command', command: 'gradientFill' },
+  'outline-color': { kind: 'command', command: 'outlineColor' },
+  'outline-object': { kind: 'command', command: 'outlineObject' },
+  'node-arrange': { kind: 'command', command: 'nodeArrange' },
+  'node-reduce': { kind: 'command', command: 'nodeReduce' },
+  corners: { kind: 'command', command: 'corners' },
   clipart: { kind: 'command', command: 'clipart' },
 } as const satisfies Record<DrawingToolId, DrawingToolTarget>;
 
@@ -274,15 +281,15 @@ export type DrawingToolSection = 'selectTools' | 'drawTools' | 'annotateTools' |
 export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: ReadonlyArray<{ id: string; tools: readonly DrawingToolId[] }> }> = [
   { id: 'selectTools', groups: [
     { id: 'select', tools: ['select', 'free-transform'] },
-    { id: 'nodes', tools: ['nodes'] },
+    { id: 'nodes', tools: ['nodes', 'node-arrange', 'node-reduce', 'corners'] },
     { id: 'cut', tools: ['knife', 'eraser'] },
     { id: 'hand', tools: ['zoom', 'hand'] },
   ] },
   { id: 'drawTools', groups: [
     { id: 'curves', tools: ['cad-freehand', 'line', 'cad-bezier', 'cad-polyline'] },
     { id: 'artistic', tools: ['draw', 'highlight'] },
-    { id: 'rectangle', tools: ['rectangle'] },
-    { id: 'ellipse', tools: ['ellipse', 'cad-circle', 'cad-circle-three', 'cad-arc-three'] },
+    { id: 'rectangle', tools: ['rectangle', 'cad-rectangle-three'] },
+    { id: 'ellipse', tools: ['ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three'] },
     { id: 'shapes', tools: ['pentagon', 'star', 'triangle', 'diamond'] },
   ] },
   { id: 'annotateTools', groups: [
@@ -295,8 +302,8 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
   ] },
   { id: 'productionTools', groups: [
     { id: 'eyedropper', tools: ['eyedropper'] },
-    { id: 'outline', tools: ['outline'] },
-    { id: 'paint', tools: ['paint'] },
+    { id: 'outline', tools: ['outline', 'outline-color', 'outline-object'] },
+    { id: 'paint', tools: ['paint', 'gradient-fill'] },
     { id: 'clipart', tools: ['clipart'] },
   ] },
 ];

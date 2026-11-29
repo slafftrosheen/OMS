@@ -12,7 +12,7 @@ import {captureToolkitControls} from './toolkit-controls';
 import {getCadSelectionPageBounds} from './cad-bounds';
 import {CadDimensionControls} from './CadDimensionControls';
 import {getDimensionEndpoints,type DimensionSource} from './cad-dimension-links';
-import {cadConstruction} from './cad-construction';
+import {cadConstruction, threePointHintKey} from './cad-construction';
 import {measureCadSelection} from './cad-measurements';
 import {useCadText} from './cad-copy';
 import {dimensionPrecision} from './cad-dimension-settings';
@@ -207,7 +207,7 @@ export function MeasurePanel({settings,onTool,onDocument}:{settings:CadSettings|
  const editor=useEditor(),t=useWorkbenchText(),{label}=useCadText();
  const construction=useValue('measure construction',()=>cadConstruction(editor).get(),[editor]);
  const activeTool=useValue('measure tool',()=>editor.getCurrentToolId(),[editor]);
- const hint=construction?construction.kind==='angle'?label(construction.points.length===0?'dimensionPickVertex':construction.points.length===1?'dimensionPickFirstRay':'dimensionPickSecondRay'):t(construction.points.length===0?'pickFirst':construction.points.length===1?'pickThrough':construction.kind==='arc'?'pickArcEnd':'pickThird'):t(activeTool==='cad-dimension'?'measureHint':'measureSelection');
+ const hint=construction?construction.kind==='angle'?label(construction.points.length===0?'dimensionPickVertex':construction.points.length===1?'dimensionPickFirstRay':'dimensionPickSecondRay'):t(threePointHintKey(construction)):t(activeTool==='cad-dimension'?'measureHint':'measureSelection');
  const measurement=useValue('CAD curve measurements',()=>measureCadSelection(editor,settings),[editor,settings]);
  const state=useValue('measure selection',()=>{const shape=editor.getOnlySelectedShape();return {shape,bounds:getCadSelectionPageBounds(editor),readonly:editor.getInstanceState().isReadonly};},[editor]);
  const dimension=state.shape?.type==='cad-dimension'?state.shape as CadDimensionShape:null;

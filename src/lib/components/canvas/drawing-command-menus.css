@@ -1,0 +1,22 @@
+.drawing-menus .drawing-menu-popover[data-inline="true"] { overflow: auto; overscroll-behavior: contain; }
+.drawing-menus .drawing-menu-popover[data-inline="true"] > .drawing-submenu > .drawing-submenu-popover {
+  position: static; width: auto; margin: 0 0 0 14px; padding: 0; border: 0; border-left: 2px solid var(--brand-soft); box-shadow: none;
+}
+.drawing-menus .drawing-menu-popover[data-inline="true"] .drawing-submenu[open] > summary .drawing-menu-chevron { transform: rotate(90deg); }
+.drawing-menus .drawing-menu-popover[data-inline="false"] .drawing-submenu-popover { position: absolute; width: 280px; }
+.drawing-menus .drawing-menu-popover[data-side="left"][data-inline="false"] .drawing-submenu-popover { left: auto; right: calc(100% - 2px); }
+.drawing-menus .drawing-menu-popover[data-side="right"][data-inline="false"] .drawing-submenu-popover { right: auto; left: calc(100% - 2px); }
+.drawing-workspace .drawing-export-dialog {
+  color: var(--ink-primary); background: var(--bg-1); border: 1px solid var(--border); border-radius: 4px;
+  padding: 16px; width: min(430px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; margin: auto;
+}
+.drawing-export-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+.drawing-export-dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.drawing-export-dialog h2 { margin: 0; font-size: 16px; }
+.drawing-export-dialog header button { display: grid; place-items: center; width: 30px; height: 30px; }
+.drawing-export-dialog .drawing-export-options { grid-template-columns: repeat(2, minmax(0, 1fr)); border: 0; padding: 0; margin: 0; }
+.drawing-export-dialog .drawing-export-actions { display: flex; gap: 8px; margin-top: 12px; }
+.drawing-export-dialog button { background: var(--bg-2); border: 1px solid var(--border); border-radius: 2px; padding: 5px 8px; }
+.drawing-export-dialog .drawing-export-actions button { min-height: 34px; flex: 1; }
+.drawing-export-dialog p { color: var(--ink-secondary); font-size: 12px; }
+.drawing-export-dialog .drawing-export-save { border-top: 1px solid var(--border); padding-top: 12px; }

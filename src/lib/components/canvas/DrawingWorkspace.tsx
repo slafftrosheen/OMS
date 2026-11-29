@@ -6,7 +6,7 @@ import { MirrorCopyPanel } from './MirrorCopyPanel';
 import { ArtworkClipPanel } from './ArtworkClipPanel';
 import { useProductionToolsText } from './production-tools-copy';
 import { setCanvasSurface, useCanvasSurface } from './canvas-surface';
-import {cadConstruction} from './cad-construction';
+import { cadConstruction, threePointHintKey } from './cad-construction';
 import { getSelectedCadNodes, isCadNodeEditing, selectAllCadNodes, setCadNodeEditing } from './cad-node-selection';
 import {CadPointEntry} from './CadPointEntry';
 import {newCadOutlineMeta} from './drawing-outline-defaults';
@@ -21,6 +21,7 @@ import {useParametricShapeText} from './parametric-shape-copy';
 import {useRectangleShapeText} from './rectangle-shape-copy';
 import {DrawingObjectsPanel} from './DrawingObjectsPanel';
 import {DrawingPanelSession} from './DrawingPanelSession';
+import { DrawingDockerResize } from './DrawingDockerResize';
 import { DrawingDockerTabs, DrawingDockerTitle, drawingDockerModes } from './DrawingDockers';
 import { DrawingSelectionPaint } from './DrawingSelectionPaint';
 import { readPropertyPaintSelection } from './drawing-solid-fill';
@@ -107,11 +108,12 @@ import {
   type DrawingCommandId, type DrawingCommandSpec, type DrawingDocker, type DrawingMenuId, type DrawingToolId,
 } from './drawing-command-map';
 import { useDrawingCommandText } from './drawing-command-copy';
-import { DrawingMenuBar, DrawingQuickAccess, buildQuickAccessItems, type DrawingCommandState } from './DrawingCommandUi';
+import { DrawingMenuBar, DrawingExportDialog, DrawingQuickAccess, buildQuickAccessItems, type DrawingCommandState } from './DrawingCommandUi';
 import { summarizeDrawingSelection } from './drawing-status';
 import { useActions } from '@tldraw/tldraw';
 import { drawingMotion, drawingMoves } from './drawing-motion';
 import './drawing-workspace.css';
+import './drawing-command-menus.css';
 
 type Alignment = Pick<Extract<ArrangeOptions, { kind: 'align' }>, 'axis' | 'alignment'>;
 const alignments = {
@@ -160,13 +162,15 @@ const Context = createContext<WorkspaceContext | null>(null);
 
 /** One physical layout for both editors. The actual editor occupies only the
  * central viewport, so zoom-to-fit, drop coordinates and forms avoid the chrome. */
-export function DrawingWorkspace({ children, order, hidden, onImport }: {
-  children: ReactNode; order: boolean; hidden: boolean; onImport?: WorkspaceContext['onImport'];
+export function DrawingWorkspace({ children, order, hidden, onImport, accountId }: {
+  children: ReactNode; order: boolean; hidden: boolean; accountId?: string; onImport?: WorkspaceContext['onImport'];
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [hosts, setHosts] = useState<WorkspaceContext['hosts']>({});
   const [panel, setPanel] = useState<Panel>('properties');
   const [compact, setCompact] = useState(false);
+  const dockerId = useId();
+  const [dockerWidthLimit, setDockerWidthLimit] = useState(560);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [rulers, setRulersState] = useState(() => {
@@ -247,7 +251,7 @@ export function DrawingWorkspace({ children, order, hidden, onImport }: {
     let initialized = false;
     const observer = new ResizeObserver(entries => {
       const width = entries[0]?.contentRect.width;
-      if (width) setCompact(width < 880);
+      if (width) { setCompact(width < 880); setDockerWidthLimit(Math.floor(width * 0.45)); }
       if (width && !initialized) { initialized = true; if (width < 880) setPanel(null); }
     });
     observer.observe(root.current);
@@ -270,7 +274,9 @@ export function DrawingWorkspace({ children, order, hidden, onImport }: {
         <div className="drawing-viewport">{children}</div>
         {!hidden && <div className="drawing-navigation" ref={refs.navigator} />}
       </div>
-      {!hidden && <><aside className="drawing-docker" hidden={!panel} ref={refs.docker} />
+      {!hidden && <><aside id={dockerId} className="drawing-docker" hidden={!panel} ref={refs.docker} />
+        {panel && !compact && <DrawingDockerResize key={accountId ?? ''} accountId={accountId} controls={dockerId}
+          label={label('resizeDocker')} widthLimit={dockerWidthLimit} />}
         <div className="drawing-docker-rail" ref={refs.dockerTabs} />
         <div className="drawing-palette" ref={refs.palette} />
         <div className="drawing-status" ref={refs.status} />
@@ -550,7 +556,7 @@ export function DrawingChrome() {
     [editor, nodeEditing]);
   const constructionHint = construction?.kind === 'angle'
     ? cadLabel(construction.points.length === 0 ? 'dimensionPickVertex' : construction.points.length === 1 ? 'dimensionPickFirstRay' : 'dimensionPickSecondRay')
-    : construction ? workbenchLabel(construction.points.length === 0 ? 'pickFirst' : construction.points.length === 1 ? 'pickThrough' : construction.kind === 'arc' ? 'pickArcEnd' : 'pickThird') : '';
+    : construction ? workbenchLabel(threePointHintKey(construction)) : '';
   const [toolGroup, setToolGroup] = useState<string | null>(null);
   const [groupTools, setGroupTools] = useState<Partial<Record<string, DrawingToolId>>>({});
   const [flyoutPosition, setFlyoutPosition] = useState({ left: 0, top: 0, maxHeight: 0 });
@@ -633,11 +639,13 @@ export function DrawingChrome() {
   useEffect(() => { if (penNoticeText) setNotice(penNoticeText); }, [penNoticeText]);
   const [busy, setBusy] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const hoveredMenu = useRef<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [exportOptions, setExportOptions] = useState<DrawingExportOptions>({ scope: 'selected', scale: 1, background: false, padding: 24 });
-  const exportPlans = useValue('drawing export eligibility', () => openMenu === 'file' ? {
+  const exportPlans = useValue('drawing export eligibility', () => exportOpen ? {
     svg: planDrawingExport(editor, 'svg', exportOptions),
     png: planDrawingExport(editor, 'png', exportOptions),
-  } : null, [editor, openMenu, exportOptions]);
+  } : null, [editor, exportOpen, exportOptions]);
   const [exportError, setExportError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
@@ -653,12 +661,19 @@ export function DrawingChrome() {
     return () => container.removeEventListener('oms:canvas-upload', listen);
   }, [editor]);
 
-  const toolLabel = (tool: string) => (isDrawingToolId(tool) ? words.tools[tool] : undefined) ??
-    (tool === 'paint' ? vectorLabel('paint') : tool === 'clipart' ? productionLabel('clipart') : tool === 'cad-measure-tools' ? productionLabel('construction') :
+  function toolLabel(tool: string): string {
+    if (isDrawingToolId(tool)) {
+      const named = words.tools[tool];
+      if (named) return named;
+      const route = drawingToolTargets[tool];
+      if (route.kind === 'command' && !['nodes', 'paint', 'clipart', 'cad-measure-tools'].includes(tool)) return words.commands[route.command];
+    }
+    return tool === 'paint' ? vectorLabel('paint') : tool === 'clipart' ? productionLabel('clipart') : tool === 'cad-measure-tools' ? productionLabel('construction') :
     tool === 'cad-freehand' ? penLabel('freehand') : tool === 'draw' ? penLabel('sketch') : tool === 'cad-arc-three' ? workbenchLabel('arcThree') :
     tool === 'cad-circle-three' ? workbenchLabel('circleThree') : tool === 'cad-circle' ? workbenchLabel('circle') : tool === 'cad-dimension' ? workbenchLabel('dimension') : tool === 'cad-dimension-angular' ? cadLabel('drawAngularDimension') :
     tool === 'nodes' ? workbenchLabel('nodes') : tool === 'cad-polyline' ? cadLabel('drawPolyline') : tool === 'cad-bezier' ? advancedLabel('bezierTool') :
-    tr(toolKeys[tool] ?? `toolkit.toolbar.${tool}`));
+    tr(toolKeys[tool] ?? `toolkit.toolbar.${tool}`);
+  }
   function toolEnabled(tool: DrawingToolId): boolean {
     const route = drawingToolTargets[tool];
     return route.kind === 'command' ? commandState(route.command).enabled : !controls.readOnly || drawingReadOnlyTools.has(tool);
@@ -844,7 +859,19 @@ export function DrawingChrome() {
     return () => container.removeEventListener(DRAWING_UI_REQUEST, requested);
   }, [editor, context?.setPanel, label]);
   function menuSummary(name: string, text: string) {
-    return <summary aria-expanded={openMenu === name} onClick={event => { event.preventDefault(); setOpenMenu(openMenu === name ? null : name); }}
+    return <summary aria-expanded={openMenu === name}
+      onPointerEnter={event => {
+        if (event.pointerType === 'mouse' && !event.buttons && openMenu && name !== openMenu) {
+          hoveredMenu.current = name;
+          setOpenMenu(name);
+        }
+      }}
+      onClick={event => {
+        event.preventDefault();
+        const switchedByHover = event.detail > 0 && hoveredMenu.current === name;
+        hoveredMenu.current = null;
+        setOpenMenu(openMenu === name && !switchedByHover ? null : name);
+      }}
       onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault(); event.stopPropagation(); setOpenMenu(name);
@@ -896,7 +923,7 @@ export function DrawingChrome() {
       // event before tldraw's container listener; let the control handle it.
       const target = event.target instanceof Element ? event.target : null;
       const toolbarKey = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Escape', 'Enter', ' '].includes(event.key) &&
-        target?.closest('.drawing-snap-menu,.drawing-snap-trigger,.drawing-page-strip,.drawing-corel-tools,.drawing-corel-flyout,.drawing-colour-dock,.drawing-colour-variations,.drawing-document-palette,.drawing-pick-origin,.drawing-docker-tabs');
+        target?.closest('.drawing-snap-menu,.drawing-snap-trigger,.drawing-page-strip,.drawing-floating-palette,.drawing-corel-tools,.drawing-corel-flyout,.drawing-colour-dock,.drawing-colour-variations,.drawing-document-palette,.drawing-pick-origin,.drawing-docker-tabs,.drawing-docker-resize');
       if (toolbarKey || isDrawingPointerGestureActive(editor) || target?.closest('[data-drawing-guide-control],[data-drawing-skew-edge],[data-drawing-rotation-pivot],[data-drawing-rotate-corner][data-custom-pivot="true"]')) {
         if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return false;
         (event as KeyboardEvent & { isKilled?: boolean }).isKilled = true;
@@ -1158,7 +1185,7 @@ export function DrawingChrome() {
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
       const size = output.physical ? `${output.physical.widthMm.toFixed(3)} × ${output.physical.heightMm.toFixed(3)} mm` : `${output.width} × ${output.height}`;
       setNotice(`${label(output.physical ? 'exportPhysicalSize' : 'exportSize')}: ${size}. ${label('exportOmitted')}: ${plan.omitted}.${reduced ? ` ${label('exportReduced')}` : ''}`);
-      closeMenus();
+      setExportOpen(false);
     } catch (error) { if (alive.current) { const message = exportFailure(error); setExportError(message); setNotice(message); } }
     finally { if (alive.current) setBusy(false); }
   }
@@ -1258,10 +1285,7 @@ export function DrawingChrome() {
       case 'import': return make(!busy && !!onImport, () => input.current?.click());
       case 'importDxf': return cad('importDxf');
       case 'importVector': return cad('importVector');
-      case 'export': return make(true, () => {
-        setOpenMenu('file');
-        requestAnimationFrame(() => context?.root.current?.querySelector<HTMLElement>('[data-drawing-menu="file"] .drawing-export-options select')?.focus());
-      }, undefined, true);
+      case 'export': return make(true, () => setExportOpen(true));
       case 'publishPdf': return cad('publishPdf');
       case 'exportDxf': return cad('exportDxf');
       case 'files': return cad('files');
@@ -1502,41 +1526,14 @@ export function DrawingChrome() {
       <strong className="drawing-title">OMS<span> DRAW</span></strong>
       <DrawingMenuBar label={words.ui.menuBar} resolve={commandState} openMenu={openMenu} onKeyDown={navigateMenus}
         summary={(id: DrawingMenuId, text: string) => menuSummary(id, text)}
-        embeds={{
-          exportSettings: <div className="drawing-export-block"><fieldset className="drawing-export-options" disabled={busy}>
-            <label><span>{label('exportScope')}</span><select value={exportOptions.scope} onChange={event => { setExportOptions(previous => ({ ...previous, scope: event.target.value as DrawingExportOptions['scope'] })); setExportError(''); }}>
-              <option value="selected">{label('selectedOnly')}</option><option value="all">{label('allArtwork')}</option>
-              <option value="page" disabled={!pageBounds}>{label('pageExport')}</option>
-            </select></label>
-            <label><span>{label('pngScale')}</span><select value={exportOptions.scale} onChange={event => { setExportOptions(previous => ({ ...previous, scale: Number(event.target.value) as 1 | 2 | 4 })); setExportError(''); }}>
-              {[1, 2, 4].map(scale => <option key={scale} value={scale}>{scale}×</option>)}
-            </select></label>
-            <label><span>{label('background')}</span><select value={exportOptions.background ? 'solid' : 'transparent'} onChange={event => setExportOptions(previous => ({ ...previous, background: event.target.value === 'solid' }))}>
-              <option value="transparent">{label('transparent')}</option><option value="solid">{label('solidBackground')}</option>
-            </select></label>
-            {exportOptions.scope !== 'page' && <label><span>{label('padding')}</span><input type="number" min="0" max="1000" step="1" value={Number.isNaN(exportOptions.padding) ? '' : exportOptions.padding}
-              onChange={event => { setExportOptions(previous => ({ ...previous, padding: event.target.value.trim() ? Number(event.target.value) : NaN })); setExportError(''); }} /></label>}
-          </fieldset>
-          <div className="drawing-export-actions"><button type="button" disabled={busy || !exportPlans?.svg.ok} onClick={() => void exportDrawing('svg')}>{label('exportSvg')}</button>
-          <button type="button" disabled={busy || !exportPlans?.png.ok} onClick={() => void exportDrawing('png')}>{label('exportPng')}</button></div>
-          {exportError && <p role="alert">{exportError}</p>}
-          {exportPlans && <p className="drawing-help" role="status">{exportPlans.svg.ok === false ? label(exportPlans.svg.error) : exportPlans.png.ok === false ? label(exportPlans.png.error) : `${label('exportOmitted')}: ${exportPlans.svg.value.omitted}`}</p>}
-          <p>{label('exportHint')}</p>
-          <p>{label('exportScaleHint')}</p></div>,
-          saveToOrder: order ? <div className="drawing-export-save">{order&&<><label className="drawing-export-format">{workbenchLabel('exportFormat')}<select value={saveFormat} onChange={e=>setSaveFormat(e.target.value as 'svg'|'png')}><option value="png">PNG</option><option value="svg">SVG</option></select></label><ProductionSaveButton extension={saveFormat} source={JSON.stringify(exportOptions)} disabled={busy||!!exportPlans&&!exportPlans[saveFormat].ok} errorMessage={exportFailure} onStatus={setNotice} createFile={async(signal)=>{
-            const output=await exportDrawingArtwork(editor,saveFormat,exportOptions,signal);
-            if(output.reduced)throw new Error('exportReduced');
-            return output.blob;
-          }}/></>}</div> : null,
-          toolDirectory: <div className="drawing-tool-directory">{toolCategories.map(category => <section key={category.id} aria-label={words.sections[category.id]}>
-            <h3>{words.sections[category.id]}</h3>
-            {category.groups.flatMap(group => group.tools).map(tool =>
-              <button type="button" key={tool} aria-pressed={toolActive(tool)} disabled={!toolEnabled(tool)} onClick={() => chooseTool(tool)} data-drawing-tool={tool}>
-                <Icon name={tool} /><span>{toolLabel(tool)}</span>{shortcut[tool] && <kbd>{shortcut[tool]}</kbd>}
-              </button>
-            )}
-          </section>)}</div>,
-        }} />
+        toolSections={toolCategories.map(category => ({
+          id: category.id, label: words.sections[category.id], tools: category.groups.flatMap(group => group.tools),
+        }))}
+        toolRow={tool => <button type="button" key={tool} className="drawing-menu-item" aria-pressed={toolActive(tool)} disabled={!toolEnabled(tool)}
+          onClick={() => chooseTool(tool)} data-drawing-tool={tool}>
+          <span className="drawing-menu-item-icon"><Icon name={tool} /></span><span className="drawing-menu-item-label">{toolLabel(tool)}</span>
+          {shortcut[tool] && <kbd>{shortcut[tool]}</kbd>}
+        </button>} />
       <div className="drawing-fullscreen-action">
         <ToolButton icon={context.fullscreen ? 'exit-fullscreen' : 'fullscreen'} testId="drawing-fullscreen"
           label={fullscreenLabel} active={context.fullscreen} onClick={toggleFullscreen}>
@@ -1631,7 +1628,7 @@ export function DrawingChrome() {
         <button type="button" key={kind} aria-label={label((['orderNote', 'orderWarning', 'orderExplain'] as const)[index])} disabled={controls.readOnly} onClick={() => annotation(kind)}>{['✎', '⚠', 'ℹ'][index]} {label((['orderNote', 'orderWarning', 'orderExplain'] as const)[index])}</button>)}</div>}
       </>}
     </>)}
-    {portal('tools', <DrawingToolbox name={label('toolbox')} moreLabel={workbenchLabel('more')}
+    {portal('tools', <DrawingToolbox namesLabel={label('showToolNames')} name={label('toolbox')} floatLabel={words.ui.floatTools} moveLabel={words.ui.movePalette} closeLabel={words.ui.close} moreLabel={workbenchLabel('more')}
       sectionLabel={id => words.sections[id]} groupLabel={groupLabel} toolLabel={toolLabel}
       buttonLabel={tool => withKey(toolLabel(tool), tool)} shortcuts={shortcut} currentTool={controls.tool}
       remembered={groupTools} active={toolActive} enabled={toolEnabled} choose={chooseTool} doubleClick={toolDoubleClick}
@@ -1743,6 +1740,34 @@ export function DrawingChrome() {
     {hud && context.root.current && createPortal(<div key={hud.serial} className="drawing-key-hud" role="status" aria-live="polite" data-testid="drawing-key-hud">
       <span>{hud.text}</span>{hud.keys && <kbd>{formatDrawingKeys(hud.keys)}</kbd>}
     </div>, context.root.current, 'key-hud')}
+    {context.root.current && createPortal(<DrawingExportDialog open={exportOpen} title={words.ui.exportSettings} closeLabel={words.ui.close}
+      onClose={() => setExportOpen(false)}>
+      <div className="drawing-export-block"><fieldset className="drawing-export-options" disabled={busy}>
+            <label><span>{label('exportScope')}</span><select value={exportOptions.scope} onChange={event => { setExportOptions(previous => ({ ...previous, scope: event.target.value as DrawingExportOptions['scope'] })); setExportError(''); }}>
+              <option value="selected">{label('selectedOnly')}</option><option value="all">{label('allArtwork')}</option>
+              <option value="page" disabled={!pageBounds}>{label('pageExport')}</option>
+            </select></label>
+            <label><span>{label('pngScale')}</span><select value={exportOptions.scale} onChange={event => { setExportOptions(previous => ({ ...previous, scale: Number(event.target.value) as 1 | 2 | 4 })); setExportError(''); }}>
+              {[1, 2, 4].map(scale => <option key={scale} value={scale}>{scale}×</option>)}
+            </select></label>
+            <label><span>{label('background')}</span><select value={exportOptions.background ? 'solid' : 'transparent'} onChange={event => setExportOptions(previous => ({ ...previous, background: event.target.value === 'solid' }))}>
+              <option value="transparent">{label('transparent')}</option><option value="solid">{label('solidBackground')}</option>
+            </select></label>
+            {exportOptions.scope !== 'page' && <label><span>{label('padding')}</span><input type="number" min="0" max="1000" step="1" value={Number.isNaN(exportOptions.padding) ? '' : exportOptions.padding}
+              onChange={event => { setExportOptions(previous => ({ ...previous, padding: event.target.value.trim() ? Number(event.target.value) : NaN })); setExportError(''); }} /></label>}
+          </fieldset>
+          <div className="drawing-export-actions"><button type="button" disabled={busy || !exportPlans?.svg.ok} onClick={() => void exportDrawing('svg')}>{label('exportSvg')}</button>
+          <button type="button" disabled={busy || !exportPlans?.png.ok} onClick={() => void exportDrawing('png')}>{label('exportPng')}</button></div>
+          {exportError && <p role="alert">{exportError}</p>}
+          {exportPlans && <p className="drawing-help" role="status">{exportPlans.svg.ok === false ? label(exportPlans.svg.error) : exportPlans.png.ok === false ? label(exportPlans.png.error) : `${label('exportOmitted')}: ${exportPlans.svg.value.omitted}`}</p>}
+          <p>{label('exportHint')}</p>
+          <p>{label('exportScaleHint')}</p></div>
+      {order && <div className="drawing-export-save"><label className="drawing-export-format">{workbenchLabel('exportFormat')}<select value={saveFormat} onChange={e=>setSaveFormat(e.target.value as 'svg'|'png')}><option value="png">PNG</option><option value="svg">SVG</option></select></label><ProductionSaveButton extension={saveFormat} source={JSON.stringify(exportOptions)} disabled={busy||!!exportPlans&&!exportPlans[saveFormat].ok} errorMessage={exportFailure} onStatus={setNotice} createFile={async(signal)=>{
+            const output=await exportDrawingArtwork(editor,saveFormat,exportOptions,signal);
+            if(output.reduced)throw new Error('exportReduced');
+            return output.blob;
+          }}/></div>}
+    </DrawingExportDialog>, context.root.current, 'export-settings')}
     {quick && context.root.current && createPortal(<DrawingQuickAccess mode={quick} items={quickItems} onMode={setQuick} onClose={() => setQuick(null)} />, context.root.current, 'quick-access')}
   </>;
 }

@@ -32,3 +32,36 @@ for (const mode of ['order', 'idea']) {
     await expect(shortcuts.getByText(/Front objects appear first/)).toBeVisible();
   });
 }
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} resizes dockers by keyboard and drag, remembers the width and preserves the compact canvas`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 920 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    const splitter = page.getByRole('separator', { name: 'Resize panel' });
+    const docker = page.locator('.drawing-docker');
+    const drawerWidth = () => docker.evaluate(node => Math.round(node.getBoundingClientRect().width));
+    await expect(splitter).toHaveAttribute('aria-valuenow', '280');
+    await splitter.press('ArrowLeft');
+    await expect.poll(drawerWidth).toBe(288);
+    await splitter.press('Shift+ArrowRight');
+    await expect.poll(drawerWidth).toBe(256);
+    const bounds = await splitter.boundingBox();
+    if (!bounds) throw new Error('Splitter was not rendered');
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 96, y);
+    await page.mouse.up();
+    await expect.poll(drawerWidth).toBe(352);
+    await page.reload();
+    await expect(splitter).toHaveAttribute('aria-valuenow', '352');
+    await expect.poll(drawerWidth).toBe(352);
+    await page.setViewportSize({ width: 720, height: 920 });
+    await expect(splitter).toHaveCount(0);
+    await expect.poll(drawerWidth).toBe(280);
+    await page.setViewportSize({ width: 1440, height: 920 });
+    await expect(splitter).toHaveAttribute('aria-valuenow', '352');
+    await splitter.dblclick();
+    await expect.poll(drawerWidth).toBe(280);
+  });
+}

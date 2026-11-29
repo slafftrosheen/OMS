@@ -1,8 +1,8 @@
-import React, { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DrawingIcon } from './drawing-icons';
 import {
   ariaDrawingKeys, drawingCommandPath, drawingCommands, drawingMenuBar, drawingToolKeys, formatDrawingKeys,
-  type DrawingCommandId, type DrawingCommandSpec, type DrawingMenuEmbed, type DrawingMenuEntry, type DrawingMenuId, type DrawingToolId,
+  type DrawingCommandId, type DrawingCommandSpec, type DrawingMenuEntry, type DrawingMenuId, type DrawingToolId,
 } from './drawing-command-map';
 import { drawingCommandDictionaries, useDrawingCommandText } from './drawing-command-copy';
 
@@ -30,68 +30,149 @@ function openSubmenu(details: HTMLDetailsElement) {
   details.open = true;
 }
 
-export function DrawingMenuBar({ resolve, embeds, openMenu, summary, onKeyDown, label }: {
+function placeMenu(menu: HTMLDetailsElement) {
+  const workspace = menu.closest('.drawing-workspace')?.getBoundingClientRect();
+  const summary = menu.querySelector('summary');
+  const popup = menu.querySelector<HTMLElement>(':scope > .drawing-menu-popover');
+  if (!workspace || !summary || !popup) return;
+  const header = summary.getBoundingClientRect();
+  const parent = (popup.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+  if (!parent) return;
+  const left = Math.max(0, workspace.left) + 4, right = Math.min(window.innerWidth, workspace.right) - 4;
+  const bottom = Math.min(window.innerHeight, workspace.bottom) - 4;
+  const width = Math.max(0, Math.min(290, right - left));
+  const top = Math.max(header.bottom, 0);
+  const height = Math.max(0, bottom - top);
+  const x = Math.max(left, Math.min(header.left, right - width));
+  popup.style.left = `${x - parent.left}px`;
+  popup.style.top = `${top - parent.top}px`;
+  popup.style.right = 'auto';
+  popup.style.width = `${width}px`;
+  popup.style.maxHeight = `${height}px`;
+  const roomLeft = x - left, roomRight = right - (x + width);
+  // Scrollable menus use inline disclosures; pop-outs would be clipped by their scroll container.
+  const inline = Math.max(roomLeft, roomRight) < 280 || popup.scrollHeight > height + 1;
+  popup.dataset.inline = String(inline);
+  popup.dataset.side = roomRight >= 280 || roomRight >= roomLeft ? 'right' : 'left';
+  for (const sub of popup.querySelectorAll<HTMLDetailsElement>('details[open]')) {
+    const panel = sub.querySelector<HTMLElement>(':scope > .drawing-submenu-popover');
+    if (!panel || inline) continue;
+    const row = sub.getBoundingClientRect();
+    panel.style.maxHeight = `${height}px`;
+    panel.style.overflowY = 'auto';
+    panel.style.top = `${Math.max(top - row.top, Math.min(-2, bottom - row.top - panel.offsetHeight))}px`;
+  }
+}
+
+function MenuBranch({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  const pointerType = useRef('');
+  return <details className="drawing-submenu" data-drawing-submenu={id}
+    onToggle={event => {
+      const menu = event.currentTarget.closest<HTMLDetailsElement>('[data-drawing-menu]');
+      if (menu?.open) placeMenu(menu);
+    }}
+    onPointerEnter={event => {
+      if (event.pointerType === 'mouse' && !event.currentTarget.closest('[data-inline="true"]')) openSubmenu(event.currentTarget);
+    }}
+    onPointerLeave={event => {
+      if (event.pointerType === 'mouse' && !event.currentTarget.closest('[data-inline="true"]') &&
+        !event.currentTarget.contains(document.activeElement)) event.currentTarget.open = false;
+    }}>
+    <summary className="drawing-menu-item" onPointerDown={event => { pointerType.current = event.pointerType; }}
+      onClick={event => {
+        event.preventDefault();
+        const branch = event.currentTarget.parentElement as HTMLDetailsElement;
+        if (branch.open && (!event.detail || pointerType.current !== 'mouse' || branch.closest('[data-inline="true"]'))) branch.open = false;
+        else openSubmenu(branch);
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowRight') return;
+        event.preventDefault(); event.stopPropagation();
+        const branch = event.currentTarget.parentElement as HTMLDetailsElement;
+        openSubmenu(branch);
+        branch.querySelector<HTMLElement>('.drawing-submenu-popover button:not(:disabled)')?.focus();
+      }}>
+      <span className="drawing-menu-item-icon" />
+      <span className="drawing-menu-item-label">{title}</span>
+      <span className="drawing-menu-chevron" aria-hidden="true"><DrawingIcon name="chevron" size={14} /></span>
+    </summary>
+    <div className="drawing-submenu-popover" role="group" aria-label={title} onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'Escape') return;
+      event.preventDefault(); event.stopPropagation();
+      const branch = event.currentTarget.parentElement as HTMLDetailsElement;
+      branch.open = false; branch.querySelector<HTMLElement>('summary')?.focus();
+    }}>{children}</div>
+  </details>;
+}
+
+export function DrawingMenuBar({ resolve, toolSections, toolRow, openMenu, summary, onKeyDown, label }: {
   resolve: DrawingCommandResolver;
-  embeds: Partial<Record<DrawingMenuEmbed, ReactNode>>;
+  toolSections: ReadonlyArray<{ id: string; label: string; tools: readonly DrawingToolId[] }>;
+  toolRow: (tool: DrawingToolId) => ReactNode;
   openMenu: string | null;
   summary: (id: DrawingMenuId, text: string) => ReactNode;
   onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
   label: string;
 }) {
   const words = useDrawingCommandText();
-  // A test id belongs to the first visible occurrence only; menus may repeat a command.
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const menu = nav.current?.querySelector<HTMLDetailsElement>('[data-drawing-menu][open]');
+    if (!openMenu || !menu) return;
+    const update = () => placeMenu(menu);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(menu.closest('.drawing-workspace')!);
+    window.addEventListener('scroll', update, true); window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect(); window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update);
+      for (const branch of menu.querySelectorAll<HTMLDetailsElement>('details[open]')) branch.open = false;
+    };
+  }, [openMenu, words]);
   const usedIds = new Set<string>();
-  const entries = (items: readonly DrawingMenuEntry[], depth: number): ReactNode[] => items.map((entry, index) => {
-    if (entry === '-') return <hr key={`sep-${index}`} />;
+  const entries = (items: readonly DrawingMenuEntry[]): ReactNode[] => items.map((entry, index) => {
+    if (entry === '-') return <hr key={index} />;
     if (typeof entry === 'object' && 'embed' in entry) {
-      const content = embeds[entry.embed];
-      return content ? <section key={entry.embed} className={`drawing-menu-embed drawing-menu-embed--${entry.embed}`}
-        aria-label={entry.embed === 'exportSettings' ? words.ui.exportSettings : entry.embed === 'toolDirectory' ? words.ui.toolDirectory : undefined}>{content}</section> : null;
+      return toolSections.map(section => <MenuBranch key={section.id} id={section.id} title={section.label}>{section.tools.map(toolRow)}</MenuBranch>);
     }
-    if (typeof entry === 'object') {
-      const childEnabled = entry.items.some(child => typeof child === 'string' && child !== '-' && resolve(child).enabled);
-      return <details key={entry.sub} className="drawing-submenu" data-drawing-submenu={entry.sub}
-        onPointerEnter={event => { if (event.pointerType === 'mouse') openSubmenu(event.currentTarget); }}
-        onPointerLeave={event => { if (event.pointerType === 'mouse' && !event.currentTarget.contains(document.activeElement)) event.currentTarget.open = false; }}>
-        <summary className="drawing-menu-item" aria-disabled={!childEnabled || undefined} aria-haspopup="menu"
-          onClick={event => {
-            // Hover already opened it; a click must never close a submenu the pointer is on.
-            event.preventDefault();
-            const details = event.currentTarget.parentElement as HTMLDetailsElement;
-            if (event.detail === 0 && details.open) { details.open = false; return; }
-            openSubmenu(details);
-          }}
-          onKeyDown={event => {
-            const details = event.currentTarget.parentElement as HTMLDetailsElement;
-            if (event.key === 'ArrowRight') {
-              event.preventDefault(); event.stopPropagation(); openSubmenu(details);
-              requestAnimationFrame(() => details.querySelector<HTMLElement>('.drawing-submenu-popover button:not(:disabled)')?.focus());
-            }
-          }}>
-          <span className="drawing-menu-item-icon" />
-          <span className="drawing-menu-item-label">{words.submenus[entry.sub]}</span>
-          <span className="drawing-menu-chevron" aria-hidden="true"><DrawingIcon name="chevron" size={14} /></span>
-        </summary>
-        <div className="drawing-submenu-popover" role="group" aria-label={words.submenus[entry.sub]}
-          onKeyDown={event => {
-            if (event.key !== 'ArrowLeft' && event.key !== 'Escape') return;
-            event.preventDefault(); event.stopPropagation();
-            const details = event.currentTarget.parentElement as HTMLDetailsElement;
-            details.open = false; details.querySelector<HTMLElement>(':scope > summary')?.focus();
-          }}>{entries(entry.items, depth + 1)}</div>
-      </details>;
-    }
+    if (typeof entry === 'object') return <MenuBranch key={entry.sub} id={entry.sub} title={words.submenus[entry.sub]}>{entries(entry.items)}</MenuBranch>;
     const spec: DrawingCommandSpec = drawingCommands[entry];
     const testId = spec.testId && !usedIds.has(spec.testId) ? spec.testId : undefined;
     if (testId) usedIds.add(testId);
-    return <MenuCommand key={`${entry}-${depth}-${index}`} id={entry} state={resolve(entry)} testId={testId} />;
+    return <MenuCommand key={entry} id={entry} state={resolve(entry)} testId={testId} />;
   });
-  return <nav className="drawing-menus" aria-label={label} onKeyDown={onKeyDown}>
+  return <nav className="drawing-menus" aria-label={label} onKeyDown={onKeyDown} ref={nav}>
     {drawingMenuBar.map(menu => <details key={menu.id} className="drawing-menu" data-drawing-menu={menu.id} open={openMenu === menu.id}>
       {summary(menu.id, words.menus[menu.id])}
-      <div className={`drawing-menu-popover drawing-menu-popover--list${menu.id === 'tools' || menu.id === 'file' ? ' drawing-menu-popover--wide' : ''}`}>{entries(menu.items, 0)}</div>
+      <div className="drawing-menu-popover drawing-menu-popover--list">{entries(menu.items)}</div>
     </details>)}
   </nav>;
+}
+
+export function DrawingExportDialog({ open, title, closeLabel, onClose, children }: {
+  open: boolean; title: string; closeLabel: string; onClose: () => void; children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    if (open && !el.open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      el.showModal();
+      el.querySelector<HTMLSelectElement>('select:not(:disabled)')?.focus();
+    } else if (!open && el.open) {
+      el.close();
+      if (opener.current?.isConnected && opener.current !== document.body && opener.current.getClientRects().length) opener.current.focus();
+      else el.closest('.drawing-workspace')?.querySelector<HTMLElement>('[data-drawing-menu="file"] > summary')?.focus();
+    }
+  }, [open]);
+  return <dialog ref={dialog} className="drawing-export-dialog" aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); onClose(); }}>
+    <header><h2 id={titleId}>{title}</h2><button type="button" onClick={onClose} aria-label={closeLabel}><DrawingIcon name="close" /></button></header>
+    {children}
+  </dialog>;
 }
 
 export interface QuickAccessItem { key: string; kind: 'command' | 'tool'; label: string; alias: string; path: string; keys?: string; icon: string; enabled: boolean; checked?: boolean; run: () => void }

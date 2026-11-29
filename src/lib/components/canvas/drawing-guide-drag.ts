@@ -14,6 +14,8 @@ import { claimDrawingPointerGesture, suppressDrawingKeyRelease } from './drawing
 
 export type DrawingGuideDragPreview = DrawingGuideGeometry & {
   guideId?: string;
+  pointer: CadPoint;
+  copying: boolean;
   outside: boolean;
   valid: boolean;
   snap?: CadSnapResult;
@@ -77,6 +79,7 @@ export function beginDrawingGuideDrag(
     return JSON.stringify([camera.x, camera.y, camera.z, bounds.x, bounds.y, bounds.w, bounds.h]);
   };
   const initialViewport = viewport();
+  const copying = !!guide && !source.mode && event.altKey;
   const pointerId = event.pointerId;
   const axis = source.axis === 'x' ? 'x' : 'y';
   const offset = guide && guide.axis !== 'angle' ? start[axis] - guide.position : 0;
@@ -90,7 +93,7 @@ export function beginDrawingGuideDrag(
   }
   function preview(point: typeof last): DrawingGuideDragPreview {
     const p = editor.screenToPage({ x: point.clientX, y: point.clientY });
-    const common = { guideId: source.guideId, outside: !guidePointerInsideViewport(editor, point) };
+    const common = { guideId: source.guideId, pointer: { x: p.x, y: p.y }, copying, outside: !guidePointerInsideViewport(editor, point) };
     const snap = (geometry: DrawingGuideGeometry, valid = true): DrawingGuideDragPreview => {
       const result = moved && valid && !common.outside && source.mode !== 'pivot' && !(source.mode === 'rotate' && point.shiftKey)
         ? snapDrawingGuideToObjects(editor, geometry, p, editor.user.getIsSnapMode() !== !!point.ctrlKey && !qHeld && !isCadSnapSuppressed(editor), source.mode === 'rotate') : null;
@@ -149,9 +152,12 @@ export function beginDrawingGuideDrag(
     cleanup();
     if (!moved) return;
     if (!result.valid) { drawingGuideNotice(editor).set('invalid'); return; }
-    if (result.outside && (!source.guideId || source.mode)) { drawingGuideNotice(editor).set('canceled'); return; }
+    if (result.outside && (!source.guideId || source.mode || copying)) { drawingGuideNotice(editor).set('canceled'); return; }
     try {
-      const change: DrawingGuideChange | null = source.guideId && result.outside ? { kind: 'remove' as const, ids: [source.guideId] }
+      const change: DrawingGuideChange | null = copying
+        ? result.axis === 'angle' ? { kind: 'add', axis: result.axis, pivot: result.pivot, angle: result.angle }
+          : { kind: 'add', axis: result.axis, position: result.position }
+        : source.guideId && result.outside ? { kind: 'remove' as const, ids: [source.guideId] }
         : result.axis === 'angle' && source.guideId ? { kind: 'pose' as const, id: source.guideId, pivot: result.pivot, angle: result.angle }
         : result.axis !== 'angle' && source.guideId ? { kind: 'move' as const, id: source.guideId, position: result.position }
         : result.axis !== 'angle' ? { kind: 'add' as const, axis: result.axis, position: result.position } : null;

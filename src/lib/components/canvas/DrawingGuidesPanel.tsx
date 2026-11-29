@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
-import { cadPointToCanvas, canvasPointToCad, type CadPoint, type CadSettings } from './cad-settings';
+import { cadPointToCanvas, canvasPointToCad, unitLengthToCanvas, type CadPoint, type CadSettings } from './cad-settings';
 import { readCadSnapSettings, writeCadSnapSettings } from './cad-snap-settings';
 import {
   MAX_DRAWING_GUIDES, DrawingGuideError, applyDrawingGuideChange, drawingGuideRotationPose, drawingGuidesAreValid, drawingGuidesBusy, drawingGuidesRevision,
@@ -8,7 +8,7 @@ import {
   type DrawingGuide, type DrawingGuideGeometry, type DrawingGuideChange, type DrawingGuideErrorCode,
 } from './drawing-guides';
 import { useGuideText } from './guide-copy';
-import { bisectDrawingGuides, drawingGuidesFromSelection, middleDrawingGuide, type DrawingGuideBisectors } from './drawing-guide-construction';
+import { bisectDrawingGuides, divideParallelGuides, drawingGuidesFromSelection, middleDrawingGuide, parallelGuideCopies, type DrawingGuideBisectors } from './drawing-guide-construction';
 
 const display = (value: number) => Number.isFinite(value) ? String(Number(value.toPrecision(12))) : '';
 const numeric = (value: string) => value.trim() ? Number(value) : NaN;
@@ -35,6 +35,28 @@ function GuidePoseFields({ draft, change, unit, prefix }: {
     <input type="number" step="any" required value={draft[key]} data-testid={`drawing-guide-${prefix}-${key}`}
       onChange={event => change({ ...draft, [key]: event.target.value })} />
   </label>)}</>;
+}
+
+function GuideCopies({ guide, settings, available, add }: {
+  guide: DrawingGuide; settings: CadSettings | null; available: number; add: (copies: DrawingGuideGeometry[]) => void;
+}) {
+  const t = useGuideText();
+  const [spacing, setSpacing] = useState('10'), [count, setCount] = useState('1');
+  const step = settings ? unitLengthToCanvas(numeric(spacing), settings) : numeric(spacing);
+  const countValue = numeric(count);
+  const copies = countValue <= available ? parallelGuideCopies(guide, step, countValue) : [];
+  const direction = guide.axis === 'x' ? 0 : guide.axis === 'y' ? 90 : ((guide.angle + 90) % 360 + 360) % 360;
+  return <details>
+    <summary>{t('parallelCopies')}</summary>
+    <fieldset className="drawing-workbench-fields">
+      <label><span>{t('step')} ({settings?.unit ?? 'px'})</span><input type="number" step="any" value={spacing}
+        onChange={event => setSpacing(event.target.value)} data-testid="drawing-guide-copy-step" /></label>
+      <label><span>{t('copies')}</span><input type="number" min="1" max={available} step="1" value={count}
+        onChange={event => setCount(event.target.value)} data-testid="drawing-guide-copy-count" /></label>
+      <p className="drawing-help">{t('positiveOffset').replace('{angle}', display(direction))}</p>
+      <button type="button" disabled={!copies.length} onClick={() => add(copies)} data-testid="drawing-guide-copy-add">{t('addCopies')}</button>
+    </fieldset>
+  </details>;
 }
 
 export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment, onDocument }: {
@@ -67,10 +89,14 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
   const guide = state.guides.guides.find(guide => guide.id === state.selected) ?? null;
   const construction = useValue('Guidelines from selected artwork', () => drawingGuidesFromSelection(editor), [editor]);
   const [secondGuideId, setSecondGuideId] = useState('');
+  const [intervals, setIntervals] = useState('3');
   const partnerGuides = guide ? state.guides.guides.filter(other => other.id !== guide.id) : [];
   const secondGuide = partnerGuides.find(other => other.id === secondGuideId)
     ?? partnerGuides.find(other => middleDrawingGuide(guide!, other)) ?? partnerGuides[0];
   const guideMiddle = guide && secondGuide ? middleDrawingGuide(guide, secondGuide) : null;
+  const available = MAX_DRAWING_GUIDES - state.guides.guides.length;
+  const divided = guideMiddle && guide && secondGuide && numeric(intervals) - 1 <= available
+    ? divideParallelGuides(guide, secondGuide, numeric(intervals)) : [];
   const guideBisectors = guide && secondGuide ? bisectDrawingGuides(guide, secondGuide) : null;
   const [artworkBisectorChoice, setArtworkBisectorChoice] = useState<BisectorChoice>('both');
   const [guideBisectorChoice, setGuideBisectorChoice] = useState<BisectorChoice>('both');
@@ -122,6 +148,15 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
       ? current.centers.filter(item => item.axis === (kind === 'centerX' ? 'x' : 'y')) : current[kind] ? [current[kind]!] : [];
     if (!geometries.length) { setMessage('constructionUnavailable'); return; }
     apply({ kind: 'add-many', guides: geometries });
+  }
+  function fromArtwork(kind: 'edges' | 'alongPath') {
+    const current = drawingGuidesFromSelection(editor)[kind];
+    if (JSON.stringify(current) !== JSON.stringify(construction[kind])) { setMessage('constructionChanged'); return; }
+    if (current) apply({ kind: 'add-many', guides: Array.isArray(current) ? current : [current] });
+  }
+  function createFromGuide(copies: DrawingGuideGeometry[]) {
+    if (!guide || selectedDrawingGuide(editor).get() !== guide.id) { setMessage('constructionChanged'); return; }
+    if (copies.length) apply({ kind: 'add-many', guides: copies });
   }
   function constructBisectors() {
     if (geometryDisabled) return;
@@ -224,6 +259,13 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
     </form>
     <details className="drawing-guide-construction">
       <summary>{t('fromArtwork')}</summary>
+      <fieldset className="drawing-workbench-fields" disabled={geometryDisabled || !available}>
+        <legend>{t('artworkEdges')}</legend>
+        <button type="button" disabled={!construction.alongPath} onClick={() => fromArtwork('alongPath')}
+          data-testid="drawing-guide-along-path">{t('alongPath')}</button>
+        <button type="button" disabled={!construction.edges.length || construction.edges.length > available} onClick={() => fromArtwork('edges')}
+          data-testid="drawing-guide-frame-selection">{t('selectionEdges')}</button>
+      </fieldset>
       <fieldset className="drawing-workbench-fields" disabled={geometryDisabled || state.guides.guides.length >= MAX_DRAWING_GUIDES}>
         <legend>{t('selectionCenter')}</legend>
         <p className="drawing-help">{t('selectionCenterHelp')}</p>
@@ -287,6 +329,9 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
             <button type="button" onClick={resetMove} disabled={moveRevision === null} data-testid="drawing-guide-reset">{t('reset')}</button></div>
         </fieldset>
       </form>
+      <fieldset className="drawing-workbench-fields" disabled={geometryDisabled || !available || moveRevision !== null}>
+        <GuideCopies key={`${state.pageId}-${settings?.unit}-${settings?.scale}`} guide={guide} settings={settings} available={available} add={createFromGuide}/>
+      </fieldset>
       <fieldset className="drawing-workbench-fields" disabled={readonly}>
         <label className="drawing-cad-check"><input type="checkbox" checked={guide.visible} data-testid="drawing-guide-visible"
           onChange={event => apply({ kind: 'guide-visible', id: guide.id, visible: event.target.checked })} /><span>{t('guideVisible')}</span></label>
@@ -304,6 +349,10 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
         {guideMiddle ? <>
           <button type="button" data-testid="drawing-guide-middle-guides" onClick={() => betweenGuides()}>{t('createMiddleGuide')}</button>
           <p className="drawing-help">{t('middleGuideHelp')}</p>
+          <label><span>{t('intervals')}</span><input type="number" step="1" min="2" max={available + 1} value={intervals}
+            data-testid="drawing-guide-divisions" onChange={event => setIntervals(event.target.value)} /></label>
+          <button type="button" disabled={!divided.length || moveRevision !== null} data-testid="drawing-guide-divide"
+            onClick={() => createFromGuide(divided)}>{t('divideGuides')}</button>
         </> : guideBisectors ? bisectorControls(guideBisectors, guideBisectorChoice, setGuideBisectorChoice, () => betweenGuides(true), 'drawing-guide-bisector-guides')
           : <p className="drawing-help">{t(secondGuide ? 'guidePairUnavailable' : 'partnerGuideRequired')}</p>}
       </fieldset>

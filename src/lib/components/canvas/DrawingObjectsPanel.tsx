@@ -6,6 +6,8 @@ import { useEditor, useValue, type Editor, type TLShapeId } from '@tldraw/tldraw
 import { drawingObjectAlias, drawingObjectName, renameDrawingObject } from './drawing-operations';
 import { toggleDrawingObjectLock } from './drawing-commands';
 import { applyDrawingObjectOrder, canReorderDrawingObjects, captureDrawingObjectStack, drawingObjectAncestors, drawingObjectTree, prepareDrawingObjectOrder, reorderDrawingObjects, selectDrawingObject, type DrawingObjectOrderOperation, type DrawingObjectRow, type ObjectSelectionOptions, type ObjectStackAction } from './drawing-object-tree';
+import { objectFamilies, objectFamily, type ObjectFamily } from './drawing-object-tree';
+import { NumberDrawingObjects } from './NumberDrawingObjects';
 import { DrawingIcon } from './drawing-icons';
 import { useDrawingCommandText } from './drawing-command-copy';
 import { useObjectTreeText } from './object-tree-copy';
@@ -13,7 +15,7 @@ import { CadProductionLayers } from './CadProductionLayers';
 import './drawing-objects.css';
 
 const rowDragType = 'application/x-oms-object-order';
-const sessions = new WeakMap<Editor, { page: string; search: string; filter?: string | null; collapsed: Set<TLShapeId> }>();
+const sessions = new WeakMap<Editor, { page: string; search: string; filter?: string | null; family?: ObjectFamily; collapsed: Set<TLShapeId> }>();
 
 export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }: { focusRequest?: number; layerFocusRequest?: number } = {}) {
   const editor = useEditor(), t = useObjectTreeText(), helpId = useId();
@@ -25,6 +27,7 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
   const saved = sessions.get(editor);
   const [search, setSearch] = useState(saved?.page === state.page ? saved.search : '');
   const [filter, setFilter] = useState<string | null | undefined>(saved?.page === state.page ? saved.filter : undefined);
+  const [family, setFamily] = useState<ObjectFamily | undefined>(saved?.page === state.page ? saved.family : undefined);
   const [collapsed, setCollapsed] = useState<Set<TLShapeId>>(() => saved?.page === state.page ? saved.collapsed : new Set());
   const [focused, setFocused] = useState<TLShapeId | null>(null), [failed, setFailed] = useState(false);
   const [renaming, setRenaming] = useState(false), [draft, setDraft] = useState('');
@@ -35,20 +38,24 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
   const relativeOrderRef = useRef<HTMLDetailsElement>(null), referenceRef = useRef<HTMLSelectElement>(null);
   const lastPage = useRef(state.page);
   useEffect(() => {
-    if (lastPage.current !== state.page) { lastPage.current = state.page; setSearch(''); setFilter(undefined); setCollapsed(new Set()); setFocused(null); anchor.current = null; }
+    if (lastPage.current !== state.page) { lastPage.current = state.page; setSearch(''); setFilter(undefined); setFamily(undefined); setCollapsed(new Set()); setFocused(null); anchor.current = null; }
   }, [state.page]);
-  useEffect(() => { sessions.set(editor, { page: state.page, search, filter, collapsed }); }, [editor, state.page, search, filter, collapsed]);
+  useEffect(() => { sessions.set(editor, { page: state.page, search, filter, family, collapsed }); }, [editor, state.page, search, filter, family, collapsed]);
   const { layers, members } = useValue('object tree production layers', () => {
     const layers = readProductionLayers(editor);
     return { layers, members: productionLayerMembers(editor.getCurrentPageShapesSorted(), layers) };
   }, [editor]);
   const activeFilter = filter !== undefined && members.has(filter) ? filter : undefined;
   const layerMembers = activeFilter === undefined ? undefined : members.get(activeFilter);
-  const filtered = !!search.trim() || !!layerMembers;
-  const rows = useMemo(() => drawingObjectTree(state.shapes, collapsed, search, layerMembers), [state.shapes, collapsed, search, layerMembers]);
+  const filtered = !!search.trim() || !!layerMembers || !!family;
+  const families = useMemo(() => new Set(state.shapes.map(objectFamily)), [state.shapes]);
+  const rows = useMemo(() => drawingObjectTree(state.shapes, collapsed, search, layerMembers, family), [state.shapes, collapsed, search, layerMembers, family]);
   const ids = rows.map(row => row.shape.id);
   const visibleIds = new Set(ids), selectedIds = new Set(state.selected);
-  const selectableIds = rows.filter(row => !isProductionLayerHidden(row.shape) && (!layerMembers || layerMembers.has(row.shape.id))).map(row => row.shape.id);
+  const selectableIds = rows.filter(row => !isProductionLayerHidden(row.shape) && (!layerMembers || layerMembers.has(row.shape.id)) && (!family || objectFamily(row.shape) === family)).map(row => row.shape.id);
+  const selectableSet = new Set(selectableIds);
+  const matched = filtered ? rows.filter(row => row.matched && selectableSet.has(row.shape.id)).map(row => row.shape.id) : [];
+  const orderedSelection = state.selected.length > 1 ? state.shapes.filter(shape => selectedIds.has(shape.id)).reverse() : [];
   const tabId = focused && visibleIds.has(focused) ? focused : state.selected.find(id => visibleIds.has(id)) ?? ids[0];
   const single = state.selected.length === 1 ? state.shapes.find(shape => shape.id === state.selected[0]) : undefined;
   const alias = single ? drawingObjectAlias(single) : '';
@@ -125,7 +132,7 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
     }
   };
   const reveal = () => {
-    setSearch(''); setFilter(undefined); setCollapsed(previous => {
+    setSearch(''); setFilter(undefined); setFamily(undefined); setCollapsed(previous => {
       const next = new Set(previous);
       for (const id of state.selected) for (const parent of drawingObjectAncestors(state.shapes, id)) next.delete(parent);
       return next;
@@ -172,12 +179,25 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
       <button type="button" disabled={!rows.length || filtered} aria-label={t('collapseAll')} title={t('collapseAll')} onClick={() => setCollapsed(new Set(state.shapes.map(shape => shape.id)))}><TreeIcon kind="collapseAll"/></button>
       <button type="button" disabled={!state.selected.length} aria-label={t('reveal')} title={t('reveal')} onClick={reveal}><DrawingIcon name="fit-selection" size={16}/></button>
     </div>
+    <div className="drawing-object-type-filter">
+      <select aria-label={t('objectType')} value={family ?? ''} onChange={event => {
+        setFamily(objectFamilies.find(option => option === event.target.value)); anchor.current = null; endDrag();
+      }}>
+        <option value="">{t('allTypes')}</option>
+        {objectFamilies.filter(key => families.has(key) || key === family).map(key => <option key={key} value={key}>{t(key)}</option>)}
+      </select>
+      {filtered && <button type="button" disabled={!matched.length} onClick={() => {
+        const last = matched[matched.length - 1];
+        setFailed(!selectDrawingObject(editor, matched, last, { range: true, anchor: matched[0] }));
+        anchor.current = matched[0];
+      }}>{t('selectMatches')}</button>}
+    </div>
     <div role="tree" aria-label={t('title')} aria-multiselectable="true" aria-describedby={helpId} className="drawing-object-tree" data-testid="drawing-object-tree">
       {rows.map(row => {
         const shape = row.shape, selected = selectedIds.has(shape.id), locked = state.locked.has(shape.id);
         const parentLocked = state.locked.has(shape.parentId as TLShapeId), name = drawingObjectName(shape);
         const hiddenByLayer = isProductionLayerHidden(shape), layerProtected = isProductionLayerProtected(shape);
-        const unavailable = hiddenByLayer || !!layerMembers && !layerMembers.has(shape.id);
+        const unavailable = !selectableSet.has(shape.id);
         return <div key={shape.id} ref={node => { if (node) rowRefs.current.set(shape.id, node); else rowRefs.current.delete(shape.id); }}
           role="treeitem" aria-label={`${name}${hiddenByLayer ? `, ${label('productionHiddenObject')}` : locked ? `, ${t('locked')}` : ''}`} aria-level={row.depth + 1} aria-posinset={row.position} aria-setsize={row.siblings}
           aria-expanded={row.children ? row.expanded : undefined} aria-selected={selected} aria-disabled={unavailable || undefined} tabIndex={shape.id === tabId ? 0 : -1}
@@ -201,7 +221,7 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
         </div>;
       })}
     </div>
-    {!rows.length && <p className="drawing-help">{t(search.trim() ? 'noMatches' : layerMembers ? 'emptyLayer' : 'empty')}</p>}
+    {!rows.length && <p className="drawing-help">{t(search.trim() || family ? 'noMatches' : layerMembers ? 'emptyLayer' : 'empty')}</p>}
     <p className="drawing-help" aria-live="polite">{t('count').replace('{total}', String(state.shapes.length)).replace('{selected}', String(state.selected.length))}{hiddenSelected > 0 && <> · {t('hidden').replace('{count}', String(hiddenSelected))}</>}</p>
     <div className="drawing-tree-actions drawing-tree-stack" role="group" aria-label={t('stack')}>
       {(['front', 'forward', 'backward', 'back'] as const).map((action: ObjectStackAction) => <button type="button" key={action} aria-label={t(action)} title={t(action)} disabled={!state.canReorder} onClick={() => setFailed(!reorderDrawingObjects(editor, action))}><DrawingIcon name={action} size={16}/></button>)}
@@ -224,6 +244,8 @@ export function DrawingObjectsPanel({ focusRequest = 0, layerFocusRequest = 0 }:
       <p className="drawing-help">{t('relativeHint')}</p>
       {!hasTargets && <p className="drawing-help">{t('noReference')}</p>}
     </details>
+    {orderedSelection.length > 1 && <NumberDrawingObjects key={JSON.stringify(orderedSelection.map(shape => shape.id))} shapes={orderedSelection}
+      disabled={state.readonly || [...editor.getShapeAndDescendantIds(state.selected)].some(id => state.locked.has(id))}/>}
     {single && <>
       <div className="drawing-tree-actions"><button type="button" disabled={renameDisabled} onClick={() => setRenaming(value => !value)}>{t('rename')}</button><button type="button" disabled={state.readonly || isProductionLayerProtected(single) || state.locked.has(single.parentId as TLShapeId)} onClick={() => setFailed(!toggleDrawingObjectLock(editor, single.id))}>{t(single.isLocked ? 'unlock' : 'lock')}</button><button type="button" onClick={() => fitDrawingSelection(editor)}>{t('locate')}</button></div>
       {renaming && <form className="drawing-object-name" onSubmit={event => { event.preventDefault(); const ok = renameDrawingObject(editor, single.id, draft); setFailed(!ok); if (ok) setRenaming(false); }}>

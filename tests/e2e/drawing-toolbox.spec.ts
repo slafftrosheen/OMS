@@ -1,6 +1,37 @@
 import { expect, test } from '@playwright/test';
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} floats a toolbox group and draws a three-point tilted rectangle`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-rectangle').waitFor();
+    const scene = () => page.evaluate(() => (window as any).__drawingFixture.inspect());
+    if (mode === 'order') await expect.poll(async () => (await scene()).shapes.some((s: any) => s.type === 'order-details')).toBe(true);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    await page.getByTestId('drawing-tools-rectangle').click();
+    await page.getByTestId('drawing-float-tool-group').click();
+    const palette = page.getByRole('toolbar', { name: 'Rectangle', exact: true });
+    const grip = palette.getByRole('button', { name: 'Move tool palette' });
+    const before = await palette.boundingBox();
+    await grip.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => (await palette.boundingBox())?.x).toBe(before!.x + 8);
+    await palette.getByTestId('drawing-palette-cad-rectangle-three').click();
+    const area = await page.locator('.drawing-viewport').boundingBox();
+    const x = area!.x + area!.width * .50, y = area!.y + area!.height * .45;
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + 110, y + 50, { steps: 8 }); await page.mouse.up();
+    await page.mouse.click(x + 70, y + 110);
+    await expect.poll(async () => {
+      const state = await scene();
+      const shape = state.shapes.find((s: any) => state.selected.includes(s.id));
+      return shape?.type === 'cad-path' && shape.props.closed && Math.abs(shape.rotation) > .1;
+    }).toBe(true);
+    await expect(palette).toBeVisible();
+    await palette.getByRole('button', { name: 'Close' }).click();
+    await expect(palette).toHaveCount(0);
+  });
+
   test(`${mode} exposes outline and fill on the rail and navigates the Zoom submenu one level at a time`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}`);
@@ -64,3 +95,23 @@ for (const mode of ['idea', 'order']) {
   });
 }
 
+
+test('tool names persist across canvases and automatically make room on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto('/drawing-workspace.html?mode=idea');
+  const toggle = page.getByTestId('drawing-tool-names');
+  const name = page.getByTestId('drawing-tool-rectangle').locator('.drawing-rail-tool-name');
+  await toggle.click();
+  await expect(name).toBeVisible();
+  await page.getByTestId('drawing-tools-rectangle').click();
+  await expect(page.getByTestId('drawing-flyout-cad-rectangle-three')).toBeVisible();
+  await page.goto('/drawing-workspace.html?mode=order');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(name).toBeVisible();
+  await page.getByLabel('Workspace width').selectOption({ label: '390 px' });
+  await expect(name).toBeHidden();
+  await page.getByLabel('Workspace width').selectOption({ label: 'Full width' });
+  await expect(name).toBeVisible();
+  await toggle.click();
+  await expect(name).toBeHidden();
+});

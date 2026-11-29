@@ -2,13 +2,15 @@ import { registerCanvasDraft } from './canvas-document';
 import { StateNode, createShapeId, DefaultColorStyle, type TLEventHandlers, type TLShapeId } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { clearCadSnap, snapCadPoint } from './cad-snap';
-import { cadConstruction, threePointGeometry } from './cad-construction';
+import { cadConstruction, threePointBoxGeometry, threePointGeometry, type ThreePointKind } from './cad-construction';
 import { tryNewCadOutlineMeta } from './drawing-outline-defaults';
 
 class CadThreePointTool extends StateNode {
-  protected kind: 'arc' | 'circle' = 'arc';
+  protected kind: ThreePointKind = 'arc';
   private points: CadPoint[] = [];
   private shapeId: TLShapeId | null = null;
+  private baselineDrag: { pointerId: number; origin: CadPoint } | null = null;
+  private pageId: string | null = null;
   private mark: string | null = null;
   private clearDraft: () => void = () => {};
   override onEnter = () => {
@@ -21,9 +23,15 @@ class CadThreePointTool extends StateNode {
   private publish(pointer: CadPoint | null, valid: boolean) {
     cadConstruction(this.editor).set({ kind: this.kind, points: [...this.points], pointer, valid });
   }
+  private available() {
+    return !this.editor.getInstanceState().isReadonly && (!this.pageId || this.editor.getCurrentPageId() === this.pageId);
+  }
   private pointer() { return snapCadPoint(this.editor, this.editor.inputs.currentPagePoint, this.shapeId); }
   private preview(point: CadPoint) {
-    const geometry = this.points.length === 2 ? threePointGeometry(this.kind, this.points[0], this.points[1], point) : null;
+    const [a, b] = this.points;
+    const geometry = !b ? null : this.kind === 'ellipse' || this.kind === 'rectangle'
+      ? threePointBoxGeometry(this.kind, a, b, point)
+      : threePointGeometry(this.kind, a, b, point);
     if (geometry && this.shapeId) {
       if (this.editor.getShape(this.shapeId)) this.editor.updateShape({ id: this.shapeId, ...geometry });
       else {
@@ -37,19 +45,36 @@ class CadThreePointTool extends StateNode {
   }
   override onPointerDown: TLEventHandlers['onPointerDown'] = info => {
     if (info.button !== 0) return;
-    if (this.editor.getInstanceState().isReadonly) { this.cancel(); return; }
+    if (!this.available()) { this.cancel(); return; }
     const point = this.pointer(); if (!validCadPoint(point)) return;
     if (this.points.length === 2) { if (this.preview(point)) this.finish(); return; }
     if (this.points.some(p => Math.hypot(p.x - point.x, p.y - point.y) < 1e-6)) return;
     if (!this.shapeId) {
       if (this.editor.getCurrentPageShapeIds().size >= this.editor.options.maxShapesPerPage) return;
+      this.pageId = this.editor.getCurrentPageId();
+      if (this.kind === 'ellipse' || this.kind === 'rectangle') {
+        const { x, y } = this.editor.inputs.currentPagePoint;
+        this.baselineDrag = { pointerId: info.pointerId, origin: { x, y } };
+      }
       this.shapeId = createShapeId(); this.mark = `cad-three-point-${this.shapeId}`; this.editor.mark(this.mark);
     }
     this.points.push(point); this.publish(point, false);
   };
-  override onPointerMove = () => { if (this.editor.getInstanceState().isReadonly) this.cancel(); else this.preview(this.pointer()); };
+  override onPointerUp: TLEventHandlers['onPointerUp'] = info => {
+    const drag = this.baselineDrag;
+    if (!drag || info.pointerId !== drag.pointerId || this.points.length !== 1) return;
+    this.baselineDrag = null;
+    if (!this.available()) { this.cancel(); return; }
+    const raw = this.editor.inputs.currentPagePoint;
+    if (Math.hypot(raw.x - drag.origin.x, raw.y - drag.origin.y) * this.editor.getZoomLevel() < 4) return;
+    const point = this.pointer(), start = this.points[0];
+    if (validCadPoint(point) && Math.hypot(point.x - start.x, point.y - start.y) >= 1e-6) {
+      this.points.push(point); this.publish(point, false);
+    }
+  };
+  override onPointerMove = () => { if (!this.available()) this.cancel(); else this.preview(this.pointer()); };
   override onKeyDown: TLEventHandlers['onKeyDown'] = info => {
-    if (this.editor.getInstanceState().isReadonly) { this.cancel(); return; }
+    if (!this.available()) { this.cancel(); return; }
     if (info.key === 'Escape') this.cancel();
     else if (info.key === 'Enter' && this.preview(this.pointer())) this.finish();
     else if (info.key === 'Backspace') { if (!this.points.length) this.cancel(); else { this.points.pop(); this.preview(this.pointer()); } }
@@ -60,6 +85,7 @@ class CadThreePointTool extends StateNode {
   override onExit = () => this.cancel(false);
   private finish() {
     this.clearDraft();
+    this.baselineDrag = null; this.pageId = null;
     clearCadSnap(this.editor);
     const id = this.shapeId, mark = this.mark;
     this.shapeId = null; this.mark = null; this.points = []; cadConstruction(this.editor).set(null);
@@ -67,6 +93,7 @@ class CadThreePointTool extends StateNode {
   }
   private cancel(select = true) {
     this.clearDraft();
+    this.baselineDrag = null; this.pageId = null;
     clearCadSnap(this.editor);
     const mark = this.mark; this.mark = null; this.shapeId = null; this.points = []; cadConstruction(this.editor).set(null);
     if (mark) this.editor.bailToMark(mark); if (select) this.editor.setCurrentTool('select');
@@ -74,3 +101,5 @@ class CadThreePointTool extends StateNode {
 }
 export class CadArcThreePointTool extends CadThreePointTool { static override id = 'cad-arc-three'; }
 export class CadCircleThreePointTool extends CadThreePointTool { static override id = 'cad-circle-three'; protected override kind = 'circle' as const; }
+export class CadRectangleThreePointTool extends CadThreePointTool { static override id = 'cad-rectangle-three'; protected override kind = 'rectangle' as const; }
+export class CadEllipseThreePointTool extends CadThreePointTool { static override id = 'cad-ellipse-three'; protected override kind = 'ellipse' as const; }
