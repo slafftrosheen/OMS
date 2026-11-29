@@ -97,6 +97,18 @@ export function DrawingToolbox(props: Props) {
   const [showNames, setShowNames] = useState(() => {
     try { return localStorage.getItem('oms-draw-tool-names') === 'on'; } catch { return false; }
   });
+  const [doubleColumn, setDoubleColumn] = useState(() => {
+    try { return localStorage.getItem('oms-draw-tool-columns') === '2'; } catch { return false; }
+  });
+  function changeLayout(names: boolean, double: boolean) {
+    props.close();
+    setShowNames(names);
+    setDoubleColumn(double);
+    try {
+      localStorage.setItem('oms-draw-tool-names', names ? 'on' : 'off');
+      localStorage.setItem('oms-draw-tool-columns', double ? '2' : '1');
+    } catch { /* Keep this workspace usable with private storage. */ }
+  }
   const popupId = useId();
   const popup = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
@@ -143,16 +155,12 @@ export function DrawingToolbox(props: Props) {
   }
   return <>
     <button type="button" className="drawing-toolbox-layout" aria-label={props.namesLabel} title={props.namesLabel}
-      data-testid="drawing-tool-names" aria-pressed={showNames} onClick={() => {
-        props.close();
-        setShowNames(!showNames);
-        try { localStorage.setItem('oms-draw-tool-names', showNames ? 'off' : 'on'); } catch { /* Session only. */ }
-      }}>
+      data-testid="drawing-tool-names" aria-pressed={showNames} onClick={() => changeLayout(!showNames, doubleColumn)}>
       <svg viewBox="0 0 18 16" width="16" height="16" fill="none" stroke="currentColor" aria-hidden="true">
         <path d="M1.5 2h15v12h-15zM6 2v12M8 6h6M8 10h6"/>
       </svg><span>{props.name}</span>
     </button>
-    <div role="toolbar" aria-label={props.name} aria-orientation="vertical" className="drawing-tools drawing-corel-tools" ref={rail}
+    <div role="toolbar" aria-label={props.name} aria-orientation="vertical" className="drawing-tools drawing-corel-tools" data-columns={!showNames && doubleColumn ? 2 : 1} ref={rail}
       onKeyDown={event => {
         if (event.ctrlKey || event.metaKey || event.altKey && event.key !== 'ArrowDown') return;
         if (event.key === 'Tab' && props.openId) props.close();
@@ -210,6 +218,14 @@ export function DrawingToolbox(props: Props) {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finishCustomize(); }
       }}>
       <header><strong>{ui.customizeTools}</strong><button type="button" aria-label={props.closeLabel} onClick={finishCustomize}><DrawingIcon name="close" size={14}/></button></header>
+      <label className="drawing-customize-layout"><span>{ui.toolboxLayout}</span>
+        <select value={showNames ? 'names' : doubleColumn ? 'two' : 'one'} onChange={event => {
+          const mode = event.target.value;
+          changeLayout(mode === 'names', mode === 'names' ? doubleColumn : mode === 'two');
+        }}>
+          <option value="one">{ui.oneColumn}</option><option value="two">{ui.twoColumns}</option><option value="names">{props.namesLabel}</option>
+        </select>
+      </label>
       <div className="drawing-customize-options">{drawingToolbox.map(section => <fieldset key={section.id}><legend>{props.sectionLabel(section.id)}</legend>
         {section.groups.map(group => <label key={group.id}><input type="checkbox" disabled={group.id === 'select'}
           checked={!hidden.has(group.id)} onChange={event => {

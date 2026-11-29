@@ -20,7 +20,8 @@ import { applyCadPlan, cadRevision, type CadPlan } from './cad-plans';
 import { getCadCurveSelection, updateCadCurveNode, splitCadCurveSegment, deleteCadCurveNode, setCadCurveClosed, convertSelectionToCurves, getCadCurveConversionIssue, reverseCadContour, setCadContourStart, breakCadCurveAtNode, setCadSegmentKind, setCadStraightSegment } from './cad-editing';
 import { getSelectedCadNode, selectCadNode, setCadNodeEditing } from './cad-node-selection';
 import { prepareCadJoin, type CadJoinOptions, type CadJoinPlan } from './cad-join';
-import { prepareCadKnife, type CadKnifePlan } from './cad-knife';
+import { drawnKnifeReview } from './CadKnifeTool';
+import { isKnifeTarget, prepareCadKnife, type CadKnifePlan } from './cad-knife';
 import { applyCadCompound } from './cad-compound';
 import { isShapingDifference, isShapingOperation, prepareCadShaping, shapingOperations, type CadShapingOptions, type ShapingOperation } from './cad-shaping';
 import { decodeDxfAsync, dxfContainsText } from './cad-dxf-decode';
@@ -483,6 +484,8 @@ function KnifeCurves({ settings, revision, disabled, focus, sequence }: SharedPr
   const editor = useEditor(); const { label } = useCadAdvancedText();
   const section = useRef<HTMLDetailsElement>(null); useFocusSection(section, focus, sequence);
   const selected = useValue('knife selection', () => editor.getSelectedShapeIds().map(id => editor.getShape(id)), [editor]);
+  const drawn = useValue('Drawn blade preview', () => drawnKnifeReview(editor).get(), [editor]);
+  const showingDrawn = !!drawn && selected.length === 1 && drawn.target === selected[0]?.id;
   const [swap, setSwap] = useState(false);
   const [remove, setRemove] = useState(true);
   const [review, setReview] = useState<Review<CadKnifePlan> | null>(null);
@@ -490,9 +493,16 @@ function KnifeCurves({ settings, revision, disabled, focus, sequence }: SharedPr
   const inputKey = JSON.stringify([swap, remove, settings]);
   const target = selected[swap ? 1 : 0], blade = selected[swap ? 0 : 1];
   const ready = selected.length === 2 && !!target && !!blade && !disabled && !!settings;
+  const activeReview = showingDrawn && drawn.plan ? { plan: drawn.plan, inputKey } : ready ? review : null;
   return <details ref={section} className="drawing-cad-section" data-testid="drawing-cad-knife">
     <summary>{label('knife')}</summary>
-    <p className="drawing-help">{label('knifeHelp')}</p>
+    {selected.length === 1 && isKnifeTarget(selected[0]) && <button type="button" disabled={disabled || !settings} data-testid="drawing-knife-draw"
+      onClick={() => {
+        if (!settings || !canChange(editor)) return;
+        setMessage(''); setReview(null); setCadNodeEditing(editor, false);
+        editor.complete(); editor.setCurrentTool('cad-knife'); editor.focus();
+      }}>{label('knifeDraw')}</button>}
+    <p className="drawing-help">{label(selected.length === 1 ? 'knifeDrawHint' : 'knifeHelp')}</p>
     <form onSubmit={event => {
       event.preventDefault();
       if (!ready || !settings || !canChange(editor)) return;
@@ -514,13 +524,15 @@ function KnifeCurves({ settings, revision, disabled, focus, sequence }: SharedPr
         <button type="submit" data-testid="drawing-cad-knife-preview">{label('preview')}</button>
       </fieldset>
     </form>
-    {review && <PlanReview review={review} inputKey={inputKey} revision={revision} disabled={!ready} markers={review.plan.cutPoints}
-      onApplied={success => { setMessage(success ? 'applied' : 'failed'); if (success) setReview(null); }}>
+    {activeReview && <PlanReview review={activeReview} inputKey={inputKey} revision={revision} disabled={showingDrawn ? disabled || !settings : !ready} markers={activeReview.plan.cutPoints}
+      onApplied={success => { setMessage(success ? 'applied' : 'failed'); if (success) { setReview(null); drawnKnifeReview(editor).set(null); } }}>
       <dl className="drawing-cad-values">
-        <dt>{label('knifeObjects')}</dt><dd>{review.plan.shapes?.length}</dd>
-        <dt>{label('knifeCrossings')}</dt><dd>{review.plan.cutPoints.length}</dd>
+        <dt>{label('knifeObjects')}</dt><dd>{activeReview.plan.shapes?.length}</dd>
+        <dt>{label('knifeCrossings')}</dt><dd>{activeReview.plan.cutPoints.length}</dd>
       </dl>
     </PlanReview>}
+    {showingDrawn && <button type="button" onClick={() => { drawnKnifeReview(editor).set(null); setMessage(''); }}>{label('knifeDiscard')}</button>}
+    {showingDrawn && drawn.error && <Message value={knifeErrors[drawn.error] ?? errorLabel({ code: drawn.error })} error />}
     <Message value={message} error={message !== '' && message !== 'applied'} />
   </details>;
 }

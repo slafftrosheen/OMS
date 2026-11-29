@@ -77,10 +77,13 @@ export const drawingCommands = {
   snapGuides: { icon: 'guides', check: true },
   snapPage: { icon: 'fit-page', check: true },
   snapOptions: { icon: 'snap', readOnly: true, testId: 'drawing-menu-snap-options' },
+  wireframe: { icon: 'wireframe', check: true, readOnly: true, testId: 'drawing-menu-wireframe' },
   surface: { icon: 'surface', check: true, readOnly: true, testId: 'drawing-menu-surface' },
   penSettings: { icon: 'pen', readOnly: true, testId: 'drawing-menu-pen' },
   // Layout
   pageSetup: { icon: 'page-setup', readOnly: true },
+  insertPageBefore: { icon: 'page-setup' }, insertPageAfter: { icon: 'page-setup' }, renamePage: { icon: 'text' },
+  movePageEarlier: { icon: 'select-previous' }, movePageLater: { icon: 'select-next' },
   previousPage: { icon: 'select-previous', keys: 'PageUp', readOnly: true },
   nextPage: { icon: 'select-next', keys: 'PageDown', readOnly: true },
   document: { icon: 'document', readOnly: true },
@@ -170,7 +173,7 @@ export const drawingCommands = {
 } as const satisfies Record<string, DrawingCommandSpec>;
 
 export type DrawingCommandId = keyof typeof drawingCommands;
-export const drawingSubmenuIds = ['zoomViews', 'selection', 'importFormats', 'appearance', 'order', 'transformations', 'alignDistribute', 'shapingTools', 'nodeTools', 'shapeProperties', 'snapTo', 'options', 'dockers'] as const;
+export const drawingSubmenuIds = ['pages', 'zoomViews', 'selection', 'importFormats', 'appearance', 'order', 'transformations', 'alignDistribute', 'shapingTools', 'nodeTools', 'shapeProperties', 'snapTo', 'options', 'dockers'] as const;
 export type DrawingSubmenuId = typeof drawingSubmenuIds[number];
 
 export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId; items: readonly DrawingMenuEntry[] } | { embed: 'toolDirectory' };
@@ -178,8 +181,8 @@ export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId;
 export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly DrawingMenuEntry[] }> = [
   { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'publishPdf', '-', 'files', 'preflight'] },
   { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectNext', 'selectPrevious', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
-  { id: 'view', items: [{ sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
-  { id: 'layout', items: ['pageSetup', 'document', 'previousPage', 'nextPage', '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
+  { id: 'view', items: ['wireframe', '-', { sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
+  { id: 'layout', items: ['pageSetup', 'document', { sub: 'pages', items: ['insertPageBefore', 'insertPageAfter', 'renamePage', '-', 'movePageEarlier', 'movePageLater', '-', 'previousPage', 'nextPage'] }, '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
   { id: 'object', items: [
     'group', 'ungroup', 'combine', 'breakApart', 'lock', 'productionLayers', '-',
     { sub: 'order', items: ['front', 'back', 'frontLayer', 'backLayer', 'forward', 'backward', '-', 'reverseOrder', 'relativeOrder'] },
@@ -212,7 +215,7 @@ export const drawingToolIds = [
   'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'draw', 'highlight',
   'rectangle', 'cad-rectangle-three', 'ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
   'pentagon', 'star', 'triangle', 'diamond',
-  'text', 'cad-guide-two', 'cad-dimension', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
+  'text', 'cad-guide-two', 'cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
   'fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping',
   'eyedropper', 'paint', 'gradient-fill', 'outline', 'outline-color', 'outline-object', 'node-arrange', 'node-reduce', 'corners', 'clipart',
 ] as const;
@@ -227,7 +230,7 @@ export const drawingToolTargets = {
   select: { kind: 'editor', tool: 'select' },
   'free-transform': { kind: 'command', command: 'skew' },
   nodes: { kind: 'command', command: 'nodes' },
-  knife: { kind: 'command', command: 'knife' },
+  knife: { kind: 'editor', tool: 'cad-knife' },
   eraser: { kind: 'editor', tool: 'eraser' },
   hand: { kind: 'editor', tool: 'hand' },
   zoom: { kind: 'editor', tool: 'zoom' },
@@ -251,6 +254,8 @@ export const drawingToolTargets = {
   diamond: { kind: 'geometry', shape: 'diamond', calibratedTool: 'cad-diamond' },
   text: { kind: 'editor', tool: 'text', panel: 'text' },
   'cad-dimension': { kind: 'editor', tool: 'cad-dimension', panel: 'measure' },
+  'cad-dimension-horizontal': { kind: 'editor', tool: 'cad-dimension-horizontal', panel: 'measure' },
+  'cad-dimension-vertical': { kind: 'editor', tool: 'cad-dimension-vertical', panel: 'measure' },
   'cad-dimension-angular': { kind: 'editor', tool: 'cad-dimension-angular', panel: 'measure' },
   'cad-measure-tools': { kind: 'command', command: 'measure' },
   arrow: { kind: 'editor', tool: 'arrow' },
@@ -278,6 +283,7 @@ export function isDrawingToolId(value: string): value is DrawingToolId {
 /** Editor-only calibrated modes share their toolbar names, active states and
  * return-to-tool behavior with the corresponding uncalibrated tool. */
 export function drawingToolAlias(editorTool: string): string {
+  if (editorTool === 'cad-knife') return 'knife';
   return Object.entries(drawingToolTargets).find(([, target]) =>
     'calibratedTool' in target && target.calibratedTool === editorTool)?.[0] ?? editorTool;
 }
@@ -299,7 +305,7 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
   ] },
   { id: 'annotateTools', groups: [
     { id: 'text', tools: ['text'] },
-    { id: 'dimension', tools: ['cad-dimension', 'cad-dimension-angular', 'cad-guide-two', 'cad-measure-tools'] },
+    { id: 'dimension', tools: ['cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-guide-two', 'cad-measure-tools'] },
     { id: 'annotations', tools: ['arrow', 'frame'] },
   ] },
   { id: 'effectTools', groups: [

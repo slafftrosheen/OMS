@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { arcContour, contourSegments, cubicAt, curveBounds, nodeAt, type CadContour } from '../../src/lib/components/canvas/cad-curves';
 import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
-import { cutCadContour, cutCadContours, prepareCadKnife } from '../../src/lib/components/canvas/cad-knife';
+import { cutCadContour, cutCadContours, prepareCadKnife, prepareDrawnKnife } from '../../src/lib/components/canvas/cad-knife';
 import { applyCadPlan } from '../../src/lib/components/canvas/cad-plans';
 import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
 import { DEFAULT_CAD_SETTINGS, type CadPoint } from '../../src/lib/components/canvas/cad-settings';
@@ -157,6 +157,28 @@ describe('CAD knife', () => {
         }
       }
     }
+  });
+
+  it('previews a page-space blade without creating a line and rejects a stale target', () => {
+    const { editor, shapes, marks } = fixture();
+    editor.createShape({ id: 'shape:panel', type: 'cad-bezier', x: 260, y: 130,
+      props: { contours: [rectangle], fillRule: 'evenodd' }, meta: { omsObjectName: 'Panel' } });
+    editor.setSelectedShapes(['shape:panel']);
+    const a = { x: 250, y: 160 }, b = { x: 375, y: 160 };
+    const reviewed = prepareDrawnKnife(editor, DEFAULT_CAD_SETTINGS, a, b);
+    assert.deepEqual(reviewed.sourceIds, ['shape:panel']);
+    assert.deepEqual(reviewed.removeIds, reviewed.sourceIds);
+    assert.deepEqual(reviewed.cutPoints.map(p => Math.round(p.x)).sort(), [260, 360]);
+    assert.equal(shapes.size, 1);
+    editor.updateShape({ id: 'shape:panel', type: 'cad-bezier', x: 267 });
+    assert.equal(applyCadPlan(editor, reviewed), false);
+    const fresh = prepareDrawnKnife(editor, DEFAULT_CAD_SETTINGS, a, b);
+    assert.ok(applyCadPlan(editor, fresh));
+    assert.equal(shapes.size, 2);
+    assert.deepEqual(editor.getSelectedShapes().map((s: any) => s.meta.omsObjectName), ['Panel (1)', 'Panel (2)']);
+    editor.bailToMark(marks[0].id);
+    assert.ok(shapes.has('shape:panel'));
+    assert.equal(shapes.size, 1);
   });
 
   it('commits two painted pieces in the original rotated group, and consumes the blade in the same undo step', () => {

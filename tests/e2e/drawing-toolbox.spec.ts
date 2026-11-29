@@ -141,3 +141,26 @@ test('quick customize hides tool families, keeps Pick and restores the toolbox a
   await expect(rectangle).toBeChecked();
   await expect(page.getByTestId('drawing-tool-rectangle')).toBeVisible();
 });
+
+test('two-column toolbox fits more tools on a laptop and remembers the layout in Order', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 650 });
+  await page.goto('/drawing-workspace.html?mode=idea');
+  const pick = page.getByTestId('drawing-tool-select');
+  const shape = page.getByTestId('drawing-tool-nodes');
+  const compactPair = async () => {
+    const [a, b] = await Promise.all([pick.boundingBox(), shape.boundingBox()]);
+    return !!a && !!b && Math.abs(a.y - b.y) < 1 && b.x >= a.x + a.width;
+  };
+  await page.getByTestId('drawing-customize-tools').click();
+  await page.getByRole('combobox', { name: 'Toolbox layout' }).selectOption('two');
+  await page.keyboard.press('Escape');
+  await expect.poll(compactPair).toBe(true);
+  await page.getByTestId('drawing-tools-rectangle').click();
+  await expect(page.getByTestId('drawing-flyout-cad-rectangle-three')).toBeVisible();
+  await page.goto('/drawing-workspace.html?mode=order');
+  await expect.poll(compactPair).toBe(true);
+  await page.getByLabel('Workspace width').selectOption({ label: '390 px' });
+  await expect.poll(compactPair).toBe(false);
+  await page.getByLabel('Workspace width').selectOption({ label: 'Full width' });
+  await expect.poll(compactPair).toBe(true);
+});

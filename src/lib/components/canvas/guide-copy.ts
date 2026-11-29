@@ -3,6 +3,8 @@ import { get } from 'svelte/store';
 import { locale } from 'svelte-i18n';
 
 export const enGuide = {
+  parallelThroughPoint: 'Parallel through point', perpendicularThroughPoint: 'Perpendicular through point',
+  parallelPointHint: 'Pick a point off the selected guideline to place a parallel.', perpendicularPointHint: 'Pick a point for the perpendicular to the selected guideline.',
   twoPointHint: 'Click two points or drag between them. Hold Shift for 15° steps.',
   selectionEdges: 'Frame selection with guides', alongPath: 'Guide along selected line', artworkEdges: 'Selection bounds and line',
   parallelCopies: 'Parallel copies', step: 'Spacing', copies: 'Number of copies', addCopies: 'Create parallel guides',
@@ -65,6 +67,8 @@ export const enGuide = {
 };
 type Copy = Record<keyof typeof enGuide, string>;
 const ru: Copy = {
+  parallelThroughPoint: 'Параллель через точку', perpendicularThroughPoint: 'Перпендикуляр через точку',
+  parallelPointHint: 'Укажите точку вне выбранной направляющей для построения параллели.', perpendicularPointHint: 'Укажите точку, через которую пройдёт перпендикуляр к выбранной направляющей.',
   twoPointHint: 'Щёлкните две точки или протяните между ними. Shift задаёт шаг 15°.',
   selectionEdges: 'Направляющие по границам выделения', alongPath: 'Направляющая вдоль выбранной прямой', artworkEdges: 'Границы выделения и прямая',
   parallelCopies: 'Параллельные копии', step: 'Шаг', copies: 'Количество копий', addCopies: 'Создать параллельные направляющие',
@@ -126,6 +130,8 @@ const ru: Copy = {
   failed: 'Не удалось сохранить изменение направляющих. Частичные изменения не сохранены.',
 };
 const lv: Copy = {
+  parallelThroughPoint: 'Paralēle caur punktu', perpendicularThroughPoint: 'Perpendikuls caur punktu',
+  parallelPointHint: 'Norādiet punktu ārpus atlasītās vadlīnijas, caur kuru vilkt paralēli.', perpendicularPointHint: 'Norādiet punktu, caur kuru vilkt perpendikulu pret atlasīto vadlīniju.',
   twoPointHint: 'Noklikšķiniet divos punktos vai velciet starp tiem. Turiet Shift, lai izmantotu 15° soli.',
   selectionEdges: 'Vadlīnijas gar atlases robežām', alongPath: 'Vadlīnija gar atlasīto taisni', artworkEdges: 'Atlases robežas un taisne',
   parallelCopies: 'Paralēlās kopijas', step: 'Solis', copies: 'Kopiju skaits', addCopies: 'Izveidot paralēlas vadlīnijas',

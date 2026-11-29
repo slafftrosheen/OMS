@@ -128,6 +128,63 @@ describe('equal and exact distribution',()=>{
  });
 });
 
+describe('spacing along an angled axis', () => {
+ const angle = -30, dx = Math.sqrt(3) / 2, dy = .5;
+ // The ellipse's projected half-width uses its radii, not the bounding box corners.
+ const project = (f: ReturnType<typeof fixture>, id: string) => {
+  const box = bounds(f, id), center = box.center.x * dx + box.center.y * dy;
+  const radius = Math.hypot(box.w * dx / 2, box.h * dy / 2);
+  return { center, start: center - radius, end: center + radius, across: box.center.y * dx - box.center.x * dy };
+ };
+ for (const mode of ['centers', 'gaps', 'exact'] as const) it(`distributes unequal ellipse projections by ${mode} without changing their cross-axis positions`, () => {
+  const f = setup(), before = ['a', 'b', 'c'].map(id => project(f, id));
+  const originals = [...f.shapes.values()].map(shape => structuredClone(shape));
+  const layout = apply(f, mode === 'exact' ? { kind: 'space', gap: 12.5, anchor: 'shape:b' as TLShapeId, axis: { angle } }
+   : { kind: 'distribute', mode, axis: { angle } });
+  const after = ['a', 'b', 'c'].map(id => project(f, id));
+  after.forEach((range, i) => near(range.across, before[i].across));
+  if (mode === 'centers') near(after[2].center - after[1].center, after[1].center - after[0].center);
+  else {
+   near(after[1].start - after[0].end, layout.gap!);
+   near(after[2].start - after[1].end, layout.gap!);
+  }
+  if (mode === 'exact') { near(layout.gap!, 12.5); near(after[1].center, before[1].center); }
+  else { near(after[0].center, before[0].center); near(after[2].center, before[2].center); }
+  f.editor.bailToMark(f.marks[0].id);
+  assert.deepEqual([...f.shapes.values()], originals);
+ });
+ it('spaces from the interior extremum of a cubic projected onto a diagonal', () => {
+  const f = fixture();
+  const a = nodeAt({x:0,y:0}), b = nodeAt({x:60,y:60});
+  a.outX=80; a.outY=-80; b.inX=80; b.inY=-80;
+  f.editor.createShape({id:'shape:curve',type:'cad-bezier',props:{contours:[{closed:false,nodes:[a,b]}]}});
+  f.editor.createShape({id:'shape:line',type:'cad-path',x:400,props:{points:[{x:0,y:0},{x:10,y:10}],closed:false}});
+  f.editor.setSelectedShapes(['shape:curve','shape:line']);
+  apply(f,{kind:'space',axis:{angle:45},anchor:'start',gap:10});
+  const line=f.editor.getShape('shape:line');
+  // In projection, both endpoints are zero and both controls are 160/sqrt(2).
+  near((line.x-line.y)*Math.SQRT1_2,120*Math.SQRT1_2+10);
+  near(line.x+line.y,400);
+ });
+ it('supports reversed travel and moves a group as one artwork item', () => {
+  const f = setup(); f.editor.createShape({id:'shape:g',type:'group',x:0,y:0});
+  for (const id of ['a','b']) f.editor.updateShape({id:`shape:${id}`,parentId:'shape:g'});
+  f.editor.setSelectedShapes(['shape:g','shape:a','shape:c']);
+  const c = structuredClone(f.editor.getShape('shape:c')), children = ['a','b'].map(id => structuredClone(f.editor.getShape(`shape:${id}`)));
+  apply(f, {kind:'space', axis:{angle:angle + 180}, gap:10, anchor:'start'});
+  near(project(f,'c').start - Math.max(project(f,'a').end,project(f,'b').end), 10);
+  assert.deepEqual(f.editor.getShape('shape:c'),c);
+  for (const child of children) assert.deepEqual(f.editor.getShape(child.id),child);
+ });
+ it('rejects invalid angles and geometry without a measurable projected edge', () => {
+  const f = setup();
+  for (const angle of [NaN, Infinity, 36001]) assert.throws(()=>prepareArrangePlan(f.editor,{kind:'space',axis:{angle},gap:1,anchor:'start'}),code('arrangeAngle'));
+  f.editor.updateShape({id:'shape:a',type:'draw'});
+  assert.throws(()=>prepareArrangePlan(f.editor,{kind:'distribute',axis:{angle},mode:'gaps'}),code('arrangeGuideGeometry'));
+  assert.equal(f.marks.length,0);
+ });
+});
+
 describe('arrangement validation and atomic application',()=>{
  it('accepts the displayed spacing maximum across units and rejects values above it',()=>{
   for(const unit of ['mm','cm','m','in'] as const)for(const scale of [.001,.1,1,10,10000]){

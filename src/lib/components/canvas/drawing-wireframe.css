@@ -1,0 +1,31 @@
+/* Paint only live shape geometry. Export paths, SVG definitions, interaction
+   overlays and HTML labels keep their own styling. tldraw scales the HTML
+   layer with the camera, so an SVG non-scaling stroke alone is insufficient. */
+.drawing-workspace[data-drawing-wireframe="true"] .tl-shapes [data-oms-artwork="outline"],
+.drawing-workspace[data-drawing-wireframe="true"] .tl-shapes .tl-shape:is(
+  [data-shape-type="geo"], [data-shape-type="line"], [data-shape-type="arrow"],
+  [data-shape-type="draw"], [data-shape-type="highlight"]
+) > .tl-svg-container :is(path, line):not(defs *, .tl-arrow-hint) {
+  fill: none;
+  stroke: var(--rf-cv-ink, #1c1d20);
+  /* Live CAD paths carry their physical width inline. */
+  stroke-width: calc(1px * var(--tl-scale, 1)) !important;
+  stroke-opacity: 1;
+  stroke-dasharray: none;
+}
+
+/* A fill-only artwork still has an exact outline path. Suppress just the
+   paint, keeping clipping geometry and embedded bitmap images intact. */
+.drawing-workspace[data-drawing-wireframe="true"] .tl-shapes [data-oms-artwork="fill"],
+.drawing-workspace[data-drawing-wireframe="true"] .tl-shapes .tl-shape:is(
+  [data-shape-type="geo"], [data-shape-type="draw"], [data-shape-type="arrow"]
+) > .tl-svg-container path[fill]:not([fill="none"], [stroke], [stroke-linecap], defs *) {
+  fill: none;
+  stroke: none;
+}
+
+/* Highlight uses its own translucent path in addition to shape/layer opacity. */
+.drawing-workspace[data-drawing-wireframe="true"] .tl-shapes .tl-shape[data-shape-type="highlight"]
+  > .tl-svg-container > path {
+  opacity: 1;
+}

@@ -359,6 +359,39 @@ describe('physical drawing pages', () => {
     assert.equal(saveDrawingPage(editor, 'Protected', null), false);
   }));
 
+  it('inserts and reorders blank sheets without copying artwork, then renames without altering page setup', async () => harness(async h => {
+    const { addNumberedDrawingPage, moveDrawingPage, renameDrawingPage, switchDrawingPage } =
+      await import('../../src/lib/components/canvas/drawing-pages');
+    const editor = h.editor, first = editor.getCurrentPageId(), artwork = h.create();
+    const originalName = editor.getCurrentPage().name;
+    editor.updatePage({ id: first, meta: { sourceOnly: 'existing production metadata' } });
+    assert.equal(addNumberedDrawingPage(editor, 'Sheet', 'before'), true);
+    const second = editor.getCurrentPageId();
+    assert.equal(editor.getCurrentPage().meta.sourceOnly, undefined);
+    assert.equal(editor.getCurrentPageShapeIds().size, 0);
+    const order = () => editor.getPages().map((page: any) => page.id);
+    assert.deepEqual(order(), [second, first]);
+    assert.equal(moveDrawingPage(editor, 'earlier'), false);
+    assert.equal(addNumberedDrawingPage(editor, 'Sheet', 'after'), true);
+    const third = editor.getCurrentPageId();
+    assert.deepEqual(order(), [second, third, first]);
+    assert.equal(moveDrawingPage(editor, 'later'), true);
+    assert.deepEqual(order(), [second, first, third]);
+    editor.undo(); assert.deepEqual(order(), [second, third, first]);
+    editor.redo(); assert.deepEqual(order(), [second, first, third]);
+    assert.equal(moveDrawingPage(editor, 'later'), false);
+    assert.equal(switchDrawingPage(editor, first), true);
+    assert.equal(renameDrawingPage(editor, first, 'stale', 'Wrong'), false);
+    assert.equal(renameDrawingPage(editor, first, originalName, '  Front  '), true);
+    assert.equal(editor.getCurrentPage().name, 'Front');
+    assert.deepEqual(editor.getCurrentPage().meta, { sourceOnly: 'existing production metadata' });
+    assert.deepEqual([...editor.getCurrentPageShapeIds()], [artwork.id]);
+    editor.undo(); assert.equal(editor.getCurrentPage().name, originalName);
+    editor.updateInstanceState({ isReadonly: true });
+    assert.equal(renameDrawingPage(editor, first, originalName, 'Read only'), false);
+    assert.equal(moveDrawingPage(editor, 'earlier'), false);
+  }));
+
   it('exports SVG and PNG to the active sheet and trims objects at the sheet edge', async () => harness(async h => nativeRasterApis(h, async () => {
     const { addDrawingPage, saveDrawingPage } = await import('../../src/lib/components/canvas/drawing-pages');
     const { exportDrawingArtwork } = await import('../../src/lib/components/canvas/drawing-artwork-export');

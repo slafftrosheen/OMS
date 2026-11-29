@@ -100,6 +100,8 @@ describe('Order canvas physical scale rendering', () => {
         await act(async () => root.render(<ScaledCanvasForm shape={current} editor={editor}><div>Form contents</div></ScaledCanvasForm>));
         assert.equal(observers.size, 1);
         const observer = [...observers][0];
+        let measuredWidth = width;
+        Object.defineProperty(observer.element, 'offsetWidth', { configurable: true, get: () => measuredWidth });
         Object.defineProperty(observer.element, 'offsetHeight', { configurable: true, get: () => measuredHeight });
         await resize();
         assert.ok(Math.abs(current.props.h - 913 * scale) < 1e-8, `${type} at 1:${calibration}`);
@@ -107,7 +109,9 @@ describe('Order canvas physical scale rendering', () => {
         assert.equal(writes, 1);
         measuredHeight = 913.1; await resize();
         assert.equal(writes, 1, 'one natural pixel is the observer tolerance');
-        measuredHeight = 0; await resize();
+        measuredWidth = 0; measuredHeight = 0; await resize();
+        assert.equal(writes, 1, 'culling an offscreen form preserves its document geometry');
+        measuredWidth = width; await resize();
         assert.ok(Math.abs(current.props.h - 80 * scale) < 1e-8, 'minimum also scales with the layout');
         const before = current.props.h;
         readonly = true; measuredHeight = 1200; await resize();

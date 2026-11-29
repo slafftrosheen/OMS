@@ -1,13 +1,21 @@
 import { atom, StateNode, type Editor, type TLEventHandlers, type TLPageId } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { clearCadSnap, snapCadPoint } from './cad-snap';
-import { applyDrawingGuideChange, DrawingGuideError, drawingGuidesRevision, prepareDrawingGuideChange, type DrawingGuideGeometry } from './drawing-guides';
+import { applyDrawingGuideChange, DrawingGuideError, drawingGuidesRevision, MAX_DRAWING_GUIDES, prepareDrawingGuideChange, readDrawingGuides, selectedDrawingGuide, type DrawingGuide, type DrawingGuideGeometry } from './drawing-guides';
 import { drawingGuideNotice } from './drawing-guide-drag';
+import { guideThroughPoint, type GuideRelation } from './drawing-guide-construction';
+
+export interface GuideReferenceRequest {
+  guideId: string;
+  relation: GuideRelation;
+  revision: string;
+}
 
 interface GuideDraft {
   page: TLPageId;
   revision: string;
-  first: CadPoint;
+  first: CadPoint | null;
+  reference?: { guide: DrawingGuide; relation: GuideRelation };
   geometry: DrawingGuideGeometry | null;
 }
 
@@ -30,16 +38,27 @@ function through(first: CadPoint, end: CadPoint, constrained: boolean): DrawingG
   return { axis: 'angle', pivot: first, angle: (angle + 360) % 360 };
 }
 
-/** Both clicks snap independently. No page metadata is written before release. */
+/** Construction stays in transient editor state until the placement is released. */
 export class CadGuideTool extends StateNode {
   static override id = 'cad-guide-two';
   private press: { id: number; start: CadPoint; second: boolean } | null = null;
 
-  override onEnter = () => {
+  override onEnter = (info?: { guideReference?: GuideReferenceRequest }) => {
     drawingGuideNotice(this.editor).set(null);
     this.editor.setCursor({ type: 'cross', rotation: 0 });
+    const request = info?.guideReference;
+    if (!request) return;
+    const guides = readDrawingGuides(this.editor);
+    const guide = guides.guides.find(item => item.id === request.guideId);
+    if (!guide || selectedDrawingGuide(this.editor).get() !== guide.id || this.editor.getInstanceState().isReadonly ||
+        guides.locked || guides.guides.length >= MAX_DRAWING_GUIDES || request.revision !== drawingGuidesRevision(this.editor)) {
+      this.cancel();
+      return;
+    }
+    twoPointGuideDraft(this.editor).set({ page: this.editor.getCurrentPageId(), revision: request.revision,
+      reference: { guide, relation: request.relation }, first: null, geometry: null });
   };
-  private target(anchor?: CadPoint) {
+  private target(anchor?: CadPoint | null) {
     const raw = this.editor.inputs.currentPagePoint;
     if (anchor && this.editor.inputs.shiftKey) {
       clearCadSnap(this.editor);
@@ -48,7 +67,15 @@ export class CadGuideTool extends StateNode {
     return snapCadPoint(this.editor, raw, null, anchor);
   }
   private fresh(draft: GuideDraft) {
-    return draft.page === this.editor.getCurrentPageId() && draft.revision === drawingGuidesRevision(this.editor);
+    return draft.page === this.editor.getCurrentPageId() && draft.revision === drawingGuidesRevision(this.editor) &&
+      (!draft.reference || selectedDrawingGuide(this.editor).get() === draft.reference.guide.id);
+  }
+  private preview(draft: GuideDraft): GuideDraft {
+    const { reference, first } = draft;
+    const end = this.target(reference ? undefined : first);
+    if (!validCadPoint(end)) return { ...draft, geometry: null };
+    if (reference) return { ...draft, first: end, geometry: guideThroughPoint(reference.guide, reference.relation, end) };
+    return { ...draft, geometry: first && through(first, end, this.editor.inputs.shiftKey) };
   }
   override onPointerDown: TLEventHandlers['onPointerDown'] = info => {
     if (info.button !== 0 || this.press) return;
@@ -56,6 +83,7 @@ export class CadGuideTool extends StateNode {
     const state = twoPointGuideDraft(this.editor), draft = state.get();
     if (draft && !this.fresh(draft)) { this.cancel(); return; }
     const raw = this.editor.inputs.currentPagePoint;
+    if (draft?.reference) state.set(this.preview(draft));
     if (!draft) {
       const first = this.target();
       if (!validCadPoint(first)) return;
@@ -70,8 +98,8 @@ export class CadGuideTool extends StateNode {
   private updatePreview() {
     const state = twoPointGuideDraft(this.editor), draft = state.get();
     if (this.editor.getInstanceState().isReadonly || (draft && !this.fresh(draft))) { this.cancel(); return; }
-    const end = this.target(draft?.first);
-    if (draft) state.set({ ...draft, geometry: validCadPoint(end) ? through(draft.first, end, this.editor.inputs.shiftKey) : null });
+    if (draft) state.set(this.preview(draft));
+    else this.target();
   }
   override onPointerUp: TLEventHandlers['onPointerUp'] = info => {
     const press = this.press, draft = twoPointGuideDraft(this.editor).get();
@@ -80,8 +108,7 @@ export class CadGuideTool extends StateNode {
     if (!this.fresh(draft) || this.editor.getInstanceState().isReadonly) { this.cancel(); return; }
     const raw = this.editor.inputs.currentPagePoint;
     if (!press.second && Math.hypot(raw.x - press.start.x, raw.y - press.start.y) * this.editor.getZoomLevel() < 4) return;
-    const end = this.target(draft.first);
-    const geometry = validCadPoint(end) && through(draft.first, end, this.editor.inputs.shiftKey);
+    const { geometry } = this.preview(draft);
     if (!geometry) return;
     try {
       const plan = prepareDrawingGuideChange(this.editor, { kind: 'add', ...geometry }, draft.revision);

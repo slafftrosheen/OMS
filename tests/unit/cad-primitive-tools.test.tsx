@@ -83,6 +83,60 @@ describe('native CAD construction gesture boundaries', () => {
       await change(() => editor.redo()); assert.deepEqual(snapshot(), after);
     }));
 
+  it('places an exact perpendicular to a locked angled reference at a snapped object node and undoes once', async () =>
+    harness(async ({ editor, change, pointer, snapshot }) => {
+      const { drawingGuidesRevision, selectDrawingGuide } = await import('../../src/lib/components/canvas/drawing-guides');
+      const id = 'guide:reference';
+      const source = { id, locked: true, visible: true, axis: 'angle', pivot: { x: 30, y: 0 }, angle: 315 };
+      await change(() => {
+        editor.user.updateUserPreferences({ isSnapMode: true });
+        editor.createShape({ id: 'shape:target', type: 'cad-path', x: 100, y: 200, props: { points: [{ x: 0, y: 0 }, { x: 30, y: 90 }], closed: false } });
+        const page = editor.getCurrentPage();
+        editor.updatePage({ id: page.id, meta: { ...page.meta, omsGuides: { version: 1, visible: true, locked: false, guides: [source] } } });
+        selectDrawingGuide(editor, id);
+        editor.setCurrentTool('cad-guide-two', { guideReference: { guideId: id, relation: 'perpendicular', revision: drawingGuidesRevision(editor) } });
+      });
+      const before = snapshot();
+      await pointer('pointer_move', 129, 291);
+      await pointer('pointer_down', 129, 291);
+      assert.deepEqual(snapshot(), before);
+      await pointer('pointer_up', 129, 291);
+      const [original, added] = editor.getCurrentPage().meta.omsGuides.guides;
+      assert.deepEqual(original, source); near(added.angle, 45);
+      assert.deepEqual(added.pivot, { x: 130, y: 290 });
+      assert.equal(editor.getCurrentToolId(), 'select');
+      await change(() => editor.undo()); assert.deepEqual(snapshot(), before);
+      await change(() => editor.redo()); assert.deepEqual(editor.getCurrentPage().meta.omsGuides.guides[1], added);
+    }));
+
+  it('ignores coincident parallel locations and rejects changed or globally locked guideline references', async () =>
+    harness(async ({ editor, change, pointer, snapshot }) => {
+      const { drawingGuidesRevision, selectDrawingGuide } = await import('../../src/lib/components/canvas/drawing-guides');
+      const source = { id: 'guide:reference', locked: false, visible: true, axis: 'y', position: 100 };
+      function start() {
+        editor.setCurrentTool('cad-guide-two', { guideReference: { guideId: source.id, relation: 'parallel', revision: drawingGuidesRevision(editor) } });
+      }
+      await change(() => {
+        const page = editor.getCurrentPage();
+        editor.updatePage({ id: page.id, meta: { ...page.meta, omsGuides: { version: 1, visible: true, locked: false, guides: [source] } } });
+        selectDrawingGuide(editor, source.id); start();
+      });
+      const before = snapshot();
+      await pointer('pointer_down', 40, 100); await pointer('pointer_up', 40, 100);
+      assert.deepEqual(snapshot(), before);
+      await pointer('pointer_move', 90, 155);
+      await change(() => selectDrawingGuide(editor, null));
+      await pointer('pointer_down', 90, 155); await pointer('pointer_up', 90, 155);
+      assert.deepEqual(snapshot(), before);
+      assert.equal(editor.getCurrentToolId(), 'select');
+      await change(() => {
+        const page = editor.getCurrentPage();
+        editor.updatePage({ id: page.id, meta: { ...page.meta, omsGuides: { ...page.meta.omsGuides, locked: true } } });
+        selectDrawingGuide(editor, source.id); start();
+      });
+      assert.equal(editor.getCurrentToolId(), 'select');
+    }));
+
   it('constrains a dragged guide in 15-degree steps and cancels unfinished guides without writes', async () =>
     harness(async ({ editor, change, pointer, snapshot }) => {
       await change(() => editor.setCurrentTool('cad-guide-two'));

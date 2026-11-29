@@ -6,6 +6,14 @@ export const CAD_DIMENSION_SOURCE_LIMIT = 256;
 export const CAD_RADIAL_DIMENSION_KINDS = ['radius', 'diameter'] as const;
 export const CAD_DIMENSION_KINDS = ['horizontal', 'vertical', 'aligned', 'angular', ...CAD_RADIAL_DIMENSION_KINDS] as const;
 export type CadRadialDimensionKind = typeof CAD_RADIAL_DIMENSION_KINDS[number];
+export type CadDimensionAxis = 'horizontal' | 'vertical';
+
+export function dimensionToolAxis(toolId: string): CadDimensionAxis | undefined {
+  if (toolId === 'cad-dimension-horizontal') return 'horizontal';
+  if (toolId === 'cad-dimension-vertical') return 'vertical';
+  return undefined;
+}
+
 export type CadDimensionKind = typeof CAD_DIMENSION_KINDS[number];
 
 export function radialDimensionKind(kind?: CadDimensionKind | null): CadRadialDimensionKind | null {
@@ -18,7 +26,7 @@ export interface CadDimensionLink {
 }
 type Endpoints = { start: CadPoint; end: CadPoint; angleSweep?: number };
 type DimensionSource = TLShape & {
-  props: { endX: number; endY: number; link?: CadDimensionLink | null; radialKind?: CadRadialDimensionKind | null; angleSweep?: number | null; angleReflex?: boolean | null };
+  props: { endX: number; endY: number; linearAxis?: CadDimensionAxis | null; link?: CadDimensionLink | null; radialKind?: CadRadialDimensionKind | null; angleSweep?: number | null; angleReflex?: boolean | null };
 };
 
 export function dimensionSources(editor: Editor, ids: TLShapeId[]): TLShape[] {
@@ -167,11 +175,29 @@ export function resolveDimensionLink(editor: Editor, link: CadDimensionLink, pag
   return { start, end, ...(angleSweep === undefined ? {} : { angleSweep }) };
 }
 
-export function getDimensionEndpoints(editor: Editor, shape: DimensionSource) {
+interface DimensionEndpoints {
+  start: CadPoint;
+  end: CadPoint;
+  witnessEnd?: CadPoint;
+  radialKind: CadRadialDimensionKind | null;
+  angleSweep: number | null;
+  status: 'free' | 'linked' | 'broken';
+}
+
+export function getDimensionEndpoints(editor: Editor, shape: DimensionSource): DimensionEndpoints {
   const { endX, endY, link } = shape.props;
   const radialKind = link ? radialDimensionKind(link.kind) : shape.props.radialKind ?? null;
   const fallback = { start: { x: 0, y: 0 }, end: { x: endX, y: endY }, radialKind, angleSweep: dimensionAngleSweep(shape.props.angleSweep, shape.props.angleReflex) };
-  if (!link) return { ...fallback, status: 'free' as const };
+  if (!link) {
+    // Keep the actual second witness for handles and extension lines. Distance,
+    // bearing and offset are measured on the projected dimension axis.
+    const axis = shape.props.linearAxis;
+    if (axis && !radialKind && !fallback.angleSweep) {
+      const end = axis === 'horizontal' ? { x: endX, y: 0 } : { x: 0, y: endY };
+      return { ...fallback, end, witnessEnd: fallback.end, status: 'free' as const };
+    }
+    return { ...fallback, status: 'free' as const };
+  }
   const pageId = editor.getAncestorPageId(shape);
   const points = pageId && resolveDimensionLink(editor, link, pageId);
   if (!points) return { ...fallback, status: 'broken' as const };

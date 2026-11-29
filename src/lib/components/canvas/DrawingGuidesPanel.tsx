@@ -7,6 +7,7 @@ import {
   guidePositionFromUnit, guidePositionToUnit, prepareDrawingGuideChange, readDrawingGuides, selectDrawingGuide, selectedDrawingGuide,
   type DrawingGuide, type DrawingGuideGeometry, type DrawingGuideChange, type DrawingGuideErrorCode,
 } from './drawing-guides';
+import type { GuideReferenceRequest } from './CadGuideTool';
 import { useGuideText } from './guide-copy';
 import { bisectDrawingGuides, divideParallelGuides, drawingGuidesFromSelection, middleDrawingGuide, parallelGuideCopies, type DrawingGuideBisectors } from './drawing-guide-construction';
 
@@ -64,7 +65,7 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
   focusRequest?: number;
   renderAlignment?: (guide: DrawingGuide | null) => ReactNode;
   onDocument?: () => void;
-  twoPointTool?: { label: string; activate: () => void };
+  twoPointTool?: { label: string; activate: (reference?: GuideReferenceRequest) => void };
 }) {
   const editor = useEditor(), t = useGuideText(), errorId = useId();
   const [activity, setActivity] = useState(0);
@@ -238,7 +239,7 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
     }}>
       <fieldset className="drawing-workbench-fields" disabled={geometryDisabled || state.guides.guides.length >= MAX_DRAWING_GUIDES}>
         <legend>{t('add')}</legend>
-        {twoPointTool && <button type="button" data-testid="drawing-guide-draw-two" onClick={twoPointTool.activate}>{twoPointTool.label}</button>}
+        {twoPointTool && <button type="button" data-testid="drawing-guide-draw-two" onClick={() => twoPointTool.activate()}>{twoPointTool.label}</button>}
         <label><span>{t('orientation')}</span><select value={axis} data-testid="drawing-guide-add-axis" onChange={event => {
           const next = event.target.value as DrawingGuideGeometry['axis'];
           setAxis(next);
@@ -332,6 +333,12 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
         </fieldset>
       </form>
       <fieldset className="drawing-workbench-fields" disabled={geometryDisabled || !available || moveRevision !== null}>
+        {twoPointTool && <div className="drawing-guide-actions">
+          {(['parallel', 'perpendicular'] as const).map(relation => <button key={relation} type="button"
+            data-testid={`drawing-guide-through-${relation}`} onClick={() => twoPointTool.activate({ guideId: guide.id, relation, revision: state.revision })}>
+            {t(relation === 'parallel' ? 'parallelThroughPoint' : 'perpendicularThroughPoint')}
+          </button>)}
+        </div>}
         <GuideCopies key={`${state.pageId}-${settings?.unit}-${settings?.scale}`} guide={guide} settings={settings} available={available} add={createFromGuide}/>
       </fieldset>
       <fieldset className="drawing-workbench-fields" disabled={readonly}>

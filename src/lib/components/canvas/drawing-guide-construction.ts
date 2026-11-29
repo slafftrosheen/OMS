@@ -23,6 +23,25 @@ export function middleDrawingGuide(a: DrawingGuideGeometry, b: DrawingGuideGeome
   return { axis: 'angle', pivot, angle: a.axis === 'angle' ? a.angle : a.axis === 'x' ? 270 : 0 };
 }
 
+export type GuideRelation = 'parallel' | 'perpendicular';
+
+/** A directed angled guide keeps its heading and pivot. Ruler guides keep
+ * their X/Y coordinate representation so their normal editing controls work. */
+export function guideThroughPoint(source: DrawingGuideGeometry, relation: GuideRelation, point: CadPoint): DrawingGuideGeometry | null {
+  if (!validCadPoint(point)) return null;
+  if (relation === 'parallel') {
+    const line = drawingGuideLine(source);
+    const separation = (point.x - line.point.x) * line.normal.x + (point.y - line.point.y) * line.normal.y;
+    if (Math.abs(separation) <= EPSILON) return null;
+  }
+  if (source.axis === 'angle') {
+    const angle = (source.angle + (relation === 'parallel' ? 0 : 90) + 360) % 360;
+    return { axis: 'angle', pivot: { x: point.x, y: point.y }, angle };
+  }
+  const axis = relation === 'parallel' ? source.axis : source.axis === 'x' ? 'y' : 'x';
+  return { axis, position: point[axis] };
+}
+
 /** Positive spacing is right for verticals, up for horizontals, and to the
  * left of an angled guide's heading. Work in page space, independent of zoom. */
 export function parallelGuideCopies(source: DrawingGuideGeometry, step: number, count: number): DrawingGuideGeometry[] {

@@ -10,7 +10,7 @@ const commands = ['undo', 'redo', 'duplicate', 'delete', 'group', 'ungroup', 'fr
   'forward', 'backward', 'rotate-left', 'rotate-right', 'flip-horizontal', 'flip-vertical',
   'lock', 'fit', 'fit-selection', 'select-all', ...drawingShapingCommands] as const;
 const panels = ['properties', 'objects', 'text', 'transform', 'align', 'repeat', 'radial', 'guides'] as const;
-const cad = ['nodes', 'convert', 'outline', 'paint', 'outlineObject', 'document', 'importDxf', 'importVector'] as const;
+const cad = ['knife', 'nodes', 'convert', 'outline', 'paint', 'outlineObject', 'document', 'importDxf', 'importVector'] as const;
 const objects = ['relative', 'reverse'] as const;
 export type DrawingImportEntry = { sequence: number; file: File; dropPoint?: CadPoint };
 export type DrawingImportQueue = {

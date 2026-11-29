@@ -1,4 +1,4 @@
-import { Box, PageRecordType, type Editor, type TLPageId } from '@tldraw/tldraw';
+import { Box, getIndexBetween, PageRecordType, type Editor, type TLPageId } from '@tldraw/tldraw';
 import { hasCanvasDraft } from './canvas-document';
 import { CAD_MAX_COORDINATE, CAD_META_KEY, DEFAULT_CAD_SETTINGS, cadMmPerPixel, readCadSettings } from './cad-settings';
 import { drawingTransaction } from './drawing-commands';
@@ -78,14 +78,14 @@ export function saveDrawingPage(editor: Editor, name: string, size: DrawingPageS
 }
 
 /** The page tabs and the Page setup docker share the same localized default naming. */
-export function addNumberedDrawingPage(editor: Editor, prefix: string): boolean {
+export function addNumberedDrawingPage(editor: Editor, prefix: string, placement?: 'before' | 'after'): boolean {
   const pages = editor.getPages(), used = new Set(pages.map(page => page.name));
   let number = pages.length + 1;
   while (used.has(`${prefix} ${number}`)) number++;
-  return addDrawingPage(editor, `${prefix} ${number}`);
+  return addDrawingPage(editor, `${prefix} ${number}`, placement);
 }
 
-export function addDrawingPage(editor: Editor, name: string): boolean {
+export function addDrawingPage(editor: Editor, name: string, placement?: 'before' | 'after'): boolean {
   const value = name.trim();
   if (editor.getInstanceState().isReadonly || editor.getPages().length >= editor.options.maxPages ||
       !value || value.length > DRAWING_PAGE_NAME_LIMIT || !canNavigate(editor)) return false;
@@ -99,8 +99,36 @@ export function addDrawingPage(editor: Editor, name: string): boolean {
   };
   const id = PageRecordType.createId();
   return drawingTransaction(editor, () => {
-    editor.createPage({ id, name: value, meta });
+    const pages = editor.getPages();
+    const current = pages.findIndex(page => page.id === editor.getCurrentPageId());
+    if (current < 0) throw new Error('page');
+    const slot = placement === 'before' ? current : current + 1;
+    const index = placement && getIndexBetween(pages[slot - 1]?.index, pages[slot]?.index);
+    editor.createPage({ id, name: value, meta, index });
     if (!editor.getPage(id)) throw new Error('page');
     editor.setCurrentPage(id);
   });
+}
+
+/** Move only the active sheet's index. Its contents, camera and number of pages are unchanged. */
+export function moveDrawingPage(editor: Editor, direction: 'earlier' | 'later'): boolean {
+  if (editor.getInstanceState().isReadonly || !canNavigate(editor)) return false;
+  const pages = editor.getPages(), active = editor.getCurrentPageId();
+  const current = pages.findIndex(page => page.id === active);
+  const destination = current + (direction === 'earlier' ? -1 : 1);
+  if (current < 0 || !pages[destination]) return false;
+  const remaining = pages.filter(page => page.id !== active);
+  return drawingTransaction(editor, () => {
+    const index = getIndexBetween(remaining[destination - 1]?.index, remaining[destination]?.index);
+    editor.updatePage({ id: active, index });
+    if (editor.getPages()[destination]?.id !== active) throw new Error('page order');
+  });
+}
+
+export function renameDrawingPage(editor: Editor, id: TLPageId, previousName: string, name: string): boolean {
+  const page = editor.getCurrentPage(), value = name.trim();
+  if (page.id !== id || page.name !== previousName || editor.getInstanceState().isReadonly ||
+      !canNavigate(editor) || !value || value.length > DRAWING_PAGE_NAME_LIMIT) return false;
+  if (page.name === value) return true;
+  return drawingTransaction(editor, () => editor.updatePage({ id, name: value }));
 }

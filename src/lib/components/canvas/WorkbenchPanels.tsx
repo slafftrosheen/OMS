@@ -11,7 +11,7 @@ import {canvasLengthToUnit,readCadSettings,unitLengthToCanvas,type CadSettings} 
 import {captureToolkitControls} from './toolkit-controls';
 import {getCadSelectionPageBounds} from './cad-bounds';
 import {CadDimensionControls} from './CadDimensionControls';
-import {getDimensionEndpoints,type DimensionSource} from './cad-dimension-links';
+import {dimensionToolAxis,getDimensionEndpoints,type DimensionSource} from './cad-dimension-links';
 import {cadConstruction, threePointHintKey} from './cad-construction';
 import {measureCadSelection} from './cad-measurements';
 import {useCadText} from './cad-copy';
@@ -22,6 +22,7 @@ import {drawingObjectName,drawingObjectAlias} from './drawing-operations';
 import {CadOperationError,cadRevision} from './cad-plans';
 import {enArrange} from './arrange-copy';
 import {drawingPageBounds} from './drawing-pages';
+import {readDrawingGuides,selectedDrawingGuide} from './drawing-guides';
 
 // Keep the last valid physical spacing while switching docker panels. This is
 // editor-local UI state, never document metadata or exported drawing content.
@@ -86,7 +87,7 @@ function TextObjectEditor({shape,disabled,onOutlines}:{shape:TLTextShape;disable
 export function ArrangePanel({settings,children}:{settings:CadSettings|null;children:ReactNode}){
  const editor=useEditor(),t=useWorkbenchText();
  const controls=useValue('arrange permissions',()=>captureToolkitControls(editor),[editor]);
- const revision=useValue('arrange document revision',()=>cadRevision(editor),[editor]);
+
  const state=useValue('arrange selected roots',()=>{
   const roots=arrangementRoots(editor);
   return {roots,hasPage:!!drawingPageBounds(editor),objects:roots.flatMap(id=>{const shape=editor.getShape(id);if(!shape)return [];const props=shape.props as Record<string,unknown>;return [{id,name:drawingObjectName(shape),kind:drawingObjectAlias(shape).trim()||props.title||props.name||props.text?null:shape.type}];})};
@@ -94,6 +95,15 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
  const [reference,setReference]=useState<'selection'|'last'|'page'|TLShapeId>('last');
  const [together,setTogether]=useState(true);
  const [mode,setMode]=useState<'gaps'|'centers'|'exact'>('gaps');
+ const [angleText,setAngleText]=useState('45');
+ const angle=angleText.trim() ? Number(angleText) : NaN;
+ const angleValid=Number.isFinite(angle) && Math.abs(angle)<=36000;
+ const angleHintId=useId();
+ const guideAngle=useValue('arrange guideline direction',()=>{
+  const id=selectedDrawingGuide(editor).get();
+  const guide=id && readDrawingGuides(editor).guides.find(item=>item.id===id);
+  return guide ? (guide.axis==='angle' ? guide.angle : guide.axis==='x' ? 270 : 0) : null;
+ },[editor]);
  const [anchor,setAnchor]=useState<'start'|'end'|TLShapeId>('start');
  const [gapDraft,setGapDraft]=useState<{text:string;canvas:number|undefined}>(()=>{
   const current=readCadSettings(editor);
@@ -101,6 +111,7 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
   return {text:displayArrangeGap(canvas,current),canvas:Number.isFinite(canvas)&&canvas>=0&&canvas<=MAX_ARRANGE_GAP?canvas:undefined};
  });
  const [message,setMessage]=useState<{key:keyof typeof enArrange;success:boolean;gap?:number;revision:string}>();
+ const revision=useValue('arrange result revision',()=>message?cadRevision(editor):null,[editor,message]);
  const gapErrorId=useId(),gapLimitId=useId(),alignmentHintId=useId(),distributionHintId=useId();
  const rootsKey=state.roots.join('|');
  // Resolve a removed key immediately, before the selection-change effect runs.
@@ -145,6 +156,9 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
    setMessage({key:Object.hasOwn(enArrange,code)?code as keyof typeof enArrange:'arrangeFailed',success:false,revision:cadRevision(editor)});
   }
  };
+ const distributeAlong=(axis:'x'|'y'|{angle:number})=>apply(mode==='exact'
+  ? {kind:'space',axis,gap:gapDraft.canvas??NaN,anchor:currentAnchor}
+  : {kind:'distribute',axis,mode});
  const alignments=[
   {axis:'x',alignment:'start',label:'arrangeLeft',title:'arrangeAlignLeft'},
   {axis:'x',alignment:'center',label:'arrangeHCenter',title:'arrangeAlignHCenter'},
@@ -188,8 +202,17 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
     </select></label>
    </>}
    <div className="drawing-align-grid">
-    {(['x','y'] as const).map(axis=><button type="button" key={axis} title={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')} aria-label={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')} disabled={!canDistribute} onClick={()=>apply(mode==='exact'?{kind:'space',axis,gap:gapDraft.canvas??NaN,anchor:currentAnchor}:{kind:'distribute',axis,mode})}>{t(axis==='x'?'arrangeHorizontal':'arrangeVertical')}</button>)}
+    {(['x','y'] as const).map(axis=><button type="button" key={axis} title={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')} aria-label={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')} disabled={!canDistribute} onClick={()=>distributeAlong(axis)}>{t(axis==='x'?'arrangeHorizontal':'arrangeVertical')}</button>)}
    </div>
+   <details className="drawing-guide-construction">
+    <summary>{t('arrangeAngled')}</summary>
+    <label><span>{t('arrangeAngleField')} (°)</span><input type="number" min="-36000" max="36000" step="any" value={angleText}
+      aria-invalid={!angleValid} aria-describedby={angleHintId} onChange={event=>{setAngleText(event.target.value);setMessage(undefined);}}/></label>
+    <p id={angleHintId} className={angleValid?'drawing-help':'drawing-help is-error'}>{t(angleValid?'arrangeAngleHelp':'arrangeAngle')}</p>
+    {guideAngle!==null&&<button type="button" onClick={()=>{setAngleText(String(guideAngle));setMessage(undefined);}}>{t('arrangeUseGuide')} ({Number(guideAngle.toFixed(2))}°)</button>}
+    <button type="button" disabled={!canDistribute||!angleValid} data-testid="drawing-arrange-at-angle"
+     onClick={()=>distributeAlong({angle})}>{t('arrangeDistributeAtAngle')}</button>
+   </details>
    <p id={distributionHintId} className="drawing-help">{t(mode==='exact'?'arrangeExactHelp':mode==='centers'?'arrangeCentersHelp':'arrangeEqualHelp')}</p>
   </fieldset>
   {message&&message.revision===revision&&<p className="drawing-help" role={message.success?'status':'alert'}>{t(message.key)}{message.success&&message.gap!==undefined&&<> {t('arrangeResultGap')}: {(settings?canvasLengthToUnit(message.gap,settings):message.gap).toFixed(settings?.precision??2)} {unit}.</>}</p>}
@@ -207,7 +230,7 @@ export function MeasurePanel({settings,onTool,onDocument}:{settings:CadSettings|
  const editor=useEditor(),t=useWorkbenchText(),{label}=useCadText();
  const construction=useValue('measure construction',()=>cadConstruction(editor).get(),[editor]);
  const activeTool=useValue('measure tool',()=>editor.getCurrentToolId(),[editor]);
- const hint=construction?construction.kind==='angle'?label(construction.points.length===0?'dimensionPickVertex':construction.points.length===1?'dimensionPickFirstRay':'dimensionPickSecondRay'):t(threePointHintKey(construction)):t(activeTool==='cad-dimension'?'measureHint':'measureSelection');
+ const hint=construction?construction.kind==='angle'?label(construction.points.length===0?'dimensionPickVertex':construction.points.length===1?'dimensionPickFirstRay':'dimensionPickSecondRay'):t(threePointHintKey(construction)):dimensionToolAxis(activeTool)?label('dimensionAxisHint'):t(activeTool==='cad-dimension'?'measureHint':'measureSelection');
  const measurement=useValue('CAD curve measurements',()=>measureCadSelection(editor,settings),[editor,settings]);
  const state=useValue('measure selection',()=>{const shape=editor.getOnlySelectedShape();return {shape,bounds:getCadSelectionPageBounds(editor),readonly:editor.getInstanceState().isReadonly};},[editor]);
  const dimension=state.shape?.type==='cad-dimension'?state.shape as CadDimensionShape:null;

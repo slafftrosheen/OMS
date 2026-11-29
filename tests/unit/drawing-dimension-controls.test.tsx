@@ -34,13 +34,13 @@ async function harness(run: (h: any) => Promise<void>) {
   const { CadDimensionControls } = await import('../../src/lib/components/canvas/CadDimensionControls');
   const { EditorContext } = await import('../../node_modules/@tldraw/editor/dist-esm/lib/hooks/useEditor.mjs');
   const { CadPathShapeUtil, CadEllipseShapeUtil, CadArcShapeUtil, CadDimensionShapeUtil } = await import('../../src/lib/components/canvas/shapes/CadShapes');
-  const { CadCircleTool, CadDimensionTool } = await import('../../src/lib/components/canvas/CadTwoPointTool');
+  const { CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool } = await import('../../src/lib/components/canvas/CadTwoPointTool');
   const { CadAngularDimensionTool } = await import('../../src/lib/components/canvas/CadAngularDimensionTool');
   const { locale, t } = await import('svelte-i18n'); locale.set('en'); const stopText = t.subscribe(() => {});
   const host = document.createElement('div'); document.body.append(host);
   const shapeUtils = [...tl.defaultShapeUtils, CadPathShapeUtil, CadEllipseShapeUtil, CadArcShapeUtil, CadDimensionShapeUtil];
   const editor = new tl.Editor({ store: tl.createTLStore({ shapeUtils, bindingUtils: tl.defaultBindingUtils }), shapeUtils,
-    bindingUtils: tl.defaultBindingUtils, tools: [...tl.defaultTools, ...tl.defaultShapeTools, CadCircleTool, CadDimensionTool, CadAngularDimensionTool], getContainer: () => host, initialState: 'select' });
+    bindingUtils: tl.defaultBindingUtils, tools: [...tl.defaultTools, ...tl.defaultShapeTools, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool], getContainer: () => host, initialState: 'select' });
   editor.updateViewportScreenBounds(new tl.Box(0, 0, 1600, 1200));
   editor.updatePage({ id: editor.getCurrentPageId(), meta: { omsCad: { ...cad.DEFAULT_CAD_SETTINGS } } });
   const root = createRoot(host), tick = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); }); };
@@ -88,6 +88,65 @@ async function harness(run: (h: any) => Promise<void>) {
 }
 
 describe('dimension docker defaults and physical annotation editing', () => {
+  it('places horizontal and vertical dimensions on the third click with the original witness points, axis distance, and one undo', async () => harness(async h => {
+    const { editor, pointer, snapshot, act, tick } = h;
+    const { dimensionLayout } = await import('../../src/lib/components/canvas/shapes/CadShapes');
+    for (const axis of ['horizontal', 'vertical']) {
+      editor.mark('before-witness-points');
+      const before = snapshot();
+      await act(async () => editor.setCurrentTool(`cad-dimension-${axis}`)); await tick();
+      const pick = async (x: number, y: number) => { await pointer('pointer_down', x, y); await pointer('pointer_up', x, y); };
+      await pick(300, 400); await pick(180, 240);
+      assert.equal(editor.getCurrentToolId(), `cad-dimension-${axis}`);
+      await pick(345, 210);
+      const shape = editor.getOnlySelectedShape();
+      assert.equal(shape.props.linearAxis, axis); assert.equal(shape.props.endX, -120); assert.equal(shape.props.endY, -160);
+      const layout = dimensionLayout(editor, shape);
+      near(layout.length, axis === 'horizontal' ? 120 : 160);
+      assert.deepEqual(layout.lines[0][0], { x: 0, y: 0 });
+      assert.deepEqual(layout.lines[1][0], { x: -120, y: -160 });
+      assert.deepEqual(layout.lines[2], axis === 'horizontal' ? [{ x: 0, y: -190 }, { x: -120, y: -190 }] : [{ x: 45, y: 0 }, { x: 45, y: -160 }]);
+      const handle = editor.getShapeUtil(shape).getHandles(shape).find((handle: any) => handle.id === 'end');
+      assert.deepEqual([handle.x, handle.y], [-120, -160]);
+      assert.equal(editor.getCurrentToolId(), 'select');
+      await act(async () => editor.undo()); await tick(); assert.deepEqual(snapshot(), before);
+    }
+  }));
+
+  it('keeps selected artwork for linked axis dimensions and follows a source resize', async () => harness(async h => {
+    const { editor, tl, render, get, act, tick } = h;
+    const { dimensionLayout } = await import('../../src/lib/components/canvas/shapes/CadShapes');
+    const id = tl.createShapeId();
+    editor.createShape({ id, type: 'geo', x: 300, y: 200, props: { geo: 'rectangle', w: 85, h: 60 } }); editor.select(id);
+    await render();
+    await act(async () => editor.setCurrentTool('cad-dimension-vertical')); await tick();
+    const section = get('drawing-dimension-links');
+    assert.equal(editor.getOnlySelectedShape().id, id);
+    assert.equal(section.querySelector('select').value, 'vertical');
+    await act(async () => section.querySelector('button').click()); await tick();
+    const dimension = editor.getOnlySelectedShape();
+    assert.deepEqual(dimension.props.link, { kind: 'vertical', sourceIds: [id] });
+    assert.equal(editor.getCurrentToolId(), 'select');
+    await act(async () => editor.updateShape({ id, type: 'geo', props: { h: 135 } })); await tick();
+    near(dimensionLayout(editor, dimension).length, 135);
+  }));
+
+  it('discards a pending axis dimension when permission changes or the gesture is canceled', async () => harness(async h => {
+    const { editor, pointer, snapshot, act, tick } = h;
+    const before = snapshot();
+    for (const readOnly of [false, true]) {
+      await act(async () => editor.setCurrentTool('cad-dimension-horizontal')); await tick();
+      await pointer('pointer_down', 100, 100); await pointer('pointer_up', 100, 100);
+      await pointer('pointer_down', 200, 180); await pointer('pointer_up', 200, 180);
+      assert.equal(editor.getCurrentPageShapes().length, 1);
+      if (readOnly) {
+        await act(async () => editor.updateInstanceState({ isReadonly: true })); await tick();
+        await pointer('pointer_move', 140, 130);
+      } else { await act(async () => editor.cancel()); await tick(); }
+      assert.deepEqual(snapshot(), before);
+    }
+  }));
+
   it('shows defaults without a selection and saves physical units with one Undo while retaining existing dimension records', async () => harness(async h => {
     const { editor, cad, defaults, render, get, select, input, click, snapshot, addDimension, changeSettings, act, tick } = h;
     await changeSettings({ unit: 'cm', scale: 10 }); await render();

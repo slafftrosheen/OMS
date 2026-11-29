@@ -20,21 +20,26 @@ export function DrawingPageSheet() {
   </svg>;
 }
 
-export function DrawingPageNavigator({ pages, active, multiple, onSelect, onAdd, onSetup, canAdd }: {
+export function DrawingPageNavigator({ pages, active, multiple, onSelect, onAdd, onSetup, canAdd, renaming, onRename, closeRename }: {
   pages: TLPage[]; active: TLPageId; multiple: boolean; onSelect: (id: TLPageId) => boolean;
   onSetup: () => void; onAdd: () => void; canAdd: boolean;
+  renaming: Pick<TLPage, 'id' | 'name'> | null; onRename: (name: string) => boolean; closeRename: () => void;
 }) {
   const { label } = useDrawingText(), words = useDrawingCommandText();
   const visible = multiple ? pages : pages.filter(page => page.id === active);
   const index = visible.findIndex(page => page.id === active);
   const strip = useRef<HTMLDivElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (renaming) { nameField.current?.focus(); nameField.current?.select(); }
+  }, [renaming]);
   useEffect(() => {
     const row = strip.current, tab = row?.querySelector<HTMLButtonElement>('[aria-current="page"]');
     if (!row || !tab) return;
     const tabBox = tab.getBoundingClientRect(), rowBox = row.getBoundingClientRect();
     if (tabBox.left < rowBox.left) row.scrollLeft += tabBox.left - rowBox.left;
     else if (tabBox.right > rowBox.right) row.scrollLeft += tabBox.right - rowBox.right;
-  }, [active]);
+  }, [active, index]);
   function go(next: number, focus = false) {
     const page = visible[next];
     if (page && onSelect(page.id) && focus) strip.current?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus({ preventScroll: true });
@@ -54,12 +59,21 @@ export function DrawingPageNavigator({ pages, active, multiple, onSelect, onAdd,
         disabled={index < 0 || index === pages.length - 1} onClick={() => go(index + 1)}><DrawingIcon name="chevron" size={14}/></button>
     </>}
     <div ref={strip} className="drawing-page-tabs" onKeyDown={event => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.target === nameField.current || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const move = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: visible.length - 1 };
       if (!(event.key in move)) return;
       event.preventDefault(); event.stopPropagation(); go(move[event.key as keyof typeof move], true);
     }}>
-      {visible.map(page => <button key={page.id} type="button" className="drawing-page-tab" data-page={page.id} tabIndex={page.id === active ? 0 : -1}
+      {visible.map(page => renaming?.id === page.id && page.id === active && renaming.name === page.name ? <input
+        key={page.id} ref={nameField} className="drawing-page-name-input" type="text" aria-label={words.commands.renamePage}
+        data-testid="drawing-rename-page" maxLength={DRAWING_PAGE_NAME_LIMIT} defaultValue={page.name} onBlur={closeRename}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+          event.stopPropagation(); event.preventDefault();
+          if (event.key === 'Enter' && !onRename(event.currentTarget.value)) return;
+          closeRename();
+          requestAnimationFrame(() => strip.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus({ preventScroll: true }));
+        }}/> : <button key={page.id} type="button" className="drawing-page-tab" data-page={page.id} tabIndex={page.id === active ? 0 : -1}
         aria-current={page.id === active ? 'page' : undefined} title={page.name} onDoubleClick={onSetup} onClick={() => onSelect(page.id)}>
         <DrawingIcon name="page-setup" size={13}/><span>{page.name}</span>
       </button>)}

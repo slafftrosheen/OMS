@@ -770,6 +770,7 @@ html[data-motion="off"] .drawing-dxf-travel path, html[data-motion="off"] .drawi
 .drawing-page-count:focus-within { outline: 2px solid var(--focus, var(--brand)); outline-offset: -2px; }
 .drawing-page-count select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .drawing-page-tabs { display: flex; min-width: 0; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+.drawing-page-name-input { width: 150px; max-width: 100%; min-width: 5ch; font: inherit; color: var(--ink-primary); background: var(--bg-1); border: 1px solid var(--brand); }
 .drawing-page-tabs::-webkit-scrollbar { display: none; }
 .drawing-page-strip .drawing-page-tab { flex: none; gap: 5px; max-width: 160px; padding: 0 9px; border-inline-end-color: var(--border); }
 .drawing-page-tab span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

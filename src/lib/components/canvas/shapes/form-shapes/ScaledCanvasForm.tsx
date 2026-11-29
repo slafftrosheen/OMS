@@ -16,7 +16,11 @@ export function ScaledCanvasForm({shape,editor,children}:{shape:TLShape;editor:E
    const currentScale=p.w/naturalWidth;
    // Minimum, rounding and tolerance belong to the HTML layout, not the
    // document. A 6000 mm form may span only a few canvas units at 1:10000.
-   const height=Math.max(80,Math.ceil(content.current!.offsetHeight))*currentScale;
+   // Virtualized shapes have no layout box while offscreen. Persisting that
+   // measurement would shrink every culled production form to its minimum.
+   const element=content.current;
+   if(!element || !element.offsetWidth)return;
+   const height=Math.max(80,Math.ceil(element.offsetHeight))*currentScale;
    if(!Number.isFinite(height)||height<=0||!Number.isFinite(currentScale)||currentScale<=0)return;
    const transform=editor.getShapePageTransform(current);
    if(![{x:0,y:0},{x:p.w,y:0},{x:p.w,y:height},{x:0,y:height}].every(point=>validCadPoint(transform.applyToPoint(point))))return;

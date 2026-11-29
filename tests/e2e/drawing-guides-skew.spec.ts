@@ -24,6 +24,31 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} places horizontal and vertical dimensions with the Dimension flyout`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    for (const axis of ['horizontal', 'vertical']) {
+      await page.getByTestId('drawing-tools-dimension').click();
+      await page.getByTestId(`drawing-flyout-cad-dimension-${axis}`).click();
+      const bounds = await page.locator('.tl-canvas').boundingBox();
+      if (!bounds) throw new Error('Missing canvas');
+      const x = Math.round(bounds.x + bounds.width * .2), y = Math.round(bounds.y + bounds.height * .3);
+      const start = await page.evaluate(p => (window as any).__drawingFixture.screenPoint(p), { x, y });
+      const end = await page.evaluate(p => (window as any).__drawingFixture.screenPoint(p), { x: x + 100, y: y + 65 });
+      await page.mouse.click(x, y); await page.mouse.click(x + 100, y + 65);
+      await page.mouse.move(x + 30, y + 110); await page.mouse.click(x + 30, y + 110);
+      const selected = (await scene(page)).shapes.find((shape: any) => shape.type === 'cad-dimension' && shape.props.linearAxis === axis);
+      expect(selected?.props.endX).toBeCloseTo(end.x - start.x);
+      expect(selected?.props.endY).toBeCloseTo(end.y - start.y);
+      const settings = (await scene(page)).page.meta.omsCad;
+      const value = (axis === 'horizontal' ? end.x - start.x : end.y - start.y) * (25.4 / 96) * settings.scale;
+      const label = page.locator(`[data-dimension-state="free"][data-linear-dimension="${axis}"] text`);
+      await expect(label).toHaveText(`${value.toFixed(settings.precision)} mm`);
+      await page.getByTestId('drawing-undo').click();
+      await expect.poll(async () => (await scene(page)).shapes.some((shape: any) => shape.id === selected.id)).toBe(false);
+    }
+  });
+
   test(`${mode} creates a two-point guideline through the toolbox and cancels from the guide docker`, async ({ page }) => {
     await load(page, mode);
     const before = await artwork(page);
@@ -57,6 +82,40 @@ for (const mode of ['idea', 'order']) {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('two-point-guide-preview')).toHaveCount(0);
     expect(await guides(page)).toHaveLength(0);
+  });
+
+  test(`${mode} places parallel and perpendicular guides through a picked point`, async ({ page }) => {
+    await load(page, mode);
+    const before = await artwork(page);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    await page.getByTestId('drawing-guides-toggle').click();
+    await page.getByTestId('drawing-guide-add-axis').selectOption('angle');
+    await page.getByTestId('drawing-guide-add-angle').fill('35');
+    await page.getByTestId('drawing-guide-add').click();
+    await page.getByTestId('drawing-guide-locked').check();
+    const [source] = await guides(page);
+    const bounds = await page.locator('.tl-canvas').boundingBox();
+    if (!bounds) throw new Error('Missing canvas');
+    const screen = { x: Math.round(bounds.x + bounds.width * .38), y: Math.round(bounds.y + bounds.height * .5) };
+    const pivot = await page.evaluate(p => (window as any).__drawingFixture.screenPoint(p), screen);
+    for (const [relation, heading] of [['parallel', 35], ['perpendicular', 125]] as const) {
+      await page.getByTestId('drawing-guides-list').selectOption(source.id);
+      await page.getByTestId(`drawing-guide-through-${relation}`).click();
+      // Returning from the docker crosses the canvas before the final target.
+      await page.mouse.move(screen.x, screen.y, { steps: 8 });
+      await expect(page.getByTestId('two-point-guide-angle')).toContainText(`${heading}°`);
+      expect(await guides(page)).toEqual([source]);
+      await page.mouse.click(screen.x, screen.y);
+      await expect.poll(() => guides(page)).toHaveLength(2);
+      const [reference, result] = await guides(page);
+      expect(reference).toEqual(source);
+      expect(result.angle).toBe(heading);
+      expect(result.pivot.x).toBeCloseTo(pivot.x, 5);
+      expect(result.pivot.y).toBeCloseTo(pivot.y, 5);
+      await page.getByTestId('drawing-undo').click();
+      await expect.poll(() => guides(page)).toEqual([source]);
+    }
+    expect(await artwork(page)).toEqual(before);
   });
 
   test(`${mode} ruler guidelines preview without writes and undo in one step`, async ({ page }) => {

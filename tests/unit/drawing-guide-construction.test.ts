@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { fixture } from '../helpers/cad-editor';
-import { bisectDrawingGuides, divideParallelGuides, parallelGuideCopies, drawingGuidesFromSelection, middleDrawingGuide } from '../../src/lib/components/canvas/drawing-guide-construction';
+import { bisectDrawingGuides, divideParallelGuides, guideThroughPoint, parallelGuideCopies, drawingGuidesFromSelection, middleDrawingGuide } from '../../src/lib/components/canvas/drawing-guide-construction';
 import { snapDrawingGuideToObjects } from '../../src/lib/components/canvas/drawing-guide-object-snap';
 import { drawingGuideLine, projectToDrawingGuide, type DrawingGuideGeometry } from '../../src/lib/components/canvas/drawing-guides';
 import { nodeAt } from '../../src/lib/components/canvas/cad-curves';
@@ -14,6 +14,24 @@ const signedDistance = (guide: DrawingGuideGeometry, point: { x: number; y: numb
 };
 
 describe('Guideline construction from existing geometry', () => {
+  it('constructs X/Y ruler guides and directed angled guides through a point', () => {
+    const point = { x: 95, y: -78 };
+    for (const axis of ['x', 'y'] as const) {
+      const reference = { axis, position: 35 };
+      const other = axis === 'x' ? 'y' : 'x';
+      assert.deepEqual(guideThroughPoint(reference, 'parallel', point), { axis, position: point[axis] });
+      assert.deepEqual(guideThroughPoint(reference, 'perpendicular', point), { axis: other, position: point[other] });
+      assert.equal(guideThroughPoint(reference, 'parallel', { x: 35, y: 35 }), null);
+    }
+    const source = { axis: 'angle' as const, pivot: { x: 0, y: 0 }, angle: 305 };
+    for (const relation of ['parallel', 'perpendicular'] as const) {
+      const result = guideThroughPoint(source, relation, point)!;
+      near(signedDistance(result, point), 0);
+      assert.equal(result.angle, relation === 'parallel' ? 305 : 35);
+    }
+    assert.equal(guideThroughPoint(source, 'parallel', { x: Infinity, y: 1 }), null);
+  });
+
   it('constructs both exact angle bisectors, including the obtuse sector', () => {
     const first: DrawingGuideGeometry = { axis: 'y', position: 40 };
     const second: DrawingGuideGeometry = { axis: 'angle', pivot: { x: 180, y: 40 - 100 * Math.sqrt(3) }, angle: 60 };

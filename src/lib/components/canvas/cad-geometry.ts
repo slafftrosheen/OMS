@@ -252,7 +252,7 @@ function updateDimensionReference(editor: Editor, shape: DimensionSource, start:
   if (!validCadPoint(origin) || !validCadPoint(delta)) return false;
   const radialKind = link ? null : getDimensionEndpoints(editor, shape).radialKind;
   return drawingTransaction(editor, () => {
-    editor.updateShape({ id: shape.id, type: 'cad-dimension', x: origin.x, y: origin.y, props: { endX: delta.x, endY: delta.y, link, radialKind, angleSweep } });
+    editor.updateShape({ id: shape.id, type: 'cad-dimension', x: origin.x, y: origin.y, props: { endX: delta.x, endY: delta.y, link, radialKind, angleSweep, ...(shape.props.linearAxis ? { linearAxis: null } : {}) } });
     editor.setSelectedShapes([shape.id]);
   });
 }

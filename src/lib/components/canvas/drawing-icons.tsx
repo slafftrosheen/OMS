@@ -20,6 +20,7 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   'cad-polyline': <><path d="M4 19 9 5l10 7-6 7Z" /><rect x="2" y="17" width="4" height="4" /><rect x="7" y="3" width="4" height="4" /><rect x="17" y="10" width="4" height="4" /></>,
   'cad-bezier': <><path d="M4 18C5 3 19 21 20 6M4 18 6 7M18 17 20 6" /><rect x="2" y="16" width="4" height="4" /><rect x="18" y="4" width="4" height="4" /><circle cx="6" cy="7" r="1.5" /><circle cx="18" cy="17" r="1.5" /></>,
   highlight: <path d="m6 14 9-11 6 5-9 11ZM3 21h15m-12-7-3 5 4 2 5-2" />,
+  wireframe: <><path d="M2 4h12v13H2z"/><circle cx="15" cy="14" r="7"/></>,
   // Shapes
   rectangle: <rect x="4" y="5" width="16" height="14" rx="1" />,
   ellipse: <ellipse cx="12" cy="12" rx="9" ry="7" />,
@@ -36,7 +37,9 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   polygon: <path d="m12 2 10 8-4 12H6L2 10Z" />,
   // Text, dimensions, connectors
   text: <path d="M4 5V3h16v2M12 3v18m-4 0h8" />,
-  'cad-dimension': <path d="M3 4v16M21 4v16M3 12h18m-14-3-4 3 4 3m10-6 4 3-4 3"/>,
+  'cad-dimension': <g transform="rotate(-32 12 12)"><path d="M3 6v13M21 6v13M3 12h18m-14-3-4 3 4 3m10-6 4 3-4 3"/></g>,
+  'cad-dimension-horizontal': <path d="M3 4v16M21 4v12M3 9h18m-14-3-4 3 4 3m10-6 4 3-4 3"/>,
+  'cad-dimension-vertical': <path d="M4 3h16M4 21h12M9 3v18m-3-14 3-4 3 4m-6 10 3 4 3-4"/>,
   'cad-dimension-angular': <path d="M3 20h18M3 20 17 4M14 20a11 11 0 0 0-4-8m4 4v4h-4m-3-7 3-1 1-3"/>,
   'cad-measure-tools': <path d="M4 4v16h16M4 20 19 5M4 13a7 7 0 0 1 5 2" />,
   arrow: <path d="M4 20 20 4M10 4h10v10" />,

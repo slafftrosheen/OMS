@@ -9,7 +9,7 @@ import { ShapeUtil, SVGContainer, Polyline2d, Polygon2d, Ellipse2d, Group2d, Box
   type TLDefaultColorStyle, type TLHandle, type TLOnHandleDragHandler, type TLOnResizeHandler } from '@tldraw/tldraw';
 import { useCadText } from '../cad-copy';
 import { CAD_DIMENSION_KINDS, CAD_DIMENSION_SOURCE_LIMIT, CAD_RADIAL_DIMENSION_KINDS, getDimensionEndpoints, angleDimensionAt, dimensionAngleSweep,
-  type CadDimensionLink, type CadRadialDimensionKind } from '../cad-dimension-links';
+  type CadDimensionLink, type CadDimensionAxis, type CadRadialDimensionKind } from '../cad-dimension-links';
 import { CAD_MAX_COORDINATE, CAD_MAX_POINTS, readCadSettings, validCadPoint, type CadPoint } from '../cad-settings';
 import { CAD_DIMENSION_MARKERS, dimensionMeasurementText, type CadDimensionMarker } from '../cad-dimension-settings';
 import { CAD_DIMENSION_BASE_TEXT_HEIGHT } from '../cad-dimension-defaults';
@@ -22,7 +22,7 @@ const pointsValidator = T.arrayOf(T.object({ x: bounded, y: bounded })).check(p 
 export type CadPathShape = TLBaseShape<'cad-path', { points: CadPoint[]; closed: boolean; color: TLDefaultColorStyle }>;
 export type CadEllipseShape = TLBaseShape<'cad-ellipse', { w: number; h: number; color: TLDefaultColorStyle }>;
 export type CadArcShape = TLBaseShape<'cad-arc', { radius: number; startAngle: number; endAngle: number; color: TLDefaultColorStyle }>;
-export type CadDimensionShape = TLBaseShape<'cad-dimension', { endX: number; endY: number; offset: number; decorationScale: number; color: TLDefaultColorStyle; link?: CadDimensionLink | null; radialKind?: CadRadialDimensionKind | null; angleSweep?: number | null; angleReflex?: boolean | null; precision?: number | null; showUnit?: boolean; marker?: CadDimensionMarker }>;
+export type CadDimensionShape = TLBaseShape<'cad-dimension', { endX: number; endY: number; offset: number; decorationScale: number; color: TLDefaultColorStyle; linearAxis?: CadDimensionAxis | null; link?: CadDimensionLink | null; radialKind?: CadRadialDimensionKind | null; angleSweep?: number | null; angleReflex?: boolean | null; precision?: number | null; showUnit?: boolean; marker?: CadDimensionMarker }>;
 const vectors = (points: CadPoint[]) => points.map(p => new Vec(p.x, p.y));
 function pathData(points: CadPoint[], closed: boolean) { return points.map((p, i) => `${i ? 'L' : 'M'}${p.x},${p.y}`).join(' ') + (closed ? ' Z' : ''); }
 function color(editor: Editor, value: TLDefaultColorStyle) { return getDefaultColorTheme({ isDarkMode: editor.user.getIsDarkMode() })[value].solid; }
@@ -197,7 +197,7 @@ const dimensionLinkValidator = T.object({
 });
 
 export function dimensionLayout(editor: Editor, shape: CadDimensionShape) {
-  const { start, end, status, radialKind, angleSweep } = getDimensionEndpoints(editor, shape);
+  const { start, end, witnessEnd = end, status, radialKind, angleSweep } = getDimensionEndpoints(editor, shape);
   const dx = end.x - start.x, dy = end.y - start.y;
   const length = Math.hypot(dx, dy), divisor = length || 1;
   const normal = { x: -dy / divisor, y: dx / divisor };
@@ -225,7 +225,7 @@ export function dimensionLayout(editor: Editor, shape: CadDimensionShape) {
     const extension = Math.max(length, radius + tick);
     const tangent = (angle: number, direction: number) => ({ x: -Math.sin(angle) * direction, y: Math.cos(angle) * direction });
     const span = radius * Math.abs(angleSweep), direction = Math.sign(angleSweep);
-    return { start, end, length, normal, status, radialKind, angleSweep, midpoint: at(0.5, radius),
+    return { start, end, witnessEnd, length, normal, status, radialKind, angleSweep, midpoint: at(0.5, radius),
       lines: [[start, at(0, extension)], [start, at(1, extension)], arc,
         ...markerAt(arc[0], tangent(from, direction), span), ...markerAt(arc[arc.length - 1], tangent(from + angleSweep, -direction), span)] };
   }
@@ -237,14 +237,15 @@ export function dimensionLayout(editor: Editor, shape: CadDimensionShape) {
     const tail = advance(elbow, 16 * decorationScale);
     const other = radialKind === 'diameter' ? markerAt(start, { x: dx / divisor, y: dy / divisor }, length)
       : marker === 'none' ? [] : [[shift(start, -tick), shift(start, tick)]];
-    return { start, end, length, normal, status, radialKind, angleSweep, midpoint: tail,
+    return { start, end, witnessEnd, length, normal, status, radialKind, angleSweep, midpoint: tail,
       lines: [[start, end], [end, elbow, tail], ...markerAt(end, { x: -dx / divisor, y: -dy / divisor }, length), ...other] };
   }
   const a = shift(start, offset), b = shift(end, offset);
-  const extension = offset + Math.sign(offset) * 8 * decorationScale;
+  const overshoot = 8 * decorationScale;
+  const endDistance = (b.x - witnessEnd.x) * normal.x + (b.y - witnessEnd.y) * normal.y;
   return {
-    start, end, length, normal, status, radialKind, angleSweep, midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-    lines: [[start, shift(start, extension)], [end, shift(end, extension)], [a, b],
+    start, end, witnessEnd, length, normal, status, radialKind, angleSweep, midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+    lines: [[start, shift(a, Math.sign(offset) * overshoot)], [witnessEnd, shift(b, Math.sign(endDistance) * overshoot)], [a, b],
       ...markerAt(a, { x: dx / divisor, y: dy / divisor }, length), ...markerAt(b, { x: -dx / divisor, y: -dy / divisor }, length)],
   };
 }
@@ -259,7 +260,7 @@ function DimensionSvg({ shape, editor, exporting = false }: { shape: CadDimensio
   // Export follows saved annotation proportions. Only the live canvas applies
   // a screen-pixel floor so overview dimensions do not lose their lines.
   const strokeWidth = exporting ? shape.props.decorationScale : Math.max(shape.props.decorationScale, Number.isFinite(zoom) && zoom > 0 ? 1 / zoom : 1);
-  return <g data-dimension-state={status} data-radial-dimension={radialKind ?? undefined} data-angular-dimension={angleSweep ? 'true' : undefined} fill="none" stroke={ink} strokeWidth={strokeWidth} strokeLinejoin="round">
+  return <g data-dimension-state={status} data-linear-dimension={shape.props.linearAxis ?? undefined} data-radial-dimension={radialKind ?? undefined} data-angular-dimension={angleSweep ? 'true' : undefined} fill="none" stroke={ink} strokeWidth={strokeWidth} strokeLinejoin="round">
     {lines.map((points, i) => <path key={i} d={pathData(points, false)} strokeDasharray={broken ? `${4 * strokeWidth} ${3 * strokeWidth}` : undefined} />)}
     <text x={midpoint.x} y={midpoint.y - 6 * shape.props.decorationScale} textAnchor="middle" stroke="none" fill={ink} fontSize={CAD_DIMENSION_BASE_TEXT_HEIGHT * shape.props.decorationScale} fontFamily="sans-serif">{value}</text>
   </g>;
@@ -267,6 +268,7 @@ function DimensionSvg({ shape, editor, exporting = false }: { shape: CadDimensio
 export class CadDimensionShapeUtil extends ShapeUtil<CadDimensionShape> {
   static override type = 'cad-dimension' as const;
   static override props = { endX: bounded, endY: bounded, offset: bounded, decorationScale: positive, color: DefaultColorStyle,
+    linearAxis: T.optional(T.nullable(T.literalEnum('horizontal', 'vertical'))),
     link: T.optional(T.nullable(dimensionLinkValidator)), radialKind: T.optional(T.nullable(T.literalEnum(...CAD_RADIAL_DIMENSION_KINDS))),
     angleReflex: T.optional(T.nullable(T.boolean)),
     precision: T.optional(T.nullable(T.number.check(value => { if (!Number.isInteger(value) || value < 0 || value > 6) throw new Error('Invalid dimension precision'); }))),
@@ -306,14 +308,14 @@ export class CadDimensionShapeUtil extends ShapeUtil<CadDimensionShape> {
   override indicator(shape: CadDimensionShape) { return <path d={dimensionLayout(this.editor, shape).lines.map(p => pathData(p, false)).join(' ')} />; }
   override toSvg(shape: CadDimensionShape) { return <DimensionSvg shape={shape} editor={this.editor} exporting />; }
   override getHandles(shape: CadDimensionShape): TLHandle[] {
-    const { start, end, length, midpoint, status, angleSweep } = dimensionLayout(this.editor, shape);
+    const { start, end, witnessEnd, length, midpoint, status, angleSweep } = dimensionLayout(this.editor, shape);
     if (status === 'broken') return [];
     const indices = getIndices(angleSweep ? 4 : 3);
     const offset: TLHandle = { id: 'offset', ...midpoint, index: indices[indices.length - 1], type: 'vertex', canSnap: false };
     if (status === 'linked') return [offset];
     const angle = angleSweep ? Math.atan2(end.y - start.y, end.x - start.x) + angleSweep : 0;
     return [{ id: 'start', ...start, index: indices[0], type: 'vertex', canSnap: false },
-      { id: 'end', ...end, index: indices[1], type: 'vertex', canSnap: false },
+      { id: 'end', ...witnessEnd, index: indices[1], type: 'vertex', canSnap: false },
       ...(angleSweep ? [{ id: 'angle', x: start.x + Math.cos(angle) * length, y: start.y + Math.sin(angle) * length, index: indices[2], type: 'vertex' as const, canSnap: false }] : []), offset];
   }
   override onHandleDrag: TLOnHandleDragHandler<CadDimensionShape> = (shape, { handle }) => {
@@ -349,6 +351,11 @@ export class CadDimensionShapeUtil extends ShapeUtil<CadDimensionShape> {
       const radius = Math.hypot(delta.x, delta.y);
       return { id: shape.id, type: shape.type, ...origin, props: { endX: delta.x, endY: delta.y, angleSweep: sweep,
         offset: Math.max(8 * shape.props.decorationScale, radius + shape.props.offset) - radius } };
+    }
+    if (shape.props.linearAxis) {
+      const axis = shape.props.linearAxis === 'horizontal' ? 'x' : 'y';
+      const original = axis === 'x' ? shape.props.endX : shape.props.endY;
+      if (Math.abs(handle.id === 'end' ? handle[axis] : original - handle[axis]) < 1e-6) return;
     }
     if (handle.id === 'end') return { id: shape.id, type: shape.type, props: { endX: handle.x, endY: handle.y } };
     const c = Math.cos(shape.rotation), s = Math.sin(shape.rotation);

@@ -61,7 +61,7 @@ export function DrawingGuideOverlay() {
   const editor = useEditor(), t = useGuideText(), snapText = useSnapText();
   const [rotation, setRotation] = useState<{ id: string; revision: string; pivot: CadPoint } | null>(null);
   const state = useValue('Document guidelines overlay', () => ({
-    draft: twoPointGuideDraft(editor).get(), pageId: editor.getCurrentPageId(), guides: readDrawingGuides(editor), bounds: editor.getViewportPageBounds(),
+    readonly: editor.getInstanceState().isReadonly, draft: twoPointGuideDraft(editor).get(), pageId: editor.getCurrentPageId(), guides: readDrawingGuides(editor), bounds: editor.getViewportPageBounds(),
     zoom: editor.getZoomLevel(), settings: readCadSettings(editor), selected: selectedDrawingGuide(editor).get(),
     preview: drawingGuideDrag(editor).get(), canEdit: canDragDrawingGuide(editor), pickSnap: drawingPickGuideSnap(editor).get(),
     grab: drawingPickGrabIndicator(editor).get(), revision: drawingGuidesRevision(editor),
@@ -97,11 +97,12 @@ export function DrawingGuideOverlay() {
     rotation?.id === selectedGuide.id && rotation.revision === state.revision ? rotation.pivot : undefined);
   return <>
     <svg width={1} height={1} className="drawing-guide-overlay" data-testid="drawing-guide-overlay" data-page={state.pageId} aria-hidden="true">
-      {state.draft && state.draft.page === state.pageId && state.draft.revision === state.revision && <g data-testid="two-point-guide-preview">
+      {state.draft?.first && !state.readonly && state.draft.page === state.pageId && state.draft.revision === state.revision &&
+        (!state.draft.reference || state.draft.reference.guide.id === state.selected) && <g data-testid="two-point-guide-preview">
         {state.draft.geometry && <line {...lineProps(state.draft.geometry)} className="drawing-guide-preview"
           strokeWidth={2 * scale} strokeDasharray={`${6 * scale} ${3 * scale}`}/>}
         {state.draft.geometry && <text data-testid="two-point-guide-angle" x={state.draft.first.x + 10 * scale} y={state.draft.first.y + 18 * scale}
-          fontSize={12 * scale} strokeWidth={3 * scale} className="rf-cv-label drawing-guide-target-label">{previewLabel(state.draft.geometry)}</text>}
+          fontSize={12 * scale} strokeWidth={3 * scale} className="rf-cv-label drawing-guide-target-label">{state.draft.reference && state.draft.geometry.axis !== 'angle' && `${state.draft.geometry.axis === 'x' ? 270 : 0}° · `}{previewLabel(state.draft.geometry)}</text>}
         <circle cx={state.draft.first.x} cy={state.draft.first.y} r={4 * scale} className="drawing-guide-target" strokeWidth={1.5 * scale}/>
       </g>}
       {visibleGuides.map(guide => <g key={guide.id} data-guide-id={guide.id} data-guide-axis={guide.axis} data-guide-position={guide.position}

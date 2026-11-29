@@ -1,4 +1,4 @@
-import type { Editor } from '@tldraw/tldraw';
+import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { bernsteinRoots } from './cad-bernstein-roots';
 import { contourSegments, cubicAt, nodeAt, splitCubic, validContours, type CadContour, type CadNodeMode } from './cad-curves';
 import { cadSelectedShapes, convertedCurvePaint, shapeCadContours } from './cad-editing';
@@ -217,20 +217,37 @@ export function prepareCadKnife(editor: Editor, settings: CadSettings, swap: boo
   const target = shapes.find(shape => shape.id === selected[swap ? 1 : 0])!;
   const blade = shapes.find(shape => shape.id === selected[swap ? 0 : 1])!;
   if (blade.parentId !== target.parentId) throw new CadOperationError('mixed-parents');
-  if (editor.getBindingsInvolvingShape(target.id).length ||
-      consumeBlade && editor.getBindingsInvolvingShape(blade.id).length) throw new CadOperationError('bound');
+  if (consumeBlade && editor.getBindingsInvolvingShape(blade.id).length) throw new CadOperationError('bound');
   const bladeContours = ['cad-path', 'line', 'cad-bezier'].includes(blade.type) ? shapeCadContours(editor, blade) : [];
   const edge = bladeContours[0];
   if (bladeContours.length !== 1 || edge.closed || edge.nodes.length !== 2 ||
       edge.nodes[0].outX || edge.nodes[0].outY || edge.nodes[1].inX || edge.nodes[1].inY)
     throw new CadOperationError('knife-blade');
-  if (!['cad-bezier', 'cad-path', 'line'].includes(target.type)) throw new CadOperationError('knife-target');
+  return prepareKnifePlan(editor, settings, target, edge.nodes[0], edge.nodes[1], blade.id, consumeBlade);
+}
+
+export function isKnifeTarget(shape: TLShape | null | undefined): boolean {
+  return !!shape && ['cad-bezier', 'cad-path', 'line'].includes(shape.type);
+}
+
+/** The blade is specified in page coordinates and never becomes an artwork record. */
+export function prepareDrawnKnife(editor: Editor, settings: CadSettings, start: CadPoint, end: CadPoint): CadKnifePlan {
+  if (editor.getSelectedShapeIds().length !== 1) throw new CadOperationError('knife-selection');
+  const [target] = cadSelectedShapes(editor, true);
+  if (target.id !== editor.getSelectedShapeIds()[0]) throw new CadOperationError('knife-target');
+  return prepareKnifePlan(editor, settings, target, start, end);
+}
+
+function prepareKnifePlan(editor: Editor, settings: CadSettings, target: TLShape, start: CadPoint, end: CadPoint,
+  bladeId?: TLShapeId, consumeBlade = false): CadKnifePlan {
+  if (!isKnifeTarget(target)) throw new CadOperationError('knife-target');
+  if (editor.getBindingsInvolvingShape(target.id).length) throw new CadOperationError('bound');
   const contours = shapeCadContours(editor, target);
   const paint = convertedCurvePaint(editor, target);
   if (contours.length === 1 && !contours[0].closed && cadPaintHasFill(paint)) throw new CadOperationError('knife-fill');
   const name = drawingObjectName(target);
   const fillRule = (target.props as { fillRule?: FillRule }).fillRule ?? 'evenodd';
-  const { pieces, cutPoints } = cutCadContours(contours, edge.nodes[0], edge.nodes[1], fillRule);
+  const { pieces, cutPoints } = cutCadContours(contours, start, end, fillRule);
   const result = pieces.map((piece, index) => {
     const shape = sourceCurveResult(editor, target, piece, fillRule, paint);
     return { ...shape, meta: { ...shape.meta, omsObjectName: `${name} (${index + 1})` } };
@@ -240,8 +257,8 @@ export function prepareCadKnife(editor: Editor, settings: CadSettings, swap: boo
   if (paint.dash.length) warnings.push('knife-dash');
   return {
     ...makeCadPlan(editor, settings, pieces.flat(), {
-      name, fillRule, sourceIds: [target.id, blade.id],
-      removeIds: consumeBlade ? [target.id, blade.id] : [target.id], shapes: result,
+      name, fillRule, sourceIds: bladeId ? [target.id, bladeId] : [target.id],
+      removeIds: consumeBlade && bladeId ? [target.id, bladeId] : [target.id], shapes: result,
       warnings,
     }),
     cutPoints,

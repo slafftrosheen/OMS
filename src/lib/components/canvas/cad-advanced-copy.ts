@@ -4,6 +4,8 @@ import { locale } from 'svelte-i18n';
 
 const en = {
   knife: 'Knife',
+  knifeDraw: 'Draw cutting line', knifePickTarget: 'Select a curve or a path to cut.',
+  knifeDrawHint: 'Drag across the artwork or click the two ends of the cutting line.', knifeDiscard: 'Discard preview',
   knifeHelp: 'Select a CAD object, then Shift-select a straight two-point line in the same group or page. For closed artwork, extend the line across every crossing. Preview the two sides and their cut edges before applying.',
   knifeTarget: 'Object to cut', knifeBlade: 'Knife line', knifeSwap: 'Swap roles', knifeRemove: 'Remove knife line after cutting',
   knifeObjects: 'Resulting objects', knifeCrossings: 'Crossings',
@@ -160,6 +162,8 @@ const en = {
 type Dictionary = { [K in keyof typeof en]: string };
 const ru: Dictionary = {
   knife: 'Нож',
+  knifeDraw: 'Провести линию разреза', knifePickTarget: 'Выберите кривую или контур для разрезания.',
+  knifeDrawHint: 'Проведите линию через объект или укажите две точки разреза.', knifeDiscard: 'Сбросить предпросмотр',
   knifeHelp: 'Выберите CAD-объект, затем с Shift выберите прямую из двух точек в той же группе или на той же странице. Для замкнутых фигур проведите линию через все пересечения. Перед применением проверьте обе части и кромки разреза.',
   knifeTarget: 'Разрезаемый объект', knifeBlade: 'Линия разреза', knifeSwap: 'Поменять местами', knifeRemove: 'Удалить линию после разрезания',
   knifeObjects: 'Объектов в результате', knifeCrossings: 'Пересечения',
@@ -315,6 +319,8 @@ const ru: Dictionary = {
 };
 const lv: Dictionary = {
   knife: 'Griezt ar nazi',
+  knifeDraw: 'Novilkt griezuma līniju', knifePickTarget: 'Atlasiet griežamo līkni vai kontūru.',
+  knifeDrawHint: 'Velciet līniju pāri objektam vai noklikšķiniet abos griezuma līnijas galapunktos.', knifeDiscard: 'Atmest priekšskatījumu',
   knifeHelp: 'Atlasiet CAD objektu, tad ar Shift atlasiet taisnu divpunktu līniju tajā pašā grupā vai lapā. Slēgtam objektam pagariniet līniju pāri visiem krustpunktiem. Pirms griešanas pārbaudiet abas daļas un griezuma malas.',
   knifeTarget: 'Griežamais objekts', knifeBlade: 'Griezuma līnija', knifeSwap: 'Mainīt lomas', knifeRemove: 'Pēc griešanas dzēst griezuma līniju',
   knifeObjects: 'Iegūtie objekti', knifeCrossings: 'Krustpunkti',

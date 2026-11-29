@@ -15,6 +15,68 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} draws a knife blade on the canvas, previews the cut and undoes both pieces together`, async ({ page }) => {
+    await load(page, mode);
+    const before = await scene(page);
+    await page.evaluate(() => (window as any).__drawingFixture.viewAt({ x: 60, y: 40 }, 1.5));
+    await page.getByTestId('drawing-tool-knife').click();
+    await pick(page, 'shape:corel-a');
+    await expect.poll(async () => (await scene(page)).selected).toEqual(['shape:corel-a']);
+    const [start, end] = await page.evaluate(() => [{ x: 11, y: -20 }, { x: 11, y: 125 }].map(p => (window as any).__drawingFixture.pagePoint(p)));
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    if (mode === 'order') await page.mouse.up();
+    await page.mouse.move(end.x, end.y, { steps: 5 });
+    await expect(page.getByTestId('drawing-knife-blade')).toHaveCount(1);
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+    if (mode === 'order') await page.mouse.down();
+    await page.mouse.up();
+    const panel = page.getByTestId('drawing-cad-knife');
+    await expect(panel.getByTestId('drawing-cad-apply-plan')).toBeEnabled();
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+    await panel.getByTestId('drawing-cad-apply-plan').click();
+    await expect.poll(async () => (await scene(page)).selected.length).toBe(2);
+    const after = await scene(page);
+    expect(after.shapes.length).toBe(before.shapes.length + 1);
+    expect(after.shapes.filter((s: any) => after.selected.includes(s.id)).map((s: any) => s.meta.omsObjectName).sort()).toEqual(['Letter A (1)', 'Letter A (2)']);
+    await page.getByTestId('drawing-undo').click();
+    expect((await artwork(page)).sort((a: any, b: any) => a.id.localeCompare(b.id))).toEqual(before.shapes.filter((s: any) => s.id.startsWith('shape:corel-')).sort((a: any, b: any) => a.id.localeCompare(b.id)));
+  });
+
+  test(`${mode} spaces artwork along a guideline angle with a measured gap and one undo`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    await tree.getByRole('treeitem', { name: 'Letter A', exact: true }).click();
+    await tree.getByRole('treeitem', { name: 'Panel B', exact: true }).click({ modifiers: ['Control'] });
+    await page.getByTestId('drawing-guides-toggle').click();
+    await page.getByTestId('drawing-guide-add-axis').selectOption('angle');
+    await page.getByTestId('drawing-guide-add').click();
+    await page.getByTestId('drawing-arrange-toggle').click();
+    await page.getByRole('combobox', { name: 'Arrange task', exact: true }).selectOption('align');
+    const panel = page.getByTestId('drawing-arrangement');
+    await panel.getByLabel('Spacing method').selectOption('exact');
+    await panel.getByLabel('Gap (mm)', { exact: true }).fill('12.7');
+    await panel.getByText('Angled distribution', { exact: true }).click();
+    const angle = panel.getByLabel('Travel angle (°)');
+    await angle.fill('');
+    await expect(page.getByTestId('drawing-arrange-at-angle')).toBeDisabled();
+    await panel.getByRole('button', { name: /Use selected guideline angle/ }).click();
+    await expect(angle).toHaveValue('45');
+    const before = await artwork(page);
+    await page.getByTestId('drawing-arrange-at-angle').click();
+    await expect(panel.getByRole('status')).toContainText('12.7');
+    const after = await artwork(page);
+    const first = after.find((shape: any) => shape.id === 'shape:corel-a');
+    const second = after.find((shape: any) => shape.id === 'shape:corel-b');
+    expect(first).toEqual(before.find((shape: any) => shape.id === first.id));
+    // 45-degree travel projects both corners of these 160 x 100 rectangular outlines.
+    expect((second.x - second.y - 160 - 100) * Math.SQRT1_2).toBeCloseTo(48, 5);
+    expect(second.x + second.y).toBeCloseTo(200, 5);
+    await page.getByTestId('drawing-undo').click();
+    expect(await artwork(page)).toEqual(before);
+  });
+
   test(`${mode} subdivides selected compound edges from the Shape property bar`, async ({ page }) => {
     await load(page, mode);
     await page.getByTestId('drawing-objects-toggle').click();

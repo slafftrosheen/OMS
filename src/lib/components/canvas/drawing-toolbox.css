@@ -134,3 +134,13 @@
 @media (pointer: coarse) {
   .drawing-customize-options label, .drawing-corel-tools .drawing-customize-trigger { min-height: 44px; }
 }
+
+.drawing-workspace:not(.is-compact):has(.drawing-corel-tools[data-columns="2"]) {
+  --drawing-rail: calc(2 * var(--drawing-tool-slot) + 12px);
+}
+.drawing-workspace:not(.is-compact) .drawing-corel-tools[data-columns="2"] .drawing-tool-section {
+  grid-template-columns: repeat(2, var(--drawing-tool-slot));
+  column-gap: 2px;
+}
+.drawing-customize-layout { display: grid; gap: 3px; font-size: 11px; }
+.drawing-customize-layout select { width: 100%; min-height: 26px; background: var(--bg-2); border: 1px solid var(--border); }

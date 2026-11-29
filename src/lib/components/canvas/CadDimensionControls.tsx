@@ -2,7 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
 import { useCadText } from './cad-copy';
 import { createCadDimension, detachCadDimension, relinkCadDimension } from './cad-geometry';
-import { CAD_DIMENSION_KINDS, CAD_DIMENSION_SOURCE_LIMIT, angularDimensionPoints, circularDimensionPoints, dimensionSources, getDimensionEndpoints, radialDimensionKind, type CadDimensionKind, type DimensionSource } from './cad-dimension-links';
+import { CAD_DIMENSION_KINDS, CAD_DIMENSION_SOURCE_LIMIT, dimensionToolAxis, angularDimensionPoints, circularDimensionPoints, dimensionSources, getDimensionEndpoints, radialDimensionKind, type CadDimensionKind, type DimensionSource } from './cad-dimension-links';
 import { CAD_MAX_COORDINATE, canvasLengthToUnit, readCadSettings, unitLengthToCanvas, unitMm, type CadSettings } from './cad-settings';
 import { captureToolkitControls } from './toolkit-controls';
 import { CAD_DIMENSION_MARKERS, CAD_DIMENSION_MAX_ANNOTATION_SIZE, dimensionSettingsRevision, readDimensionOptions, updateCadDimensionOptions, validDimensionAnnotationSize, validDimensionOptions,
@@ -35,13 +35,17 @@ export function CadDimensionControls({ settings }: { settings: CadSettings | nul
       dimension: dimension as CadDimensionShape | undefined,
       revision: dimension && dimensionSettingsRevision(editor, dimension as CadDimensionShape),
       status: dimension && getDimensionEndpoints(editor, dimension).status,
-      kind: dimension?.props.link?.kind ?? dimension?.props.radialKind ?? (dimension?.props.angleSweep ? 'angular' as const : undefined),
+      toolAxis: dimensionToolAxis(editor.getCurrentToolId()),
+      kind: dimension?.props.link?.kind ?? dimension?.props.linearAxis ?? dimension?.props.radialKind ?? (dimension?.props.angleSweep ? 'angular' as const : undefined),
       angular: !!angularDimensionPoints(editor, sources),
       circular: sources.length === 1 && !!circularDimensionPoints(sources[0]),
       editable: canWriteCadSnapSettings(editor) && captureToolkitControls(editor).canEditSelection &&
         !sources.some(shape => ['order-details', 'order-address', 'profile-7st'].includes(shape.type)),
     };
   }, [editor]);
+  useEffect(() => {
+    if (state.toolAxis) setDirection(state.toolAxis);
+  }, [state.toolAxis]);
   const preferred = direction ?? state.kind ?? 'horizontal';
   const available = (kind: CadDimensionKind) => kind === 'angular' ? state.angular : !radialDimensionKind(kind) || state.circular;
   const kind = available(preferred) ? preferred : 'horizontal';
@@ -50,6 +54,7 @@ export function CadDimensionControls({ settings }: { settings: CadSettings | nul
   const overLimit = state.count > CAD_DIMENSION_SOURCE_LIMIT;
   function run(operation: () => boolean) {
     const ok = operation();
+    if (ok && state.toolAxis) editor.setCurrentTool('select');
     setResult({ selection: editor.getSelectedShapeIds().join(' '), ok });
   }
   return <>

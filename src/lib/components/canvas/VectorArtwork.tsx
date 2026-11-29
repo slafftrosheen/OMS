@@ -17,7 +17,7 @@ export function VectorPathArtwork({ id, data, fillRule, paint: p, live }: {
     g = p.gradient,
     r = p.raster;
   let fill: React.ReactNode = r?.repeat ? (
-    <path d={data} fill={`url(#${prefix}-texture)`} fillRule={fillRule} fillOpacity={p.fillOpacity} stroke="none" />
+    <path data-oms-artwork={live ? "fill" : undefined} d={data} fill={`url(#${prefix}-texture)`} fillRule={fillRule} fillOpacity={p.fillOpacity} stroke="none" />
   ) : r ? (
     <g clipPath={`url(#${prefix}-boundary)`}>
       <image
@@ -32,6 +32,7 @@ export function VectorPathArtwork({ id, data, fillRule, paint: p, live }: {
   ) : (
     <path
       d={data}
+      data-oms-artwork={live ? "fill" : undefined}
       fill={g ? `url(#${prefix}-gradient)` : p.fill}
       fillRule={fillRule}
       fillOpacity={p.fillOpacity}
@@ -45,6 +46,7 @@ export function VectorPathArtwork({ id, data, fillRule, paint: p, live }: {
       <path
         d={data}
         fill="none"
+        data-oms-artwork={live ? "outline" : undefined}
         stroke={p.stroke}
         strokeWidth={p.strokeWidth}
         style={live ? { strokeWidth: canvasStrokeWidth(p) } : undefined}

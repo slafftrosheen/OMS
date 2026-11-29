@@ -19,7 +19,115 @@ async function drawWith(page: Page, key: string) {
   await page.mouse.move(canvas.x + 200, canvas.y + 180, { steps: 10 }); await page.mouse.up();
 }
 
+test('Order preserves measured form height when the canvas culls offscreen forms', async ({ page }) => {
+  await open(page, 'order');
+  const id = await page.evaluate(() => {
+    const fixture = (window as any).__drawingFixture;
+    const shape = fixture.inspect().shapes.find((entry: any) => entry.type === 'order-details');
+    const bounds = fixture.bounds(shape.id);
+    fixture.viewAt({ x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 }, .05);
+    return shape.id as string;
+  });
+  const measured = () => page.evaluate(id => {
+    const shape = (window as any).__drawingFixture.inspect().shapes.find((entry: any) => entry.id === id);
+    const content = document.getElementById(id)?.firstElementChild as HTMLElement | null;
+    const width = content?.offsetWidth ?? 0;
+    return { width, saved: shape.props.h, expected: width ? Math.max(80, content!.offsetHeight) * shape.props.w / width : 0 };
+  }, id);
+  await expect.poll(async () => {
+    const { width, saved, expected } = await measured();
+    return width > 0 && Math.abs(saved - expected) < .01;
+  }).toBe(true);
+  const original = (await measured()).saved;
+  await page.evaluate(id => {
+    const notes = document.getElementById(id)!.querySelector('textarea')!;
+    notes.style.height = (notes.offsetHeight + 120) + 'px';
+  }, id);
+  await expect.poll(async () => (await measured()).saved).toBeGreaterThan(original);
+  const expandedHeight = (await measured()).saved;
+  await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+  await expect.poll(async () => (await measured()).width).toBe(0);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect((await measured()).saved).toBe(expandedHeight);
+});
+
 for (const mode of ['idea', 'order']) {
+  test(`${mode} manages sheets from Layout Pages while preserving the original artwork`, async ({ page }) => {
+    await open(page, mode);
+    const initial = await scene(page);
+    const pages = page.locator('[data-drawing-submenu="pages"]');
+    const menu = async () => {
+      await page.locator('[data-drawing-menu="layout"] > summary').click();
+      await pages.locator('> summary').hover();
+    };
+    const command = (name: string) => pages.getByRole('button', { name, exact: true });
+    await menu();
+    await expect(command('Move page earlier')).toBeDisabled();
+    if (mode === 'idea') {
+      await command('Insert page before').click();
+      await expect.poll(async () => (await scene(page)).page.id).not.toBe(initial.page.id);
+      const added = (await scene(page)).page.id;
+      const order = () => page.locator('.drawing-page-tab').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-page')));
+      expect(await order()).toEqual([added, initial.page.id]);
+      await menu(); await command('Move page later').click();
+      expect(await order()).toEqual([initial.page.id, added]);
+      await page.getByTestId('drawing-undo').click();
+      expect(await order()).toEqual([added, initial.page.id]);
+      await page.getByTestId('drawing-page-navigator').selectOption(initial.page.id);
+      await menu();
+    } else {
+      await expect(command('Insert page before')).toBeDisabled();
+      await expect(command('Insert page after')).toBeDisabled();
+      await expect(command('Move page later')).toBeDisabled();
+    }
+    await command('Rename page…').click();
+    const field = page.getByTestId('drawing-rename-page');
+    await expect(field).toBeFocused();
+    // Embedded order forms measure their content after mount. Capture their
+    // final geometry immediately before the rename transaction.
+    const beforeRename = await scene(page);
+    await field.fill('CNC cut sheet');
+    await field.press('Enter');
+    await expect.poll(async () => (await scene(page)).page.name).toBe('CNC cut sheet');
+    expect((await scene(page)).page.meta).toEqual(initial.page.meta);
+    expect((await scene(page)).shapes).toEqual(beforeRename.shapes);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).page.name).toBe(initial.page.name);
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await menu();
+    await expect(command('Rename page…')).toBeDisabled();
+    await expect(command('Insert page after')).toBeDisabled();
+  });
+
+  test(`${mode} Wireframe reveals cutting contours at low zoom and keeps the saved drawing intact`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing=1`);
+    await page.getByRole('button', { name: 'Load Corel editing example' }).click();
+    const workspace = page.getByTestId('drawing-workspace');
+    const artwork = workspace.locator('.tl-shape[data-shape-type="cad-bezier"]');
+    const fill = artwork.locator('[data-oms-artwork="fill"]').first();
+    const outline = artwork.locator('[data-oms-artwork="outline"]').first();
+    await expect(fill).toHaveCSS('fill', 'rgb(37, 99, 235)');
+    const before = await scene(page);
+    const path = await outline.getAttribute('d');
+    expect(path?.match(/M/gi)).toHaveLength(2);
+    const view = page.locator('[data-drawing-menu="view"] > summary');
+    await view.click();
+    await page.getByTestId('drawing-menu-wireframe').click();
+    await expect(workspace).toHaveAttribute('data-drawing-wireframe', 'true');
+    await expect(fill).toHaveCSS('fill', 'none');
+    await expect(outline).not.toHaveCSS('stroke', 'none');
+    await page.evaluate(() => (window as any).__drawingFixture.viewAt({ x: 80, y: 50 }, .25));
+    await expect(outline).toHaveCSS('stroke-width', '4px');
+    expect(await outline.getAttribute('d')).toBe(path);
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await view.click();
+    await page.getByTestId('drawing-menu-wireframe').click();
+    await expect(fill).toHaveCSS('fill', 'rgb(37, 99, 235)');
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+    expect((await scene(page)).page).toEqual(before.page);
+  });
+
   test(`${mode} mounts without scheduler errors and synchronizes native grid snapping`, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => { errors.push(error.message); console.log('Canvas page error:', error.stack); });

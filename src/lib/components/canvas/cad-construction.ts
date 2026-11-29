@@ -53,7 +53,7 @@ export function threePointBoxGeometry(kind: 'rectangle' | 'ellipse', a: CadPoint
 }
 
 export interface CadConstruction {
-  kind: ThreePointKind | 'angle'; points: CadPoint[]; pointer: CadPoint | null; valid: boolean;
+  kind: ThreePointKind | 'angle' | 'knife'; points: CadPoint[]; pointer: CadPoint | null; valid: boolean;
 }
 export function threePointHintKey({ kind, points }: CadConstruction) {
   if (kind === 'rectangle' || kind === 'ellipse') {

@@ -10,9 +10,10 @@ import {installDrawingTextUtil} from './shapes/DrawingTextShape';
 import {installDrawingFonts} from './drawing-fonts';
 import {installDrawingTextDefaults} from './drawing-text-defaults';
 import { installDrawingDimensionCopies } from './drawing-dimension-copies';
-import {CadCircleTool,CadDimensionTool} from './CadTwoPointTool';
+import {CadCircleTool,CadDimensionTool,CadHorizontalDimensionTool,CadVerticalDimensionTool} from './CadTwoPointTool';
 import {CadAngularDimensionTool} from './CadAngularDimensionTool';
 import {CadRectangleTool,CadEllipseTool,CadPentagonTool,CadStarTool,CadTriangleTool,CadDiamondTool} from './CadBoxTool';
+import { CadKnifeTool } from './CadKnifeTool';
 import { CadGuideTool } from './CadGuideTool';
 import {CadArcThreePointTool,CadCircleThreePointTool,CadRectangleThreePointTool,CadEllipseThreePointTool} from './CadThreePointTool';
 import {CadConstructionOverlay} from './CadConstructionOverlay';
@@ -383,7 +384,7 @@ export function CanvasApp({
                     snapshot={initialSnapshot as any}
                     cameraOptions={DRAWING_CAMERA_OPTIONS}
                     shapeUtils={customShapeUtils}
-                    tools={[CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadAngularDimensionTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
+                    tools={[CadKnifeTool, CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
                     onMount={handleMount}
                     hideUi={hideUI}
                     components={drawingUi}
