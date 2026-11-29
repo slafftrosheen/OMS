@@ -197,6 +197,56 @@ describe('CAD region shaping', () => {
     a.x !== b.x || a.y !== b.y || c.x !== d.x || c.y !== d.y
   );
 
+  it('creates exterior-only boundary curves for a ring, an enclosed island and a disjoint part', () => {
+    const f = fixture(), outside = ellipse(0, 0), hole = ellipse(0, 0, 50, 50);
+    const source = shape(f, 'sheet', [outside, hole]);
+    const island = shape(f, 'island', [rect(-4, -4, 8, 8)]);
+    const tab = shape(f, 'tab', [rect(200, 20, 14, 8)], { meta: { omsProductionLayer: 'cut', omsObjectName: 'Tab' } });
+    f.editor.setSelectedShapes([tab, source, island]);
+    const before = cadRevision(f.editor);
+    const plan = prepareCadShaping(f.editor, settings, { ...opts, operation: 'boundary', keepSources: false });
+    assert.equal(cadRevision(f.editor), before);
+    assert.deepEqual(plan.removeIds, []);
+    assert.equal(plan.contours.length, 2);
+    assert.equal(curvedSpans(plan.contours).length, 4);
+    near(area(plan.contours), area([outside]) + 14 * 8, 0.1);
+    assert.equal(plan.shapes![0].aboveSourceId, tab);
+    assert.equal(plan.shapes![0].meta?.omsVectorPaint.fill, 'none');
+    assert.ok(applyCadPlan(f.editor, plan));
+    assert.equal(f.only().meta.omsObjectName, 'Boundary');
+    assert.equal(f.only().meta.omsProductionLayer, 'cut');
+    assert.ok([source, island, tab].every(id => f.shapes.has(id)));
+    const entities = new DxfParser().parseSync(buildCadDxf(f.editor, 'selected', settings).text)!.entities;
+    assert.deepEqual(entities.map(entity => entity.type).sort(), ['LWPOLYLINE', 'SPLINE']);
+    f.editor.bailToMark(f.marks[0].id);
+    assert.equal(cadRevision(f.editor), before);
+    f.editor.setSelectedShapes([source]);
+    assert.equal(prepareCadShaping(f.editor, settings, { ...opts, operation: 'boundary' }).contours.length, 1);
+  });
+
+  it('uses stacking order for directional differences and independently retains the cutters or target', () => {
+    const f = fixture(), parentId = 'shape:g';
+    f.editor.createShape({ id: parentId, type: 'group', x: 30, y: -12, rotation: .2 });
+    const back = shape(f, 'back', [rect(0, 0, 100, 100)], { parentId });
+    const middle = shape(f, 'centre', [rect(80, 0, 20, 80)], { parentId });
+    const front = shape(f, 'front', [rect(60, 20, 100, 20)], { parentId });
+    f.editor.setSelectedShapes([middle, front, back]);
+    const fromFront = prepareCadShaping(f.editor, settings, { ...opts, operation: 'frontMinusBack', keepTrimCutters: false });
+    assert.equal(fromFront.shapes![0].aboveSourceId, front);
+    assert.deepEqual(fromFront.removeIds, [back, middle]);
+    near(area(fromFront.contours), 1200, .1);
+    const fromBack = prepareCadShaping(f.editor, settings, { ...opts, operation: 'backMinusFront', keepTrimTarget: false });
+    assert.equal(fromBack.shapes![0].aboveSourceId, back);
+    assert.deepEqual(fromBack.removeIds, [back]);
+    near(area(fromBack.contours), 8000, .1);
+    f.editor.setSelectedShapes([front, middle, back]);
+    assert.equal(applyCadPlan(f.editor, fromBack), false);
+    const fresh = prepareCadShaping(f.editor, settings, { ...opts, operation: 'backMinusFront', keepTrimTarget: false });
+    assert.ok(applyCadPlan(f.editor, fresh));
+    assert.equal(f.only().parentId, parentId);
+    assert.ok(!f.shapes.has(back) && f.shapes.has(front) && f.shapes.has(middle));
+  });
+
   it('retains Bézier spans of disjoint rings and holes and exports real DXF splines', () => {
     const f = fixture(), outside = ellipse(0, 0), hole = ellipse(0, 0, 40, 40), separate = ellipse(310, -80, 45, 25);
     const a = shape(f, 'ring', [outside, hole]), b = shape(f, 'separate', [separate]);

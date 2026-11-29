@@ -115,3 +115,29 @@ test('tool names persist across canvases and automatically make room on narrow s
   await toggle.click();
   await expect(name).toBeHidden();
 });
+
+test('quick customize hides tool families, keeps Pick and restores the toolbox across canvases', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 680 });
+  await page.goto('/drawing-workspace.html?mode=idea');
+  const customize = page.getByTestId('drawing-customize-tools');
+  const dialog = page.getByRole('dialog', { name: 'Customize toolbox' });
+  await page.getByTestId('drawing-tool-rectangle').focus();
+  await customize.focus();
+  await page.keyboard.press('Enter');
+  const rectangle = dialog.getByRole('checkbox', { name: 'Rectangle', exact: true });
+  await expect(dialog.getByRole('checkbox', { name: 'Pick tools', exact: true })).toBeDisabled();
+  await rectangle.focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('drawing-tool-rectangle')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(customize).toBeFocused();
+  await expect(page.getByTestId('drawing-tool-select')).toHaveAttribute('tabindex', '0');
+  await page.goto('/drawing-workspace.html?mode=order');
+  await expect(page.getByTestId('drawing-tool-select')).toBeVisible();
+  await expect(page.getByTestId('drawing-tool-rectangle')).toHaveCount(0);
+  await customize.click();
+  await expect(rectangle).not.toBeChecked();
+  await dialog.getByRole('button', { name: 'Restore all tools' }).click();
+  await expect(rectangle).toBeChecked();
+  await expect(page.getByTestId('drawing-tool-rectangle')).toBeVisible();
+});

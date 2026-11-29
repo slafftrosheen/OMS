@@ -22,7 +22,7 @@ import { getSelectedCadNode, selectCadNode, setCadNodeEditing } from './cad-node
 import { prepareCadJoin, type CadJoinOptions, type CadJoinPlan } from './cad-join';
 import { prepareCadKnife, type CadKnifePlan } from './cad-knife';
 import { applyCadCompound } from './cad-compound';
-import { prepareCadShaping, type CadShapingOptions } from './cad-shaping';
+import { isShapingDifference, isShapingOperation, prepareCadShaping, shapingOperations, type CadShapingOptions, type ShapingOperation } from './cad-shaping';
 import { decodeDxfAsync, dxfContainsText } from './cad-dxf-decode';
 import { prepareCadText, getCadFont, isCadTextSingleLine, DEFAULT_TEXT_LAYOUT, type CadTextLayout, type CadTextPlan } from './cad-text';
 import { planDxfImport, readCadDxfAsync, type CadImportPlan, type DxfDrawing } from './cad-import';
@@ -31,7 +31,7 @@ import { drawingFileKind, DXF_FILE_ACCEPT } from './drawing-file-types';
 import type { DrawingImportQueue, QueuedImportControls } from './drawing-ui-requests';
 import { useDrawingText } from './drawing-copy';
 
-export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'importVector' | 'publishPdf' | 'shaping' | 'offset' | 'midline' | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'gradientFill' | 'ellipse' | 'polygon' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
+export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'importVector' | 'publishPdf' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'gradientFill' | 'ellipse' | 'polygon' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
 export type CadTask = 'draw' | 'edit' | 'paint' | 'document' | 'files' | 'trace' | 'preflight';
 type SharedProps = { settings: CadSettings | null; revision: string; disabled: boolean };
 type Review<T extends CadPlan = CadPlan> = { plan: T; inputKey: string };
@@ -103,6 +103,7 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
   } : undefined;
   const [cornerFocus, setCornerFocus] = useState(0);
   const disabled = !state.controls.canEditSelection || state.protected;
+  const requestedShaping = isShapingOperation(focusRequest?.section) ? focusRequest.section : undefined;
   return <>
     {!settings && task !== 'paint' && <Message value="settingsRequired" />}
     {task !== 'preflight' && (state.controls.readOnly || state.controls.selectionLocked || state.protected) && <Message value="blocked" />}
@@ -121,8 +122,8 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
     <CurveNodes settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && (focusRequest?.section === 'nodes' || focusRequest?.section === 'convert' && !state.text)} sequence={focusRequest?.sequence} onCorner={() => setCornerFocus(value => value + 1)} />
     <JoinCurves settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && focusRequest?.section === 'join'} sequence={focusRequest?.sequence} />
     <KnifeCurves settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && focusRequest?.section === 'knife'} sequence={focusRequest?.sequence} />
-    <Shaping settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && ['shaping', 'offset', 'midline'].includes(focusRequest?.section ?? '')} sequence={focusRequest?.sequence}
-      requestedOperation={task === 'edit' && (focusRequest?.section === 'offset' || focusRequest?.section === 'midline') ? focusRequest.section : undefined} />
+    <Shaping settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && (focusRequest?.section === 'shaping' || !!requestedShaping)} sequence={focusRequest?.sequence}
+      requestedOperation={task === 'edit' ? requestedShaping : undefined} />
     </div><div hidden={task !== 'draw'}>
     <RectangleShapePanel settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'rectangle' ? focusRequest.sequence : undefined} />
     <EllipseSegmentControls settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'ellipse' ? focusRequest.sequence : undefined} />
@@ -525,7 +526,7 @@ function KnifeCurves({ settings, revision, disabled, focus, sequence }: SharedPr
 }
 
 function Shaping({ settings, revision, disabled, focus, sequence, requestedOperation }: SharedProps & {
-  focus: boolean; sequence?: number; requestedOperation?: 'offset' | 'midline';
+  focus: boolean; sequence?: number; requestedOperation?: ShapingOperation;
 }) {
   const editor = useEditor(); const { label } = useCadAdvancedText();
   const section = useRef<HTMLDetailsElement>(null); useFocusSection(section, focus, sequence);
@@ -535,24 +536,26 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
   const [operation, setOperation] = useState<CadShapingOptions['operation']>(requestedOperation ?? 'weld');
   const [tolerance, setTolerance] = useState('0.02'); const [values, setValues] = useUnitDraft(settings, { offset: '1' });
   const [join, setJoin] = useState<'round' | 'miter' | 'square'>('round'); const [keepSources, setKeepSources] = useState(true); const [targetId, setTargetId] = useState('');
+  const [keepTrimTarget, setKeepTrimTarget] = useState(true), [keepTrimCutters, setKeepTrimCutters] = useState(true);
+  const difference = isShapingDifference(operation);
   const [midlinePairing, setMidlinePairing] = useState<NonNullable<CadShapingOptions['midlinePairing']>>('auto');
   const [midlineMatching, setMidlineMatching] = useState<NonNullable<CadShapingOptions['midlineMatching']>>('auto');
   const [review, setReview] = useState<Review | null>(null); const [message, setMessage] = useState<CadAdvancedLabel | ''>(''); const [failed, setFailed] = useState(false);
   useEffect(() => { if (requestedOperation) { setOperation(requestedOperation); setMessage(''); } }, [requestedOperation, sequence]);
-  const inputKey = JSON.stringify([operation, tolerance, values.offset, join, keepSources, targetId, midlinePairing, midlineMatching, settings]);
-  const valid = Number.isFinite(number(tolerance)) && number(tolerance) >= 0.001 && number(tolerance) <= 1 && (operation === 'midline' ? selected.length === 2 : selected.length >= (operation === 'offset' ? 1 : 2)) &&
+  const inputKey = JSON.stringify([operation, tolerance, values.offset, join, keepSources, keepTrimTarget, keepTrimCutters, targetId, midlinePairing, midlineMatching, settings]);
+  const valid = Number.isFinite(number(tolerance)) && number(tolerance) >= 0.001 && number(tolerance) <= 1 && (operation === 'midline' ? selected.length === 2 : selected.length >= (operation === 'offset' || operation === 'boundary' ? 1 : 2)) &&
     (operation !== 'offset' || Number.isFinite(number(values.offset)) && number(values.offset) !== 0 && Math.abs(number(values.offset)) <= 1_000_000) && (operation !== 'trim' || selected.some(shape => shape.id === targetId));
   return <details ref={section} className="drawing-cad-section" data-testid="drawing-cad-shaping">
     <summary>{label('shaping')}</summary>
-    <p className="drawing-help">{label(operation === 'midline' ? 'midlineHelp' : 'selectionHelp')}</p>
+    <p className="drawing-help">{label(operation === 'midline' ? 'midlineHelp' : operation === 'boundary' ? 'boundaryHelp' : operation === 'frontMinusBack' ? 'frontMinusBackHelp' : operation === 'backMinusFront' ? 'backMinusFrontHelp' : 'selectionHelp')}</p>
     <form onSubmit={event => {
       event.preventDefault(); if (!settings || !valid || disabled || !canChange(editor)) return;
       setMessage(''); setReview(null);
-      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, toleranceMm: number(tolerance), offset: number(values.offset), join, keepSources, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching }), inputKey }); }
+      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, toleranceMm: number(tolerance), offset: number(values.offset), join, keepSources, keepTrimTarget, keepTrimCutters, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching }), inputKey }); }
       catch (error) { setFailed(true); setMessage(errorLabel(error)); }
     }}>
       <fieldset className="drawing-cad-fields" disabled={disabled || !settings}>
-        <Field label={label('operation')}><select value={operation} onChange={event => { setOperation(event.target.value as typeof operation); setMessage(''); }}>{(['weld', 'trim', 'intersect', 'offset', 'midline'] as const).map(value => <option key={value} value={value}>{label(value)}</option>)}</select></Field>
+        <Field label={label('operation')}><select value={operation} onChange={event => { setOperation(event.target.value as typeof operation); setMessage(''); }}>{shapingOperations.map(value => <option key={value} value={value}>{label(value)}</option>)}</select></Field>
         {operation === 'midline' && <>
           {selected.length === 2 && <p className="drawing-help">{label('midlineSources').replace(/\{(first|second)\}/g, (_match, key) => selected[key === 'first' ? 0 : 1].name)}</p>}
           <Field label={label('midlinePairing')}><select value={midlinePairing} data-testid="drawing-midline-pairing" onChange={event => { setMidlinePairing(event.target.value as typeof midlinePairing); setMessage(''); }}>
@@ -570,7 +573,10 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
           <p className="drawing-help">{label('offsetHelp')}</p>
         </>}
         <Field label={label('tolerance')}><input type="number" required step="any" min="0.001" max="1" value={tolerance} aria-invalid={!Number.isFinite(number(tolerance)) || number(tolerance) < 0.001 || number(tolerance) > 1} onChange={event => setTolerance(event.target.value)} /></Field>
-        <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>
+        {difference ? <>
+          <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimTarget} onChange={event => setKeepTrimTarget(event.target.checked)} /><span>{label('keepTrimTarget')}</span></label>
+          <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimCutters} onChange={event => setKeepTrimCutters(event.target.checked)} /><span>{label('keepTrimCutters')}</span></label>
+        </> : operation !== 'boundary' && <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>}
         <button type="submit" disabled={!valid}>{label('preview')}</button>
       </fieldset>
     </form>

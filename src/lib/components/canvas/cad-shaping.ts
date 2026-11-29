@@ -6,17 +6,31 @@ import { restoreShapingCurves, shapingSpan, type Polygon, type PolygonPoint } fr
 import { cadSelectedShapes, shapeCadContours } from './cad-editing';
 import { assertCadMergeContext, cadReferencePaintWarnings, sourceCurveResult } from './cad-source-result';
 import { makeCadPlan, CadOperationError, type CadPlan } from './cad-plans';
+import { newCadOutlinePaint } from './drawing-outline-defaults';
 import { offsetOpenPolyline } from './cad-open-offset';
 import { prepareMidline, type MidlineMatching, type MidlinePairing } from './cad-midline';
 import type { CadArcShape } from './shapes/CadShapes';
 
+export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary', 'offset', 'midline'] as const;
+export type ShapingOperation = typeof shapingOperations[number];
+
+export function isShapingOperation(value: string | undefined): value is ShapingOperation {
+  return shapingOperations.some(operation => operation === value);
+}
+
+export function isShapingDifference(operation: ShapingOperation): boolean {
+  return operation === 'trim' || operation === 'frontMinusBack' || operation === 'backMinusFront';
+}
+
 export interface CadShapingOptions {
-  operation: 'weld' | 'trim' | 'intersect' | 'offset' | 'midline';
+  operation: ShapingOperation;
   toleranceMm: number;
   offset: number;
   join: 'round' | 'miter' | 'square';
   keepSources: boolean;
   targetId?: string;
+  keepTrimTarget?: boolean;
+  keepTrimCutters?: boolean;
   midlinePairing?: MidlinePairing;
   midlineMatching?: MidlineMatching;
 }
@@ -38,13 +52,20 @@ function offsetArc(editor: Editor, source: TLShape, distance: number, tolerance:
   return { contours, shape };
 }
 
-function clip(a: Polygon[], b: Polygon[], operation: number, evenOdd = false): Polygon[] {
+function clip(a: Polygon[], b: Polygon[], operation: number, evenOdd = false, exteriorOnly = false): Polygon[] {
   const engine = new ClipperLib.Clipper();
   engine.StrictlySimple = true;
   engine.AddPaths(a, ClipperLib.PolyType.ptSubject, true);
   if (b.length) engine.AddPaths(b, ClipperLib.PolyType.ptClip, true);
   const result: Polygon[] = [],
     fill = evenOdd ? ClipperLib.PolyFillType.pftEvenOdd : ClipperLib.PolyFillType.pftNonZero;
+  if (exteriorOnly) {
+    const tree = new ClipperLib.PolyTree();
+    if (!engine.Execute(operation, tree, fill, fill)) throw new CadOperationError('geometry');
+    // The root's direct children are the outside silhouettes. A positive-area
+    // island inside a hole is also enclosed by the outside silhouette.
+    return tree.Childs().map((child: { Contour: () => Polygon }) => child.Contour());
+  }
   if (!engine.Execute(operation, result, fill, fill)) throw new CadOperationError('geometry');
   return result;
 }
@@ -53,25 +74,37 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
     factor = cadMmPerPixel(settings),
     tolerance = options.toleranceMm;
   if (
-    !['weld', 'trim', 'intersect', 'offset', 'midline'].includes(options.operation) ||
+    !isShapingOperation(options.operation) ||
     !Number.isFinite(tolerance) ||
     tolerance < 0.001 ||
     tolerance > 1 ||
     !['round', 'miter', 'square'].includes(options.join)
   )
     throw new CadOperationError('geometry');
-  if (options.operation !== 'offset' && shapes.length < 2) throw new CadOperationError('selection');
-  const target = options.operation === 'trim' ? shapes.findIndex(s => s.id === options.targetId) : shapes.length - 1;
+  const boundary = options.operation === 'boundary';
+  const difference = isShapingDifference(options.operation);
+  if (!boundary && options.operation !== 'offset' && shapes.length < 2) throw new CadOperationError('selection');
+  assertCadMergeContext(shapes, shapes[0]);
+  const ordered = options.operation === 'frontMinusBack' || options.operation === 'backMinusFront' || boundary;
+  if (ordered) {
+    if (new Set(shapes.map(shape => shape.index)).size !== shapes.length) throw new CadOperationError('geometry');
+    shapes.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0);
+  }
+  const target = options.operation === 'trim' ? shapes.findIndex(s => s.id === options.targetId)
+    : options.operation === 'backMinusFront' ? 0 : shapes.length - 1;
   if (target < 0) throw new CadOperationError('selection');
   const reference = shapes[target];
-  assertCadMergeContext(shapes, reference);
+  if (boundary && shapes.some(shape => editor.getShapeMask(shape.id) || (shape.meta.omsVectorPaint as { clips?: unknown[] })?.clips?.length))
+    throw new CadOperationError('unsupported');
   const sourceCurves = shapes.map(shape => shapeCadContours(editor, shape, tolerance / factor / 8));
   const hasOpen = sourceCurves.some(curves => curves.some(curve => !curve.closed));
   const distanceMm = options.offset * unitMm(settings.unit);
   if (options.operation === 'offset' && (!Number.isFinite(distanceMm) || !distanceMm || Math.abs(distanceMm) > 100_000))
     throw new CadOperationError('geometry');
   const ids = shapes.map(shape => shape.id);
-  const removeIds = options.keepSources ? [] : ids;
+  const removeIds = difference ? ids.filter((_, i) =>
+    !(i === target ? options.keepTrimTarget ?? options.keepSources : options.keepTrimCutters ?? options.keepSources))
+    : boundary || options.keepSources ? [] : ids;
   if (options.operation === 'midline') {
     if (shapes.length !== 2 || sourceCurves.some(curves => curves.length !== 1))
       throw new CadOperationError('midline-pair');
@@ -141,14 +174,14 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
     return clip(paths, [], ClipperLib.ClipType.ctUnion, (shape.props as { fillRule?: string }).fillRule !== 'nonzero');
   });
   let result: Polygon[];
-  if (options.operation === 'trim') {
+  if (difference) {
     const cutters = clip(polygons.filter((_, i) => i !== target).flat(), [], ClipperLib.ClipType.ctUnion);
     result = clip(polygons[target], cutters, ClipperLib.ClipType.ctDifference);
   } else if (options.operation === 'intersect')
     result = polygons
       .slice(1)
       .reduce((a, b) => (a.length ? clip(a, b, ClipperLib.ClipType.ctIntersection) : []), polygons[0]);
-  else result = clip(polygons.flat(), [], ClipperLib.ClipType.ctUnion);
+  else result = clip(polygons.flat(), [], ClipperLib.ClipType.ctUnion, false, boundary);
   if (options.operation === 'offset') {
     const offset = new ClipperLib.ClipperOffset(2, (tolerance * SCALE) / 4);
     offset.AddPaths(
@@ -163,6 +196,16 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
   }
   if (!result.length) throw new CadOperationError('empty');
   const { contours, restored } = restoreShapingCurves(result, spans, tolerance * SCALE + 2, toPage);
+  if (boundary) {
+    const outline = sourceCurveResult(editor, reference, contours, 'nonzero', newCadOutlinePaint(editor, settings));
+    outline.opacity = 1;
+    // This independent cutting curve receives the current outline. Shaping
+    // must not copy source-specific identities, material fills or clip masks.
+    outline.meta = { omsVectorPaint: outline.meta!.omsVectorPaint, omsObjectName: 'Boundary',
+      ...(typeof reference.meta.omsProductionLayer === 'string' ? { omsProductionLayer: reference.meta.omsProductionLayer } : {}) };
+    return makeCadPlan(editor, settings, contours, { sourceIds: ids, name: 'Boundary', shapes: [outline],
+      fillRule: 'nonzero', warnings: ['curves-approximated', ...(restored ? ['curves-retained'] : [])] });
+  }
   return makeCadPlan(editor, settings, contours, {
     sourceIds: ids,
     removeIds,
@@ -170,6 +213,6 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
     fillRule: 'nonzero',
     shapes: [sourceCurveResult(editor, reference, contours, 'nonzero')],
     warnings: ['curves-approximated', ...(restored ? ['curves-retained'] : []), ...cadReferencePaintWarnings(editor, shapes, reference),
-      ...(options.keepSources ? ['sources-overlap'] : [])]
+      ...(removeIds.length < ids.length ? ['sources-overlap'] : [])]
   });
 }

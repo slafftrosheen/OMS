@@ -3,6 +3,7 @@ import { get } from 'svelte/store';
 import { locale } from 'svelte-i18n';
 
 export const enGuide = {
+  twoPointHint: 'Click two points or drag between them. Hold Shift for 15° steps.',
   selectionEdges: 'Frame selection with guides', alongPath: 'Guide along selected line', artworkEdges: 'Selection bounds and line',
   parallelCopies: 'Parallel copies', step: 'Spacing', copies: 'Number of copies', addCopies: 'Create parallel guides',
   positiveOffset: 'Positive spacing points toward {angle}°. Enter a negative spacing for the opposite side.',
@@ -64,6 +65,7 @@ export const enGuide = {
 };
 type Copy = Record<keyof typeof enGuide, string>;
 const ru: Copy = {
+  twoPointHint: 'Щёлкните две точки или протяните между ними. Shift задаёт шаг 15°.',
   selectionEdges: 'Направляющие по границам выделения', alongPath: 'Направляющая вдоль выбранной прямой', artworkEdges: 'Границы выделения и прямая',
   parallelCopies: 'Параллельные копии', step: 'Шаг', copies: 'Количество копий', addCopies: 'Создать параллельные направляющие',
   positiveOffset: 'Положительный шаг направлен под углом {angle}°. Для другой стороны введите отрицательный шаг.',
@@ -124,6 +126,7 @@ const ru: Copy = {
   failed: 'Не удалось сохранить изменение направляющих. Частичные изменения не сохранены.',
 };
 const lv: Copy = {
+  twoPointHint: 'Noklikšķiniet divos punktos vai velciet starp tiem. Turiet Shift, lai izmantotu 15° soli.',
   selectionEdges: 'Vadlīnijas gar atlases robežām', alongPath: 'Vadlīnija gar atlasīto taisni', artworkEdges: 'Atlases robežas un taisne',
   parallelCopies: 'Paralēlās kopijas', step: 'Solis', copies: 'Kopiju skaits', addCopies: 'Izveidot paralēlas vadlīnijas',
   positiveOffset: 'Pozitīvs solis ir vērsts {angle}° leņķī. Pretējam virzienam ievadiet negatīvu soli.',

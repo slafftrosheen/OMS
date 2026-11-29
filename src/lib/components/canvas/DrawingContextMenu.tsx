@@ -4,6 +4,9 @@ import {
   TldrawUiMenuGroup, TldrawUiMenuSubmenu, TldrawUiMenuContextProvider,
   useEditor, useEditorComponents, useMenuIsOpen, useValue, type Editor,
 } from '@tldraw/tldraw';
+import { drawingShapingCommands } from './drawing-command-map';
+import { closedShapingSelection } from './cad-editing';
+import { readCadSettings } from './cad-settings';
 import { captureToolkitControls } from './toolkit-controls';
 import { assertCadEditable } from './cad-plans';
 import { useDrawingText } from './drawing-copy';
@@ -82,13 +85,14 @@ function DrawingContextMenuContent() {
   const workbench = useWorkbenchText(), arrange = useArrangeTaskText();
   const outline = useOutlineText(), outlineObject = useOutlineToObjectText();
   const objects = useObjectTreeText();
-  const { commands } = useDrawingCommandText();
+  const { commands, submenus } = useDrawingCommandText();
   const state = useValue('OMS context selection', () => {
     const controls = captureToolkitControls(editor), shapes = editor.getSelectedShapes();
     let editable = controls.canEditSelection;
     try { assertCadEditable(editor, [...editor.getSelectedShapeIds()]); } catch { editable = false; }
     const stack = captureDrawingObjectStack(editor);
-    return { controls, editable, canReverse: !!stack && stack.selected.length > 1,
+    const shapingSources = editable && readCadSettings(editor) ? closedShapingSelection(editor) : null;
+    return { controls, editable, shapingSources, canReverse: !!stack && stack.selected.length > 1,
       canMoveToLayerFront: editable && !!prepareDrawingObjectOrder(editor, { kind: 'layer-edge', side: 'front' }),
       canMoveToLayerBack: editable && !!prepareDrawingObjectOrder(editor, { kind: 'layer-edge', side: 'behind' }),
       text: shapes.length === 1 && shapes[0].type === 'text',
@@ -128,6 +132,9 @@ function DrawingContextMenuContent() {
       {command('ungroup', tr('toolkit.toolbar.ungroup'), editable && controls.canUngroup, '$u')}
     </TldrawUiMenuGroup>
     <TldrawUiMenuGroup id="oms-arrange">
+      {state.shapingSources && <TldrawUiMenuSubmenu id="oms-shaping" label={submenus.shapingTools}>
+        {drawingShapingCommands.map(id => command(id, commands[id], id === 'boundary' ? !!state.shapingSources?.boundary : !!state.shapingSources?.multiple))}
+      </TldrawUiMenuSubmenu>}
       <TldrawUiMenuSubmenu id="oms-transform" label={arrange('transform')} disabled={!editable}>
         {panel('transform', arrange('transform'))}
         {panel('align', arrange('align'), controls.canAlign)}

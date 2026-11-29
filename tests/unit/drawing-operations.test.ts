@@ -145,6 +145,45 @@ describe('Fit to production sheet', () => {
     assert.equal(f.shapes.has(f.a.id), true);
   });
 
+  it('staggers alternate rows and clips only cells outside the sheet margin', () => {
+    const f = sheetFixture(), result = prepareRepeatGrid(f.editor, { ...options, stagger: 'rows' }, f.selected());
+    assert.ok(result.ok);
+    const { offsets, generated } = result.value;
+    assert.deepEqual(offsets.filter(p => p.y === 55), [{ x: 65, y: 55 }, { x: 195, y: 55 }]);
+    assert.equal(generated, 14);
+    assert.deepEqual(applyRepeatGrid(f.editor, result.value), { ok: true, value: 14 });
+  });
+
+  it('uses the vertical pitch when staggering columns and follows the up/left directions', () => {
+    const f = sheetFixture();
+    f.editor.getSelectionPageBounds = () => ({ x: 270, y: 120, w: 120, h: 50 });
+    const result = prepareRepeatGrid(f.editor, { ...options, stagger: 'columns', staggerPercent: 25, directionX: -1, directionY: -1 }, f.selected());
+    assert.ok(result.ok);
+    assert.deepEqual(result.value.offsets.filter(p => p.x === -130), [{ x: -130, y: -13.75 }, { x: -130, y: -68.75 }]);
+  });
+
+  it('retains complete selected assemblies if capacity truncates a staggered layout', () => {
+    const f = sheetFixture();
+    f.editor.options.maxShapesPerPage = 11;
+    const result = prepareRepeatGrid(f.editor, { ...options, stagger: 'rows' }, f.selected());
+    assert.ok(result.ok);
+    assert.equal(result.value.sheet?.limit, 'capacity');
+    assert.equal(result.value.generated, 8);
+    assert.deepEqual(result.value.offsets.at(-1), { x: 195, y: 55 });
+    assert.deepEqual(applyRepeatGrid(f.editor, result.value), { ok: true, value: 8 });
+  });
+
+  it('applies manual stagger in percent of the chosen pitch and rejects invalid shifts', () => {
+    const f = sheetFixture();
+    const manual = { rows: 3, columns: 2, spacing: 'offset', gapX: 40, gapY: 70, stagger: 'rows', staggerPercent: 25 } as const;
+    const result = prepareRepeatGrid(f.editor, manual, f.selected());
+    assert.ok(result.ok);
+    assert.deepEqual(result.value.offsets, [{x:40,y:0},{x:10,y:70},{x:50,y:70},{x:0,y:140},{x:40,y:140}]);
+    for (const staggerPercent of [0, 100, NaN]) {
+      assert.deepEqual(prepareRepeatGrid(f.editor, { ...manual, staggerPercent }, f.selected()), { ok: false, error: 'invalidOptions' });
+    }
+  });
+
   it('fits to the opposite edges with left and up directions', () => {
     const f = sheetFixture();
     f.editor.getSelectionPageBounds = () => ({ x: 270, y: 120, w: 120, h: 50 });

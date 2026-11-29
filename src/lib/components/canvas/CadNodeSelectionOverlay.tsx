@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
-import { getSelectedCadNode, getSelectedCadNodes, installCadNodeSelection, isCadNodeEditing } from './cad-node-selection';
+import { getSelectedCadNode, getSelectedCadNodes, installCadNodeSelection, isCadNodeEditing, selectedCadSegments } from './cad-node-selection';
 import { installCadNodeMarquee } from './cad-node-marquee';
 import { drawingMarquee } from './drawing-marquee';
-import { curvePathData, mapContours } from './cad-curves';
+import { curvePathData } from './cad-curves';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 
 /** Page-space UI never enters artwork or exports. */
@@ -20,13 +20,17 @@ export function CadNodeSelectionOverlay() {
     if(!active||!isCadNodeEditing(editor))return null;
     const shape=editor.getShape(active.shapeId as CadBezierShape['id']) as CadBezierShape;
     const contour=shape.props.contours[active.contourIndex],node=contour.nodes[active.nodeIndex];
-    const next=contour.closed||active.nodeIndex<contour.nodes.length-1?contour.nodes[(active.nodeIndex+1)%contour.nodes.length]:undefined;
     const matrix=editor.getShapePageTransform(shape),selected=getSelectedCadNodes(editor);
+    const edges = selectedCadSegments(shape.props.contours, selected);
+    const path = curvePathData(edges.map(({ contourIndex, nodeIndex }) => {
+      const nodes = shape.props.contours[contourIndex].nodes;
+      return { closed: false, nodes: [nodes[nodeIndex], nodes[(nodeIndex + 1) % nodes.length]] };
+    }));
     const handles = new Set(editor.getShapeHandles(shape)?.map(handle => handle.id));
     return {...active,point:matrix.applyToPoint(node),zoom:editor.getZoomLevel(), selectedCount: selected.length,
       nodes:selected.filter(n => handles.has(`${n.contourIndex}:${n.nodeIndex}:node`))
         .map(n=>({...n,point:matrix.applyToPoint(shape.props.contours[n.contourIndex].nodes[n.nodeIndex])})),
-      path:next?curvePathData(mapContours([{closed:false,nodes:[node,next]}],p=>matrix.applyToPoint(p))):''};
+      path, transform:matrix.toCssString()};
   },[editor]);
   if (!state && !marquee) return null;
   const scale = 1 / (state?.zoom ?? zoom);
@@ -37,9 +41,9 @@ export function CadNodeSelectionOverlay() {
       data-testid="cad-node-marquee" data-mode={marquee.mode} fill={marqueeColor} fillOpacity={.12} stroke={marqueeColor} strokeWidth={scale}
       strokeDasharray={marquee.mode === 'crossing' ? `${5 * scale} ${3 * scale}` : undefined} />}
     {state && <>
-      <path d={state.path} fill="none" stroke="var(--color-selected, #4169e1)" opacity={0.45} strokeWidth={3*scale}/>
+      <path d={state.path} transform={state.transform} fill="none" stroke="var(--color-selected, #4169e1)" opacity={0.45} strokeWidth={3*scale}/>
       {state.nodes.map(n=><circle key={n.contourIndex+':'+n.nodeIndex} cx={n.point.x} cy={n.point.y} r={7*scale} fill="none" stroke="var(--color-selected, #4169e1)" strokeWidth={2*scale}/>)}
-      <text x={state.point.x+11*scale} y={state.point.y-11*scale} fontSize={12*scale} fill="var(--color-selected, #4169e1)" stroke="var(--rf-cv-halo, white)" strokeWidth={3*scale} paintOrder="stroke" className="rf-cv-label">{state.contourIndex+1}:{state.nodeIndex+1}</text>
+      {state.selectedCount > 0 && <text x={state.point.x+11*scale} y={state.point.y-11*scale} fontSize={12*scale} fill="var(--color-selected, #4169e1)" stroke="var(--rf-cv-halo, white)" strokeWidth={3*scale} paintOrder="stroke" className="rf-cv-label">{state.contourIndex+1}:{state.nodeIndex+1}</text>}
     </>}
   </svg>;
 }

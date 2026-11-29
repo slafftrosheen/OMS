@@ -3,6 +3,7 @@ import {get} from 'svelte/store';
 import {locale} from 'svelte-i18n';
 
 const en = {
+  pattern:'Grid pattern', straight:'Straight grid', staggerRows:'Stagger alternate rows', staggerColumns:'Stagger alternate columns', shiftPercent:'Shift (% of pitch)', invalidShift:'Enter a shift greater than 0% and less than 100%.', staggerCapacity:'The preview fills the sheet row by row up to the remaining drawing capacity.',
   protected:'Select editable artwork. Order forms, frames, clipped objects and locked objects cannot be repeated.',
   limit:'This layout exceeds 500 new objects, the page limit or the drawing capacity. Reduce rows or columns.',
   title:'Step and Repeat', spacing:'Spacing', edgeGap:'Gap between edges', offset:'Distance between copies',
@@ -33,6 +34,7 @@ const en = {
 };
 type Key=keyof typeof en;
 const ru:Record<Key,string>={
+  pattern:'Расположение сетки', straight:'Прямая сетка', staggerRows:'Сдвиг каждого второго ряда', staggerColumns:'Сдвиг каждого второго столбца', shiftPercent:'Сдвиг (% от шага)', invalidShift:'Укажите сдвиг больше 0% и меньше 100%.', staggerCapacity:'Лист заполняется по рядам до максимально допустимого количества объектов.',
   protected:'Выберите редактируемый рисунок. Формы заказа, рамки, обрезанные и заблокированные объекты нельзя повторять.',
   limit:'Расположение превышает 500 новых объектов, предел страницы или объём чертежа. Уменьшите число строк или столбцов.',
   title:'Шаг и повтор',spacing:'Интервалы',edgeGap:'Зазор между краями',offset:'Расстояние между копиями',
@@ -62,6 +64,7 @@ const ru:Record<Key,string>={
   duplicateFailed:'Не удалось сохранить смещение. Чертёж может быть доступен только для чтения или достиг предела объёма.'
 };
 const lv:Record<Key,string>={
+  pattern:'Režģa izkārtojums', straight:'Taisns režģis', staggerRows:'Nobīdīt katru otro rindu', staggerColumns:'Nobīdīt katru otro kolonnu', shiftPercent:'Nobīde (% no soļa)', invalidShift:'Ievadiet nobīdi, kas lielāka par 0% un mazāka par 100%.', staggerCapacity:'Priekšskatījums aizpilda loksni pa rindām līdz atlikušajam zīmējuma ietilpības ierobežojumam.',
   protected:'Atlasiet rediģējamus zīmējuma objektus. Pasūtījuma formas, rāmjus, apgrieztus un bloķētus objektus nevar atkārtot.',
   limit:'Izkārtojums pārsniedz 500 jaunu objektu, lapas vai zīmējuma ietilpības ierobežojumu. Samaziniet rindu vai kolonnu skaitu.',
   title:'Solis un atkārtošana',spacing:'Atstarpes',edgeGap:'Atstarpe starp malām',offset:'Attālums starp kopijām',

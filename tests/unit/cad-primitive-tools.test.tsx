@@ -33,6 +33,7 @@ async function harness(run: (h: any) => Promise<void>) {
   const { CadBezierTool } = await import('../../src/lib/components/canvas/CadBezierTool');
   const { CadPolylineTool, CadLineTool } = await import('../../src/lib/components/canvas/CadPolylineTool');
   const { CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool } = await import('../../src/lib/components/canvas/CadThreePointTool');
+  const { CadGuideTool } = await import('../../src/lib/components/canvas/CadGuideTool');
   const { nodeAt } = await import('../../src/lib/components/canvas/cad-curves');
   const cad = await import('../../src/lib/components/canvas/cad-settings');
   const defaults = await import('../../src/lib/components/canvas/drawing-outline-defaults');
@@ -42,7 +43,8 @@ async function harness(run: (h: any) => Promise<void>) {
   const shapeUtils = [...tl.defaultShapeUtils, CadPathShapeUtil, CadEllipseShapeUtil, CadArcShapeUtil, CadBezierShapeUtil];
   const editor = new tl.Editor({ store: tl.createTLStore({ shapeUtils, bindingUtils: tl.defaultBindingUtils }), shapeUtils,
     bindingUtils: tl.defaultBindingUtils, tools: [...tl.defaultTools, ...tl.defaultShapeTools, boxes.CadRectangleTool, boxes.CadEllipseTool,
-      boxes.CadPentagonTool, boxes.CadStarTool, boxes.CadTriangleTool, boxes.CadDiamondTool, CadBezierTool, CadPolylineTool, CadLineTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool], getContainer: () => host, initialState: 'select' });
+      boxes.CadPentagonTool, boxes.CadStarTool, boxes.CadTriangleTool, boxes.CadDiamondTool, CadBezierTool, CadPolylineTool, CadLineTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool, CadGuideTool], getContainer: () => host, initialState: 'select' });
+  editor.user.updateUserPreferences({ isSnapMode: false });
   editor.updateViewportScreenBounds(new tl.Box(0, 0, 1600, 1200)); editor.updateInstanceState({ isFocused: true });
   editor.updatePage({ id: editor.getCurrentPageId(), meta: { omsCad: {...cad.DEFAULT_CAD_SETTINGS} } });
   const root = createRoot(host), tick = async () => { await act(async () => { await new Promise<void>(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve()))); }); };
@@ -57,6 +59,65 @@ async function harness(run: (h: any) => Promise<void>) {
 }
 
 describe('native CAD construction gesture boundaries', () => {
+  it('constructs a two-click guideline snapped to both ends of an angled line with one undo step', async () =>
+    harness(async ({ editor, change, pointer, snapshot }) => {
+      await change(() => {
+        editor.user.updateUserPreferences({ isSnapMode: true });
+        editor.createShape({ id: 'shape:guide-target', type: 'cad-path', x: 100, y: 100,
+          props: { points: [{ x: 0, y: 0 }, { x: 100, y: 70 }], closed: false } });
+        editor.select('shape:guide-target');
+        editor.setCurrentTool('cad-guide-two');
+      });
+      const before = snapshot();
+      await pointer('pointer_down', 102, 101); await pointer('pointer_up', 102, 101);
+      await pointer('pointer_move', 202, 172);
+      assert.deepEqual(snapshot(), before);
+      await pointer('pointer_down', 202, 172); await pointer('pointer_up', 202, 172);
+      const [guide] = editor.getCurrentPage().meta.omsGuides.guides;
+      assert.equal(guide.axis, 'angle');
+      assert.deepEqual(guide.pivot, { x: 100, y: 100 });
+      near(guide.angle, 360 - Math.atan2(70, 100) * 180 / Math.PI);
+      assert.equal(editor.getOnlySelectedShape().id, 'shape:guide-target');
+      const after = snapshot();
+      await change(() => editor.undo()); assert.deepEqual(snapshot(), before);
+      await change(() => editor.redo()); assert.deepEqual(snapshot(), after);
+    }));
+
+  it('constrains a dragged guide in 15-degree steps and cancels unfinished guides without writes', async () =>
+    harness(async ({ editor, change, pointer, snapshot }) => {
+      await change(() => editor.setCurrentTool('cad-guide-two'));
+      const before = snapshot();
+      await pointer('pointer_down', 20, 20); await pointer('pointer_up', 20, 20);
+      await pointer('pointer_move', 220, 138);
+      await change(() => editor.cancel()); assert.deepEqual(snapshot(), before);
+      await change(() => editor.setCurrentTool('cad-guide-two'));
+      await pointer('pointer_down', 20, 20);
+      await pointer('pointer_move', 220, 138, { shiftKey: true });
+      await pointer('pointer_up', 220, 138, { shiftKey: true });
+      const [guide] = editor.getCurrentPage().meta.omsGuides.guides;
+      near(guide.angle, 330);
+      await change(() => editor.undo()); assert.deepEqual(snapshot(), before);
+    }));
+
+  it('drops a two-point guide if the page calibration or editing permission changes mid-gesture', async () =>
+    harness(async ({ editor, change, pointer, snapshot }) => {
+      for (const reason of ['calibration', 'readonly']) {
+        await change(() => editor.setCurrentTool('cad-guide-two'));
+        await pointer('pointer_down', 20, 20); await pointer('pointer_up', 20, 20);
+        await change(() => {
+          if (reason === 'readonly') editor.updateInstanceState({ isReadonly: true });
+          else {
+            const page = editor.getCurrentPage();
+            editor.updatePage({ id: page.id, meta: { ...page.meta, omsCad: { ...page.meta.omsCad, originX: 40 } } });
+          }
+        });
+        const before = snapshot();
+        await pointer('pointer_down', 220, 130); await pointer('pointer_up', 220, 130);
+        assert.deepEqual(snapshot(), before);
+        assert.equal(editor.getCurrentToolId(), 'select');
+      }
+    }));
+
   for (const kind of ['rectangle', 'ellipse']) {
     it(`constructs a rotated ${kind} from a dragged baseline and a final click, with one undo step`, async () =>
       harness(async ({ editor, change, pointer, snapshot, drafts }) => {

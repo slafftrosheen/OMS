@@ -15,6 +15,27 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} subdivides selected compound edges from the Shape property bar`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    await page.getByTestId('drawing-object-tree').getByRole('treeitem', { name: 'Letter A', exact: true }).click();
+    const before = await artwork(page);
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-property-node-arrange').click();
+    await page.getByTestId('drawing-cad-node-arrange').getByRole('button', { name: 'Select all nodes', exact: true }).click();
+    await expect(page.getByTestId('drawing-selected-segments')).toContainText('8');
+    await page.getByTestId('drawing-segments-curve').click();
+    await expect(page.getByTestId('drawing-segments-curve')).toBeDisabled();
+    await page.getByTestId('drawing-segments-line').click();
+    await expect(page.getByTestId('drawing-segments-line')).toBeDisabled();
+    expect(await artwork(page)).toEqual(before);
+    await page.getByTestId('drawing-segments-split').click();
+    await expect.poll(async () => (await artwork(page)).find((shape: any) => shape.id === 'shape:corel-a').props.contours.map((c: any) => c.nodes.length)).toEqual([8, 8]);
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('8');
+    await page.getByTestId('drawing-undo').click();
+    expect(await artwork(page)).toEqual(before);
+  });
+
   test(`${mode} context menu edits the clicked object and uses one undo`, async ({ page }) => {
     await load(page, mode);
     await pick(page, 'shape:corel-a', 'right');
@@ -45,6 +66,48 @@ for (const mode of ['idea', 'order']) {
     await expect(page.getByTestId('context-menu')).not.toBeVisible();
     expect((await scene(page)).selected).toEqual(['shape:corel-a']);
     expect((await scene(page)).tool).toBe('select');
+  });
+
+  test(`${mode} previews shaping commands from Pick, Object, and context menus`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    await tree.getByRole('treeitem', { name: 'Panel B', exact: true }).click();
+    await tree.getByRole('treeitem', { name: 'Panel C', exact: true }).click({ modifiers: ['Control'] });
+    const before = await scene(page);
+    const buttons = page.getByTestId('drawing-pick-shaping');
+    await expect(buttons.getByRole('button')).toHaveCount(6);
+    const shaping = page.getByTestId('drawing-cad-shaping');
+    const operation = shaping.getByRole('combobox', { name: 'Operation', exact: true });
+    for (const id of ['weld', 'trim', 'intersect', 'backMinusFront']) {
+      await buttons.getByTestId(`drawing-pick-${id}`).click();
+      await expect(operation).toHaveValue(id);
+    }
+
+    await page.locator('[data-drawing-menu="object"] > summary').click();
+    const submenu = page.locator('[data-drawing-menu="object"] [data-drawing-submenu="shapingTools"]');
+    await submenu.locator(':scope > summary').click();
+    await submenu.locator('[data-command="frontMinusBack"]').click();
+    await expect(operation).toHaveValue('frontMinusBack');
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+
+    // The single compound letter exposes Boundary in its context menu. Its hole
+    // should disappear from the new outline without affecting the source.
+    await pick(page, 'shape:corel-a', 'right');
+    await page.getByTestId('context-menu-sub-trigger.oms-shaping').hover();
+    await expect(page.getByTestId('context-menu.oms-trim')).toHaveCount(0);
+    await page.getByTestId('context-menu.oms-boundary').click();
+    await expect(operation).toHaveValue('boundary');
+    await shaping.getByRole('button', { name: 'Prepare preview', exact: true }).click();
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+    await shaping.getByTestId('drawing-cad-apply-plan').click();
+    const result = await scene(page);
+    const added = result.shapes.filter((shape: any) => !before.shapes.some((original: any) => original.id === shape.id));
+    expect(added).toHaveLength(1);
+    expect(added[0].props.contours).toHaveLength(1);
+    expect(result.shapes.find((shape: any) => shape.id === 'shape:corel-a').props.contours).toHaveLength(2);
+    await page.getByTestId('drawing-undo').click();
+    expect((await scene(page)).shapes).toEqual(before.shapes);
   });
 
   test(`${mode} drags selected rows together in the Objects stack and undoes the drop`, async ({ page }) => {

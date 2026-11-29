@@ -71,6 +71,8 @@ export function numberDrawingObjects(editor: Editor, ids: readonly TLShapeId[], 
 interface RepeatSpacing {
   gapX: number;
   gapY: number;
+  stagger?: 'none' | 'rows' | 'columns';
+  staggerPercent?: number;
   directionX?: 1 | -1;
   directionY?: 1 | -1;
 }
@@ -160,12 +162,15 @@ function topLevelIds(editor: Editor, ids: readonly TLShapeId[]): TLShapeId[] {
 
 export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expectedIds: readonly TLShapeId[]): Result<RepeatGridPlan, RepeatError> {
   const { gapX, gapY, spacing = 'gap', directionX = 1, directionY = 1 } = options;
+  const { stagger = 'none', staggerPercent = 50 } = options;
   const fit = options.mode === 'sheet';
   if ((!fit && (!Number.isInteger(options.rows) || !Number.isInteger(options.columns) ||
       options.rows < 1 || options.columns < 1 || options.rows > MAX_REPEAT_AXIS || options.columns > MAX_REPEAT_AXIS ||
       options.rows * options.columns < 2)) ||
       (fit && (!Number.isFinite(options.margin) || options.margin < 0 || gapX < 0 || gapY < 0 || spacing !== 'gap')) ||
       !Number.isFinite(gapX) || !Number.isFinite(gapY) || Math.abs(gapX) > 10_000 || Math.abs(gapY) > 10_000 ||
+      !['none', 'rows', 'columns'].includes(stagger) ||
+      (stagger !== 'none' && !(Number.isFinite(staggerPercent) && staggerPercent > 0 && staggerPercent < 100)) ||
       !['gap', 'offset'].includes(spacing) || ![1, -1].includes(directionX) || ![1, -1].includes(directionY) ||
       (spacing === 'offset' && (gapX < 0 || gapY < 0))) return { ok: false, error: 'invalidOptions' };
   if (!expectedIds.length) return { ok: false, error: 'selectionRequired' };
@@ -208,19 +213,35 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
     const bytesPerCopy = JSON.stringify(descendants.map(id => editor.getShape(id))).length;
     availableCopies = Math.min(availableCopies, Math.floor(availableBytes / bytesPerCopy));
   }
-  if (rows * columns - 1 > availableCopies) {
+  // Ordinary rectangular layouts keep the largest complete subgrid. Staggered
+  // sheets have shorter lanes, so count only cells that survive the margin check.
+  if (rows * columns - 1 > availableCopies && (!sheet || stagger === 'none')) {
     if (!sheet || availableCopies < 1) return { ok: false, error: 'repeatLimit' };
     ({ rows, columns } = capSheetGrid(rows, columns, availableCopies + 1));
     sheet.limit = 'capacity';
   }
-  const generated = (rows * columns - 1) * descendants.length;
   const stepX = (spacing === 'gap' ? bounds.w + gapX : gapX) * directionX;
   const stepY = (spacing === 'gap' ? bounds.h + gapY : gapY) * directionY;
   if (columns > 1 && Math.abs(stepX) < 1e-8 || rows > 1 && Math.abs(stepY) < 1e-8) return { ok: false, error: 'invalidOptions' };
   const offsets: Array<{ x: number; y: number }> = [];
+  let lastRow = 0, lastColumn = 0;
   for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
-    if (row || column) offsets.push({ x: stepX * column, y: stepY * row });
+    if (row === 0 && column === 0) continue;
+    const x = stepX * (column + (stagger === 'rows' && row % 2 ? staggerPercent / 100 : 0));
+    const y = stepY * (row + (stagger === 'columns' && column % 2 ? staggerPercent / 100 : 0));
+    if (sheet && stagger !== 'none') {
+      const { bounds: page, margin } = sheet;
+      const left = bounds.x + x, top = bounds.y + y;
+      if (left < page.x + margin - 1e-8 || top < page.y + margin - 1e-8 ||
+        left + bounds.w > page.x + page.w - margin + 1e-8 || top + bounds.h > page.y + page.h - margin + 1e-8) continue;
+      if (offsets.length >= availableCopies) { sheet.limit = 'capacity'; continue; }
+    }
+    offsets.push({ x, y });
+    lastRow = Math.max(lastRow, row); lastColumn = Math.max(lastColumn, column);
   }
+  if (!offsets.length) return { ok: false, error: sheet?.limit === 'capacity' ? 'repeatLimit' : 'repeatNoRoom' };
+  rows = lastRow + 1; columns = lastColumn + 1;
+  const generated = offsets.length * descendants.length;
   if (offsets.some(offset => ![bounds.x + offset.x, bounds.x + bounds.w + offset.x,
       bounds.y + offset.y, bounds.y + bounds.h + offset.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000)))
     return { ok: false, error: 'invalidOptions' };
@@ -247,7 +268,8 @@ export function applyRepeatGrid(editor: Editor, plan: RepeatGridPlan): Result<nu
   const refreshed = prepareRepeatGrid(editor, plan.options, plan.selected);
   if (refreshed.ok === false) return refreshed;
   const fresh = refreshed.value;
-  if (fresh.rows !== plan.rows || fresh.columns !== plan.columns) return { ok: false, error: 'selectionChanged' };
+  if (fresh.rows !== plan.rows || fresh.columns !== plan.columns || fresh.generated !== plan.generated ||
+      fresh.offsets.length !== plan.offsets.length || fresh.offsets.some(({ x, y }, i) => x !== plan.offsets[i].x || y !== plan.offsets[i].y)) return { ok: false, error: 'selectionChanged' };
   const descendants = editor.getShapeAndDescendantIds(fresh.roots).size;
   const camera = { ...editor.getCamera() };
   const success = drawingTransaction(editor, () => {

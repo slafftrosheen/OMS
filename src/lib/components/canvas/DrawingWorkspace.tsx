@@ -7,6 +7,7 @@ import { ArtworkClipPanel } from './ArtworkClipPanel';
 import { useProductionToolsText } from './production-tools-copy';
 import { setCanvasSurface, useCanvasSurface } from './canvas-surface';
 import { cadConstruction, threePointHintKey } from './cad-construction';
+import { CadSegmentControls } from './CadSegmentControls';
 import { getSelectedCadNodes, isCadNodeEditing, selectAllCadNodes, setCadNodeEditing } from './cad-node-selection';
 import {CadPointEntry} from './CadPointEntry';
 import {newCadOutlineMeta} from './drawing-outline-defaults';
@@ -30,7 +31,7 @@ import {DrawingTransformPanel} from './DrawingTransformPanel';
 import {DrawingGuidesPanel} from './DrawingGuidesPanel';
 import {DrawingGuideAlignment} from './DrawingGuideAlignment';
 import {useGuideText} from './guide-copy';
-import {applyDrawingGuideChange, prepareDrawingGuideChange, readDrawingGuides, drawingGuidesAreValid, drawingGuidesBusy} from './drawing-guides';
+import {MAX_DRAWING_GUIDES, applyDrawingGuideChange, prepareDrawingGuideChange, readDrawingGuides, drawingGuidesAreValid, drawingGuidesBusy} from './drawing-guides';
 import {beginDrawingGuideDrag, drawingGuideNotice} from './drawing-guide-drag';
 import {isDrawingPointerGestureActive} from './drawing-pointer-gesture';
 import {isDrawingSkewMode, setDrawingSkewMode, drawingSkewGesture, drawingSkewNotice, readDrawingPickSelection} from './drawing-pick-skew';
@@ -81,6 +82,7 @@ import { duplicateDrawingSelection } from './drawing-duplicate';
 import { useDrawingText, type DrawingLabel } from './drawing-copy';
 import { DrawingToolbox } from './DrawingToolbox';
 import { DrawingSnapMenu } from './DrawingSnapMenu';
+import { closedShapingSelection } from './cad-editing';
 import { DrawingPickProperties } from './DrawingPickProperties';
 import { DrawingStatusBar } from './DrawingStatusBar';
 import { DrawingDocumentPalette } from './DrawingDocumentPalette';
@@ -103,7 +105,7 @@ import { useVectorText } from './cad-vector-copy';
 import { DrawingIcon } from './drawing-icons';
 import {
   ariaDrawingKeys, drawingCommands, drawingCycleIndex, drawingEventKeys, drawingOwnCommandForKeys,
-  drawingReadOnlyTools, drawingRepeatable, drawingToolbox, drawingToolForKeys, drawingToolKeys,
+  drawingReadOnlyTools, drawingRepeatable, drawingShapingCommands, drawingToolbox, drawingToolForKeys, drawingToolKeys,
   drawingToolTargets, drawingToolAlias, formatDrawingKeys, isDrawingToolId,
   type DrawingCommandId, type DrawingCommandSpec, type DrawingDocker, type DrawingMenuId, type DrawingToolId,
 } from './drawing-command-map';
@@ -600,6 +602,7 @@ export function DrawingChrome() {
   const cadSelection = useValue('drawing cad transform', () => getCadSelection(editor, settings, cadAnchor), [editor, settings, cadAnchor]);
   const canvasSurface = useCanvasSurface();
   const styles = useRelevantStyles();
+  const shapingSources = useValue('closed shaping selection', () => closedShapingSelection(editor), [editor]);
   const controls = useValue('drawing controls', () => captureToolkitControls(editor, editor.getStyleForNextShape(GeoShapeGeoStyle)), [editor]);
   const state = useValue('drawing display', () => ({ page: editor.getCurrentPageId(), shapes: editor.getCurrentPageShapesSorted(), selected: editor.getSelectedShapeIds(), selectedShapes: editor.getSelectedShapes(),
     grid: drawingGridVisible(editor).get(), snap: editor.user.getIsSnapMode(), snapTargets: readCadSnapSettings(editor),
@@ -675,6 +678,7 @@ export function DrawingChrome() {
     tr(toolKeys[tool] ?? `toolkit.toolbar.${tool}`);
   }
   function toolEnabled(tool: DrawingToolId): boolean {
+    if (tool === 'cad-guide-two') return !controls.readOnly && guides.valid && !guides.locked && guides.guides.length < MAX_DRAWING_GUIDES;
     const route = drawingToolTargets[tool];
     return route.kind === 'command' ? commandState(route.command).enabled : !controls.readOnly || drawingReadOnlyTools.has(tool);
   }
@@ -1357,6 +1361,8 @@ export function DrawingChrome() {
       case 'mirrorCopy': return make(true, () => openArrange('mirror'));
       case 'skew': return { ...make(skewMode || !skewSelection.error, togglePickSkew, skewMode), title: skewSelection.error ? skewErrorText(skewSelection.error) : pickSkewLabel('help') };
       case 'arrange': return make(true, () => openArrange('align'));
+      case 'weld': case 'trim': case 'intersect': case 'frontMinusBack': case 'backMinusFront': case 'boundary':
+        return cad(id, !!settings && !!(id === 'boundary' ? shapingSources?.boundary : shapingSources?.multiple));
       case 'shaping': return cad('shaping');
       case 'join': return cad('join');
       case 'knife': return cad('knife');
@@ -1519,7 +1525,7 @@ export function DrawingChrome() {
   ];
   const propertyLink = (icon: string, name: string, open: () => void) =>
     <button type="button" onClick={open}><Icon name={icon}/><span>{name}</span><Icon name="chevron"/></button>;
-  const statusText = freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
+  const statusText = controls.tool === 'cad-guide-two' ? guideLabel('twoPointHint') : freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
 
   return <>
     {portal('commands', <>
@@ -1594,14 +1600,22 @@ export function DrawingChrome() {
           {toolLabel(nodeEditing ? 'nodes' : drawingToolAlias(controls.tool))}</span>}<span className="drawing-divider" />
       {controls.tool === 'select' && !nodeEditing && <DrawingPickProperties settings={settings} anchor={cadAnchor} onAnchor={setCadAnchor}
         proportional={proportional} onProportional={() => setProportional(value => !value)} disabled={!controls.canEditSelection || protectedForm}/>}
+      {controls.tool === 'select' && !nodeEditing && settings && shapingSources?.multiple &&
+        <div className="drawing-property-actions" role="group" aria-label={words.submenus.shapingTools} data-testid="drawing-pick-shaping">
+          {drawingShapingCommands.map(id => <ToolButton key={id} icon={drawingCommands[id].icon} label={words.commands[id]}
+            disabled={id === 'boundary' && !shapingSources.boundary} onClick={() => commandRef.current(id)} testId={`drawing-pick-${id}`}/>)}
+        </div>}
       {selectedText ? <SelectedTextProperties key={state.selected.join('|')} shapes={selectedText} disabled={!controls.canEditSelection}
         onEdit={() => setPanel('text')} onOutlines={() => focusCad('convert')} onFonts={focusFonts} />
       : nextText ? <NextTextProperties disabled={!controls.canStyle} onFonts={focusFonts} />
       : controls.tool === 'cad-freehand' ? <><DrawingFreehandControls compact /><ToolButton icon="pen" label={penLabel('title')} onClick={() => setPanel('pen')} testId="drawing-property-pen" /></>
       : controls.tool === 'cad-polyline' || controls.tool === 'cad-line' ? <CadPointEntry key={controls.tool} settings={settings} singleSegment={controls.tool === 'cad-line'}/>
       : nodeEditing ? <div className="drawing-property-actions" data-testid="drawing-node-properties">
-        {nodeCount === null ? <span className="drawing-unit">{nodeArrangeLabel('none')}</span> : <>
+        {nodeCount === null ? <>{controls.selected ? <ToolButton icon="text-curves" label={words.commands.convert} disabled={!controls.canEditSelection}
+          onClick={() => commandRef.current('convert')} testId="drawing-property-node-convert">{words.commands.convert}</ToolButton>
+          : <span className="drawing-unit">{nodeArrangeLabel('none')}</span>}</> : <>
           <span className="drawing-unit" data-testid="drawing-node-selection-count">{nodeArrangeLabel('selection')} · {nodeCount}</span>
+          <CadSegmentControls disabled={!controls.canEditSelection} onResult={ok => setNotice(ok ? '' : label('changedFailed'))}/>
           <ToolButton icon="nodes" label={advancedLabel('nodeCoordinates')} onClick={() => focusCad('nodes')} testId="drawing-property-node-coordinates">{advancedLabel('nodeCoordinates')}</ToolButton>
           <ToolButton icon="arrange" label={nodeArrangeLabel('title')} onClick={() => focusCad('nodeArrange')} testId="drawing-property-node-arrange">{nodeArrangeLabel('title')}</ToolButton>
           <ToolButton label={advancedLabel('reduceNodes')} disabled={!controls.canEditSelection} onClick={() => focusCad('nodeReduce')} testId="drawing-property-node-reduce">{advancedLabel('reduceNodes')}</ToolButton>
@@ -1646,7 +1660,7 @@ export function DrawingChrome() {
         {/* Pen preferences persist outside its panel; unmount the test pad on
             deactivation so an in-progress diagnostic stroke releases capture. */}
         {drawingDockerModes.map(mode => <DrawingPanelSession key={`${editor.store.id}:${state.page}:${mode}`} active={activePanel === mode}>
-        {mode === 'guides' ? <DrawingGuidesPanel settings={settings} focusRequest={guidesFocusRequest} onDocument={() => focusCad('document')}
+        {mode === 'guides' ? <DrawingGuidesPanel settings={settings} focusRequest={guidesFocusRequest} twoPointTool={{ label: toolLabel('cad-guide-two'), activate: () => chooseTool('cad-guide-two') }} onDocument={() => focusCad('document')}
           renderAlignment={guide => <DrawingGuideAlignment key={guide?.id ?? 'none'} guide={guide}/>}/>
         : mode === 'pen' ? panel === 'pen' && <DrawingPenPanel onFreehand={() => chooseTool('cad-freehand')} />
         : mode === 'snap' ? <CadSnapPanel settings={settings} onPageSetup={() => focusCad('pageSetup')}/> : mode === 'text' ? <><DrawingFindReplacePanel focusRequest={findFocusRequest}/><TextPanel onOutlines={()=>focusCad('convert')} onLettering={()=>focusCad('lettering')} fontFocusRequest={fontFocusRequest}/></> : mode === 'measure' ? <>

@@ -30,17 +30,22 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
   };
   const initial=preferences.get(editor)??{rows:2,columns:2,gapX:24,gapY:24,fit:false,margin:defaultMargin};
   const [fit,setFit]=useState(initial.fit);
-  const revision=useValue('repeat drawing revision',()=>repeatDrawingRevision(editor,fit),[editor,fit]);
   const hasSheet=useValue('repeat drawing page',()=>!!drawingPageBounds(editor),[editor]);
   const section=useRef<HTMLDetailsElement>(null),layoutInput=useRef<HTMLSelectElement>(null),errorId=useId();
   const [values,setValues]=useState(()=>({rows:String(initial.rows),columns:String(initial.columns),
     gapX:display(initial.gapX,settings),gapY:display(initial.gapY,settings),margin:display(initial.margin,settings)}));
+  const [stagger,setStagger] = useState<NonNullable<RepeatGridOptions['stagger']>>(initial.stagger ?? 'none');
+  const [percent,setPercent] = useState(String(initial.staggerPercent ?? 50));
   const [spacing,setSpacing]=useState<'gap'|'offset'>(initial.spacing??'gap');
   const [directionX,setDirectionX]=useState<1|-1>(initial.directionX??1),[directionY,setDirectionY]=useState<1|-1>(initial.directionY??1);
   const previousSettings=useRef(settings);
   const [review,setReview]=useState<{plan:RepeatGridPlan;key:string}>(),[message,setMessage]=useState('');
   const [showOverlay,setShowOverlay]=useState(true);
   const [sectionOpen,setSectionOpen]=useState(expanded);
+  // Capturing a revision visits every shape on the sheet. Only a visible
+  // reviewed plan needs to react to document edits; apply revalidates it too.
+  const watching = !!review && active && sectionOpen;
+  const revision = useValue('repeat drawing revision', () => watching ? repeatDrawingRevision(editor, fit) : null, [editor, watching, fit]);
   useEffect(()=>{
     if(!focusRequest)return;
     if(section.current)section.current.open=true;
@@ -59,8 +64,10 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
   },[settings?.unit,settings?.scale]);
   const rows=number(values.rows),columns=number(values.columns),gapX=toCanvas(values.gapX,settings),gapY=toCanvas(values.gapY,settings);
   const margin=toCanvas(values.margin,settings);
-  const manual:RepeatGridOptions={rows,columns,gapX,gapY,spacing,directionX,directionY};
-  const options:RepeatOptions=fit?{mode:'sheet',margin,gapX,gapY,directionX,directionY}:manual;
+  const staggerPercent = number(percent);
+  const pattern = stagger === 'none' ? { stagger } : { stagger, staggerPercent };
+  const manual:RepeatGridOptions={...pattern,rows,columns,gapX,gapY,spacing,directionX,directionY};
+  const options:RepeatOptions=fit?{...pattern,mode:'sheet',margin,gapX,gapY,directionX,directionY}:manual;
   const effectiveSpacing=fit?'gap':spacing;
   const key=JSON.stringify(options),stale=!!review&&(review.key!==key||review.plan.revision!==revision);
   const preview=active&&sectionOpen&&showOverlay&&!disabled&&!stale?review?.plan:undefined;
@@ -74,12 +81,13 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
   },[editor,preview]);
   const validCounts=Number.isInteger(rows)&&Number.isInteger(columns)&&rows>=1&&columns>=1&&
     rows<=MAX_REPEAT_AXIS&&columns<=MAX_REPEAT_AXIS&&rows*columns>=2;
-  const valid=[gapX,gapY].every(value=>Number.isFinite(value)&&Math.abs(value)<=10000)&&
+  const validShift = stagger === 'none' || (staggerPercent > 0 && staggerPercent < 100);
+  const valid=validShift && [gapX,gapY].every(value=>Number.isFinite(value)&&Math.abs(value)<=10000)&&
     (fit ? Number.isFinite(margin)&&margin>=0&&gapX>=0&&gapY>=0 : validCounts&&
       (spacing!=='offset'||(gapX>=0&&gapY>=0&&(columns===1||gapX>0)&&(rows===1||gapY>0))));
   useEffect(()=>{
     if(valid&&validCounts&&Number.isFinite(margin)&&margin>=0)preferences.set(editor,{...manual,fit,margin});
-  },[editor,valid,validCounts,rows,columns,gapX,gapY,spacing,directionX,directionY,fit,margin]);
+  },[editor,valid,validCounts,rows,columns,gapX,gapY,spacing,directionX,directionY,fit,margin,stagger,staggerPercent]);
   const unit=settings?.unit??'px',limit=settings?canvasLengthToUnit(10000,settings):10000;
   const distance=(value:number)=>(settings?canvasLengthToUnit(value,settings):value).toFixed(settings?.precision??2);
   function update(field:keyof typeof values,value:string){
@@ -112,6 +120,13 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
             <option value="gap">{t('edgeGap')}</option><option value="offset">{t('offset')}</option>
           </select></label>
         </>}
+        <label><span>{t('pattern')}</span><select value={stagger} onChange={event=>{
+          setStagger(event.target.value as typeof stagger);setMessage('');
+        }}>
+          <option value="none">{t('straight')}</option><option value="rows">{t('staggerRows')}</option><option value="columns">{t('staggerColumns')}</option>
+        </select></label>
+        {stagger !== 'none' && <label><span>{t('shiftPercent')}</span><input type="number" step="any" required
+          aria-invalid={!validShift} value={percent} onChange={event=>setPercent(event.target.value)} /></label>}
         {(['gapX','gapY'] as const).map(field=><label key={field}>
           <span>{effectiveSpacing==='gap'?cadLabel(field):t(field==='gapX'?'horizontal':'vertical')} ({unit})</span>
           <input type="number" step="any" min={fit||effectiveSpacing==='offset'?0:-limit} max={limit} required value={values[field]}
@@ -130,7 +145,7 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
         <p className="drawing-help">{t('sheetNeedsPage')}</p>
         {onSetup&&<button type="button" onClick={onSetup}>{label('pageSetup')}</button>}
       </div>}
-      {!valid&&<p id={errorId} className="drawing-help is-error" role="alert">{t(fit?'invalidSheet':'invalid')}</p>}
+      {!valid&&<p id={errorId} className="drawing-help is-error" role="alert">{t(!validShift ? 'invalidShift' : fit?'invalidSheet':'invalid')}</p>}
     </form>
     {review&&<div className="drawing-cad-report">
       <GridPreview plan={review.plan}/>
@@ -144,7 +159,7 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
       </dl>
       <p className="drawing-help">{t('previewHelp')}</p>
       {review.plan.sheet?.limit==='axis'&&<p className="drawing-help" role="status">{t('sheetCap').replaceAll('{limit}',String(MAX_REPEAT_AXIS))}</p>}
-      {review.plan.sheet?.limit==='capacity'&&<p className="drawing-help" role="status">{t('sheetCapacity')}</p>}
+      {review.plan.sheet?.limit==='capacity'&&<p className="drawing-help" role="status">{t((review.plan.options.stagger ?? 'none') === 'none' ? 'sheetCapacity' : 'staggerCapacity')}</p>}
       {stale&&<p role="status">{t('stale')}</p>}
       <div className="drawing-repeat-review-controls">
         <label><input type="checkbox" checked={showOverlay} disabled={disabled||stale}

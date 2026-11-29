@@ -31,6 +31,36 @@ export function getSelectedCadNodes(editor: Editor): CadNodeSelection[] {
   if (saved.shapeId !== shape.id || saved.geometry !== shape.props.contours) return [];
   return saved.nodes;
 }
+export interface CadSelectedSegment {
+  contourIndex: number;
+  nodeIndex: number;
+  curved: boolean;
+  coincident: boolean;
+}
+
+/** One anchor addresses its outgoing edge. A multi-selection covers only
+ * segments for which both endpoints are selected, in contour traversal order. */
+export function selectedCadSegments(contours: CadContour[], nodes: readonly CadNodeSelection[]): CadSelectedSegment[] {
+  const byContour = new Map<number, Set<number>>();
+  for (const { contourIndex, nodeIndex } of nodes) {
+    const indices = byContour.get(contourIndex) ?? new Set<number>();
+    indices.add(nodeIndex);
+    byContour.set(contourIndex, indices);
+  }
+  const segments: CadSelectedSegment[] = [];
+  contours.forEach((contour, contourIndex) => {
+    const selected = byContour.get(contourIndex);
+    if (!selected) return;
+    for (let index = 0; index < contour.nodes.length - (contour.closed ? 0 : 1); index++) {
+      const next = (index + 1) % contour.nodes.length;
+      if (!selected.has(index) || (nodes.length > 1 && !selected.has(next))) continue;
+      const a = contour.nodes[index], b = contour.nodes[next];
+      segments.push({ contourIndex, nodeIndex: index, curved: !!(a.outX || a.outY || b.inX || b.inY),
+        coincident: a.x === b.x && a.y === b.y });
+    }
+  });
+  return segments;
+}
 /** Legacy inspector always has a valid node, independent of the batch set. */
 export function getSelectedCadNode(editor: Editor): CadNodeSelection | null {
   const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;

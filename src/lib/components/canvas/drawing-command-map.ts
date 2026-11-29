@@ -14,6 +14,8 @@ export type DrawingMenuId = typeof drawingMenuIds[number];
 export const drawingDockers = ['properties', 'objects', 'text', 'arrange', 'measure', 'guides', 'snap', 'pen', 'cad', 'clipart'] as const;
 export type DrawingDocker = typeof drawingDockers[number];
 
+export const drawingShapingCommands = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary'] as const;
+
 export interface DrawingCommandSpec {
   icon: string;
   /** Display keys, `Ctrl` means Ctrl on Windows/Linux and ⌘ on macOS. */
@@ -119,6 +121,8 @@ export const drawingCommands = {
   centerToPage: { icon: 'center-page', keys: 'P' },
   arrange: { icon: 'arrange', keys: 'Ctrl+Shift+A' },
   shaping: { icon: 'fx-shaping' },
+  weld: { icon: 'weld' }, trim: { icon: 'trim' }, intersect: { icon: 'intersect' },
+  frontMinusBack: { icon: 'frontMinusBack' }, backMinusFront: { icon: 'backMinusFront' }, boundary: { icon: 'boundary' },
   join: { icon: 'join' },
   knife: { icon: 'knife' },
   corners: { icon: 'corners' },
@@ -181,7 +185,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
     { sub: 'order', items: ['front', 'back', 'frontLayer', 'backLayer', 'forward', 'backward', '-', 'reverseOrder', 'relativeOrder'] },
     { sub: 'transformations', items: ['transform', 'rotate-left', 'rotate-right', 'flip-horizontal', 'flip-vertical', 'mirrorCopy', '-', 'skew'] },
     { sub: 'alignDistribute', items: ['align-left', 'align-center', 'align-right', 'align-top', 'align-middle', 'align-bottom', '-', 'distribute-horizontal', 'distribute-vertical', '-', 'centerToPage', 'arrange'] },
-    { sub: 'shapingTools', items: ['shaping', 'join', 'knife', 'corners'] },
+    { sub: 'shapingTools', items: [...drawingShapingCommands, '-', 'shaping', 'join', 'knife', 'corners'] },
     'artworkClip', '-', 'convert', 'outlineObject', '-',
     { sub: 'nodeTools', items: ['nodes', 'nodeArrange', 'nodeReduce'] },
     { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'ellipseSegments'] },
@@ -208,7 +212,7 @@ export const drawingToolIds = [
   'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'draw', 'highlight',
   'rectangle', 'cad-rectangle-three', 'ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
   'pentagon', 'star', 'triangle', 'diamond',
-  'text', 'cad-dimension', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
+  'text', 'cad-guide-two', 'cad-dimension', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
   'fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping',
   'eyedropper', 'paint', 'gradient-fill', 'outline', 'outline-color', 'outline-object', 'node-arrange', 'node-reduce', 'corners', 'clipart',
 ] as const;
@@ -235,6 +239,7 @@ export const drawingToolTargets = {
   highlight: { kind: 'editor', tool: 'highlight' },
   rectangle: { kind: 'geometry', shape: 'rectangle', calibratedTool: 'cad-rectangle' },
   ellipse: { kind: 'geometry', shape: 'ellipse', calibratedTool: 'cad-ellipse' },
+  'cad-guide-two': { kind: 'editor', tool: 'cad-guide-two' },
   'cad-rectangle-three': { kind: 'editor', tool: 'cad-rectangle-three' },
   'cad-ellipse-three': { kind: 'editor', tool: 'cad-ellipse-three' },
   'cad-circle': { kind: 'editor', tool: 'cad-circle', panel: 'measure' },
@@ -294,7 +299,7 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
   ] },
   { id: 'annotateTools', groups: [
     { id: 'text', tools: ['text'] },
-    { id: 'dimension', tools: ['cad-dimension', 'cad-dimension-angular', 'cad-measure-tools'] },
+    { id: 'dimension', tools: ['cad-dimension', 'cad-dimension-angular', 'cad-guide-two', 'cad-measure-tools'] },
     { id: 'annotations', tools: ['arrow', 'frame'] },
   ] },
   { id: 'effectTools', groups: [

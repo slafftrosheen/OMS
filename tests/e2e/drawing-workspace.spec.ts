@@ -947,6 +947,30 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-undo').click();
     await expect.poll(async () => (await scene(page)).shapes.filter((s: any) => s.type === 'geo').length).toBe(1);
   });
+  test(`${mode} staggers step-and-repeat copies with a live preview and one-step undo`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing=1`);
+    await page.getByRole('button', { name: 'Load Corel editing example', exact: true }).click();
+    await page.getByTestId('drawing-objects-toggle').click();
+    await page.getByRole('treeitem', { name: 'Panel B', exact: true }).click();
+    await page.getByTestId('drawing-arrange-toggle').click();
+    await page.getByRole('combobox', { name: 'Arrange task', exact: true }).selectOption('repeat');
+    const panel = page.getByTestId('drawing-repeat');
+    await panel.getByLabel('Rows', { exact: true }).fill('2');
+    await panel.getByLabel('Columns', { exact: true }).fill('2');
+    await panel.getByLabel('Grid pattern').selectOption('rows');
+    await panel.getByLabel('Shift (% of pitch)').fill('25');
+    await panel.getByRole('button', { name: 'Preview layout' }).click();
+    await expect(page.getByTestId('drawing-repeat-overlay').locator('path')).toHaveCount(3);
+    const selectedPanelCopies = async () => (await scene(page)).shapes.filter((shape: any) => shape.meta.omsObjectName === 'Panel B');
+    await panel.getByRole('button', { name: 'Create copies' }).click();
+    await expect.poll(async () => (await selectedPanelCopies()).length).toBe(4);
+    const [a, b, c, d] = (await selectedPanelCopies()).sort((a: any, b: any) => a.y - b.y || a.x - b.x);
+    expect(c.x - a.x).toBeCloseTo((b.x - a.x) / 4, 6);
+    expect(d.x - c.x).toBeCloseTo(b.x - a.x, 6);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await selectedPanelCopies()).length).toBe(1);
+  });
   test(`${mode} object aliases and repeat grids preserve artwork and undo as one command`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}`);

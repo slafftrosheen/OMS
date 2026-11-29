@@ -24,6 +24,41 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} creates a two-point guideline through the toolbox and cancels from the guide docker`, async ({ page }) => {
+    await load(page, mode);
+    const before = await artwork(page);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    const bounds = await page.locator('.tl-canvas').boundingBox();
+    if (!bounds) throw new Error('Missing canvas');
+    const first = { x: Math.round(bounds.x + bounds.width * .3), y: Math.round(bounds.y + bounds.height * .3) };
+    const last = { x: first.x + 150, y: first.y + 100 };
+    const pivot = await page.evaluate(p => (window as any).__drawingFixture.screenPoint(p), first);
+    await page.getByTestId('drawing-tools-dimension').click();
+    await page.getByTestId('drawing-flyout-cad-guide-two').click();
+    await page.mouse.click(first.x, first.y);
+    await page.mouse.move(last.x, last.y);
+    await expect(page.getByTestId('two-point-guide-preview').locator('line')).toHaveCount(1);
+    await expect(page.getByTestId('two-point-guide-angle')).toContainText('326');
+    expect(await guides(page)).toHaveLength(0);
+    await page.mouse.click(last.x, last.y);
+    await expect.poll(() => guides(page)).toHaveLength(1);
+    const [guide] = await guides(page);
+    expect(guide.pivot.x).toBeCloseTo(pivot.x, 5);
+    expect(guide.pivot.y).toBeCloseTo(pivot.y, 5);
+    expect(guide.angle).toBeCloseTo(360 - Math.atan2(100, 150) * 180 / Math.PI, 4);
+    expect(await artwork(page)).toEqual(before);
+    await page.getByTestId('drawing-undo').click();
+    expect(await guides(page)).toHaveLength(0);
+    await page.getByTestId('drawing-guides-toggle').click();
+    await page.getByTestId('drawing-guide-draw-two').click();
+    await page.mouse.click(first.x, first.y);
+    await page.mouse.move(last.x, last.y);
+    await expect(page.getByTestId('two-point-guide-preview')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('two-point-guide-preview')).toHaveCount(0);
+    expect(await guides(page)).toHaveLength(0);
+  });
+
   test(`${mode} ruler guidelines preview without writes and undo in one step`, async ({ page }) => {
     await load(page, mode);
     const before = await artwork(page);

@@ -59,11 +59,12 @@ function GuideCopies({ guide, settings, available, add }: {
   </details>;
 }
 
-export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment, onDocument }: {
+export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment, onDocument, twoPointTool }: {
   settings: CadSettings | null;
   focusRequest?: number;
   renderAlignment?: (guide: DrawingGuide | null) => ReactNode;
   onDocument?: () => void;
+  twoPointTool?: { label: string; activate: () => void };
 }) {
   const editor = useEditor(), t = useGuideText(), errorId = useId();
   const [activity, setActivity] = useState(0);
@@ -237,6 +238,7 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
     }}>
       <fieldset className="drawing-workbench-fields" disabled={geometryDisabled || state.guides.guides.length >= MAX_DRAWING_GUIDES}>
         <legend>{t('add')}</legend>
+        {twoPointTool && <button type="button" data-testid="drawing-guide-draw-two" onClick={twoPointTool.activate}>{twoPointTool.label}</button>}
         <label><span>{t('orientation')}</span><select value={axis} data-testid="drawing-guide-add-axis" onChange={event => {
           const next = event.target.value as DrawingGuideGeometry['axis'];
           setAxis(next);

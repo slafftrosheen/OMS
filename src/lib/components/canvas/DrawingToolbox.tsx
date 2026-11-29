@@ -1,6 +1,7 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ariaDrawingKeys, drawingToolbox, drawingToolKeys, type DrawingToolId } from './drawing-command-map';
+import { useDrawingCommandText } from './drawing-command-copy';
 import { DrawingIcon } from './drawing-icons';
 import { FloatingToolPalette } from './FloatingToolPalette';
 import './drawing-toolbox.css';
@@ -44,7 +45,55 @@ function arrowFocus(event: React.KeyboardEvent, buttons: HTMLButtonElement[], fr
   return true;
 }
 
+const customizeKey = 'oms-draw-hidden-tool-groups';
+const toolGroups = drawingToolbox.flatMap(section => section.groups);
+function loadHiddenGroups(): Set<string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(customizeKey) ?? '[]');
+    if (Array.isArray(value)) return new Set(toolGroups.filter(group => group.id !== 'select' && value.includes(group.id)).map(group => group.id));
+  } catch { /* Invalid or unavailable local preferences use the complete toolbox. */ }
+  return new Set();
+}
+
 export function DrawingToolbox(props: Props) {
+  const { ui } = useDrawingCommandText();
+  const [hidden, setHidden] = useState(loadHiddenGroups);
+  const [customizing, setCustomizing] = useState(false);
+  const customizeId = useId(), customizeTrigger = useRef<HTMLButtonElement>(null), customPanel = useRef<HTMLDivElement>(null);
+  function saveHidden(next: Set<string>) {
+    setHidden(next);
+    if (next.has(tabGroup)) setTabGroup('select');
+    try { localStorage.setItem(customizeKey, JSON.stringify([...next])); } catch { /* In-memory when storage is disabled. */ }
+    if (props.openId && next.has(props.openId)) props.close();
+  }
+  function finishCustomize() {
+    setCustomizing(false);
+    customizeTrigger.current?.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    const panel = customPanel.current, root = props.root, trigger = customizeTrigger.current;
+    if (!customizing || !panel || !root || !trigger) return;
+    const place = () => {
+      const bounds = root.getBoundingClientRect(), rail = trigger.getBoundingClientRect();
+      panel.style.left = Math.max(4, Math.min(rail.right - bounds.left + 2, root.clientWidth - panel.offsetWidth - 4)) + 'px';
+      panel.style.top = Math.max(4, Math.min(rail.bottom - bounds.top - panel.offsetHeight, root.clientHeight - panel.offsetHeight - 4)) + 'px';
+    };
+    place();
+    panel.querySelector<HTMLInputElement>('input:enabled')?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !panel.contains(event.target) && !trigger.contains(event.target)) setCustomizing(false);
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(root); observer.observe(panel);
+    root.ownerDocument.addEventListener('pointerdown', outside, true);
+    root.ownerDocument.addEventListener('scroll', place, true);
+    return () => {
+      observer.disconnect();
+      root.ownerDocument.removeEventListener('pointerdown', outside, true);
+      root.ownerDocument.removeEventListener('scroll', place, true);
+    };
+  }, [customizing, props.root]);
+
   const [showNames, setShowNames] = useState(() => {
     try { return localStorage.getItem('oms-draw-tool-names') === 'on'; } catch { return false; }
   });
@@ -55,7 +104,7 @@ export function DrawingToolbox(props: Props) {
   const focusRequest = useRef<string | null>(null);
   const [tabGroup, setTabGroup] = useState('select');
   const [palettes, setPalettes] = useState<Array<{ group: Group; x: number; y: number }>>([]);
-  const opened = drawingToolbox.flatMap(section => section.groups).find(group => group.id === props.openId);
+  const opened = toolGroups.find(group => group.id === props.openId);
   function focusPopup() {
     const panel = popup.current;
     (panel?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ??
@@ -111,8 +160,8 @@ export function DrawingToolbox(props: Props) {
         const from = (event.target as Element).closest('.drawing-tool-group')?.querySelector('[data-rail-focus]') ?? null;
         if (!event.altKey && arrowFocus(event, focusable, from)) props.close();
       }}>
-      {drawingToolbox.map(section => <div className="drawing-tool-section" key={section.id} role="group" aria-label={props.sectionLabel(section.id)}>
-        {section.groups.map(group => {
+      {drawingToolbox.filter(section => section.groups.some(group => !hidden.has(group.id))).map(section => <div className="drawing-tool-section" key={section.id} role="group" aria-label={props.sectionLabel(section.id)}>
+        {section.groups.filter(group => !hidden.has(group.id)).map(group => {
           const active = group.tools.find(tool => tool === props.currentTool && props.active(tool)) ?? group.tools.find(props.active);
           const tool = active ?? props.remembered[group.id] ?? group.tools[0];
           const keys = drawingToolKeys[tool];
@@ -148,7 +197,29 @@ export function DrawingToolbox(props: Props) {
           </div>;
         })}
       </div>)}
+      <button type="button" ref={customizeTrigger} className="drawing-customize-trigger" aria-label={ui.customizeTools}
+        title={ui.customizeTools} aria-expanded={customizing} aria-haspopup="dialog" aria-controls={customizing ? customizeId : undefined}
+        onClick={() => { props.close(); setCustomizing(!customizing); }} data-testid="drawing-customize-tools">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" fill="none"/></svg>
+      </button>
     </div>
+    {customizing && props.root && createPortal(<div id={customizeId} role="dialog" aria-label={ui.customizeTools}
+      ref={customPanel} className="drawing-customize-panel" onBlur={event => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== customizeTrigger.current) setCustomizing(false);
+      }} onKeyDown={event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finishCustomize(); }
+      }}>
+      <header><strong>{ui.customizeTools}</strong><button type="button" aria-label={props.closeLabel} onClick={finishCustomize}><DrawingIcon name="close" size={14}/></button></header>
+      <div className="drawing-customize-options">{drawingToolbox.map(section => <fieldset key={section.id}><legend>{props.sectionLabel(section.id)}</legend>
+        {section.groups.map(group => <label key={group.id}><input type="checkbox" disabled={group.id === 'select'}
+          checked={!hidden.has(group.id)} onChange={event => {
+            const next = new Set(hidden);
+            if (event.target.checked) next.delete(group.id); else next.add(group.id);
+            saveHidden(next);
+          }}/><DrawingIcon name={group.tools[0]} size={15}/>{props.groupLabel(group)}</label>)}
+      </fieldset>)}</div>
+      <button className="drawing-customize-reset" type="button" disabled={!hidden.size} onClick={() => saveHidden(new Set())}>{ui.restoreTools}</button>
+    </div>, props.root)}
     {opened && props.root && createPortal(<div id={popupId} role="menu" tabIndex={-1} ref={popup}
       className="drawing-tool-flyout drawing-corel-flyout" aria-label={props.groupLabel(opened)} style={props.position}
       onKeyDown={event => {

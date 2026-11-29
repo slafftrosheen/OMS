@@ -1,9 +1,10 @@
-import {getSelectedCadNodes,setSelectedCadNodes} from './cad-node-selection';
+import { getSelectedCadNodes, selectedCadSegments, setSelectedCadNodes } from './cad-node-selection';
 import { getDefaultColorTheme, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { cadMmPerPixel, cadPointToCanvas, canvasPointToCad, validateCadSettings, type CadSettings } from './cad-settings';
 import { resolveCadDraftPoint } from './cad-polyline-draft';
 import {
+  CAD_CURVE_NODE_LIMIT,
   arcContour,
   cubicPoints,
   mapContours,
@@ -19,6 +20,29 @@ import { paintMetadata } from './cad-vector';
 import { cadShapePaint } from './cad-shape-appearance';
 import { retainCadSourceGroups } from './cad-source-groups';
 import type { CadBezierShape } from './shapes/CadBezierShape';
+
+const nativeContourPolygons = ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'trapezoid', 'rhombus'];
+
+/** Check closed operand eligibility without flattening artwork in the property bar. */
+export function closedShapingSelection(editor: Editor): { multiple: boolean; boundary: boolean } | null {
+  if (!editor.getSelectedShapeIds().length) return null;
+  try {
+    const shapes = cadSelectedShapes(editor, true);
+    const closed = shapes.every(shape => {
+      const paint = shape.meta.omsVectorPaint as { clips?: unknown[] } | undefined;
+      if (shape.parentId !== shapes[0].parentId || paint?.clips?.length) return false;
+      const p = shape.props as Record<string, any>;
+      if (shape.type === 'geo') return !p.text?.trim() && (p.geo === 'ellipse' || nativeContourPolygons.includes(p.geo));
+      if (shape.type === 'cad-path') return p.closed === true;
+      if (shape.type === 'cad-bezier') return p.contours.length > 0 && p.contours.every((c: CadContour) => c.closed);
+      return shape.type === 'cad-ellipse' || (shape.type === 'cad-arc' && Math.abs(p.endAngle - p.startAngle) >= 360);
+    });
+    if (!closed) return null;
+    const multiple = shapes.length > 1;
+    const boundary = !shapes.some(shape => editor.getShapeMask(shape.id));
+    return multiple || boundary ? { multiple, boundary } : null;
+  } catch { return null; }
+}
 
 export function shapeCadLocalContours(editor: Editor, shape: TLShape, toleranceCanvas = 0.01, preserveNativeTraversal = false): CadContour[] {
   const p = shape.props as Record<string, any>;
@@ -60,9 +84,7 @@ export function shapeCadLocalContours(editor: Editor, shape: TLShape, toleranceC
   } else if (
     shape.type === 'geo' &&
     !p.text?.trim() &&
-    ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'trapezoid', 'rhombus'].includes(
-      p.geo
-    )
+    nativeContourPolygons.includes(p.geo)
   ) {
     const geometry = editor.getShapeGeometry(shape) as any;
     contours = [{ closed: true, nodes: (geometry.children?.[0] ?? geometry).vertices.map(nodeAt) }];
@@ -161,37 +183,35 @@ export function updateCadCurveNode(
     contours[ci].nodes[ni] = local;
   }, true);
 }
+function splitSegment(contour: CadContour, index: number, t: number) {
+  const a = contour.nodes[index], b = contour.nodes[(index + 1) % contour.nodes.length];
+  if (!a || (!contour.closed && index === contour.nodes.length - 1)) throw new Error('segment');
+  if (!a.outX && !a.outY && !b.inX && !b.inY) {
+    contour.nodes.splice(index + 1, 0, nodeAt({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }));
+    return;
+  }
+  const [left, right] = splitCubic(cubicPoints(a, b), t);
+  a.outX = left[1].x - a.x;
+  a.outY = left[1].y - a.y;
+  b.inX = right[2].x - b.x;
+  b.inY = right[2].y - b.y;
+  // Splitting shortens one handle at each existing endpoint. Collinearity
+  // survives, but equal handle lengths (symmetric mode) generally do not.
+  if (a.mode === 'symmetric') a.mode = 'smooth';
+  if (b.mode === 'symmetric') b.mode = 'smooth';
+  contour.nodes.splice(index + 1, 0, {
+    ...nodeAt(left[3]),
+    inX: left[2].x - left[3].x,
+    inY: left[2].y - left[3].y,
+    outX: right[1].x - right[0].x,
+    outY: right[1].y - right[0].y,
+    mode: 'smooth'
+  });
+}
 /** Lines split by length fraction; cubics split exactly at parameter t. */
 export function splitCadCurveSegment(editor: Editor, ci: number, ni: number, t = 0.5): boolean {
   if (!Number.isFinite(t) || t <= 0 || t >= 1 || !Number.isInteger(ci) || !Number.isInteger(ni)) return false;
-  return editCurve(editor, (contours) => {
-    const c = contours[ci],
-      a = c.nodes[ni],
-      next = (ni + 1) % c.nodes.length,
-      b = c.nodes[next];
-    if (!c.closed && ni === c.nodes.length - 1) throw new Error('segment');
-    if (!a.outX && !a.outY && !b.inX && !b.inY) {
-      c.nodes.splice(ni + 1, 0, nodeAt({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }));
-      return;
-    }
-    const [left, right] = splitCubic(cubicPoints(a, b), t);
-    a.outX = left[1].x - a.x;
-    a.outY = left[1].y - a.y;
-    b.inX = right[2].x - b.x;
-    b.inY = right[2].y - b.y;
-    // Splitting shortens one handle at each existing endpoint. Collinearity
-    // survives, but equal handle lengths (symmetric mode) generally do not.
-    if (a.mode === 'symmetric') a.mode = 'smooth';
-    if (b.mode === 'symmetric') b.mode = 'smooth';
-    c.nodes.splice(ni + 1, 0, {
-      ...nodeAt(left[3]),
-      inX: left[2].x - left[3].x,
-      inY: left[2].y - left[3].y,
-      outX: right[1].x - right[0].x,
-      outY: right[1].y - right[0].y,
-      mode: 'smooth'
-    });
-  });
+  return editCurve(editor, contours => splitSegment(contours[ci], ni, t));
 }
 /** Keep the start fixed; move the following anchor in physical document axes. */
 export function setCadStraightSegment(editor: Editor, settings: CadSettings, ci: number, ni: number, length: number, angle: number): boolean {
@@ -294,12 +314,49 @@ export function setCadSegmentKind(editor: Editor, ci: number, ni: number, kind: 
     const a = contour.nodes[ni], b = contour.nodes[(ni + 1) % contour.nodes.length];
     // A cubic segment is already editable: never straighten it via To curve.
     if (kind === 'curve' && (a.outX || a.outY || b.inX || b.inY)) throw new Error('already-curve');
-    const dx = (b.x - a.x) / 3, dy = (b.y - a.y) / 3;
-    if (kind === 'curve' && dx === 0 && dy === 0) throw new Error('zero-length');
-    a.outX = kind === 'line' ? 0 : dx; a.outY = kind === 'line' ? 0 : dy;
-    b.inX = kind === 'line' ? 0 : -dx; b.inY = kind === 'line' ? 0 : -dy;
-    a.mode = b.mode = 'corner';
+    changeSegmentKind(a, b, kind);
   }, true);
+}
+
+function changeSegmentKind(a: CadBezierNode, b: CadBezierNode, kind: 'line' | 'curve') {
+  const dx = (b.x - a.x) / 3, dy = (b.y - a.y) / 3;
+  if (kind === 'curve' && dx === 0 && dy === 0) throw new Error('zero-length');
+  a.outX = kind === 'line' ? 0 : dx; a.outY = kind === 'line' ? 0 : dy;
+  b.inX = kind === 'line' ? 0 : -dx; b.inY = kind === 'line' ? 0 : -dy;
+  a.mode = b.mode = 'corner';
+}
+
+/** Apply the toolbar action once, including across multiple contours and closed seams. */
+export function editSelectedCadSegments(editor: Editor, action: 'split' | 'line' | 'curve'): boolean {
+  const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+  if (shape?.type !== 'cad-bezier') return false;
+  const targets = selectedCadSegments(shape.props.contours, getSelectedCadNodes(editor)).filter(segment =>
+    action === 'split' ? segment.curved || !segment.coincident : action === 'line' ? segment.curved : !segment.curved && !segment.coincident);
+  if (!targets.length) return false;
+  if (action !== 'split') return editCurve(editor, contours => {
+    for (const { contourIndex, nodeIndex } of targets) {
+      const nodes = contours[contourIndex].nodes;
+      changeSegmentKind(nodes[nodeIndex], nodes[(nodeIndex + 1) % nodes.length], action);
+    }
+  }, true);
+
+  const nodeCount = shape.props.contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
+  if (nodeCount + targets.length > CAD_CURVE_NODE_LIMIT) return false;
+  const applied = editCurve(editor, contours => {
+    // Work backwards so a splice leaves every pending original index intact.
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const { contourIndex, nodeIndex } = targets[i];
+      splitSegment(contours[contourIndex], nodeIndex, .5);
+    }
+  });
+  if (applied) {
+    let previous = -1, added = 0;
+    setSelectedCadNodes(editor, targets.map(({ contourIndex, nodeIndex }) => {
+      if (contourIndex !== previous) { previous = contourIndex; added = 0; }
+      return { contourIndex, nodeIndex: nodeIndex + ++added };
+    }));
+  }
+  return applied;
 }
 /** Reverse the traversal without changing any cubic segment or the closed seam. */
 export function reverseCadContour(editor: Editor, ci: number): boolean {

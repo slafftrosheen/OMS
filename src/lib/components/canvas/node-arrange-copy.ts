@@ -2,6 +2,8 @@ import {useSyncExternalStore} from 'react';
 import {get} from 'svelte/store';
 import {locale} from 'svelte-i18n';
 const en={
+  segments:'Segments', subdivide:'Subdivide selected segments', makeStraight:'Convert selected segments to lines', makeCurved:'Convert selected lines to Bézier curves',
+  segmentSelectionHint:'Select one node for its outgoing segment, or select both ends of each segment.',
   title:'Align and move nodes',selection:'Selected nodes',all:'Select all nodes',clear:'Clear nodes',none:'Select one Bézier object to edit its nodes.',
   pick:'Shift-click anchor handles to add or remove nodes. Use Ctrl/⌘ and Shift in this list for multiple or range selection.',
   drag:'Drag a selected anchor to move the set together. Drag a control handle to adjust that curve segment.',
@@ -14,6 +16,8 @@ const en={
 };
 type Key=keyof typeof en;
 const ru:Record<Key,string>={
+  segments:'Сегменты', subdivide:'Подразделить выбранные сегменты', makeStraight:'Преобразовать выбранные сегменты в прямые', makeCurved:'Преобразовать выбранные прямые в кривые Безье',
+  segmentSelectionHint:'Выберите один узел для следующего сегмента или оба конца каждого нужного сегмента.',
   title:'Выравнивание и перемещение узлов',selection:'Выбранные узлы',all:'Выбрать все узлы',clear:'Снять выбор',none:'Выберите один объект Безье для редактирования узлов.',
   pick:'Shift+щелчок по узлу добавляет или снимает выбор. В списке используйте Ctrl/⌘ и Shift для выбора нескольких узлов или диапазона.',
   drag:'Перетащите выбранный узел, чтобы переместить весь набор. Маркер управляющей точки изменяет отдельный сегмент кривой.',
@@ -25,6 +29,8 @@ const ru:Record<Key,string>={
   protected:'Узлы заблокированы или доступны только для чтения.',unchanged:'Узлы уже находятся в этом положении.',before:'Исходное',after:'Результат',node:'Контур : узел'
 };
 const lv:Record<Key,string>={
+  segments:'Posmi', subdivide:'Sadalīt atlasītos posmus', makeStraight:'Pārveidot atlasītos posmus par taisnēm', makeCurved:'Pārveidot atlasītos taisnos posmus par Bezjē līknēm',
+  segmentSelectionHint:'Atlasiet vienu mezglu nākamajam posmam vai atlasiet abus katra vajadzīgā posma galus.',
   title:'Mezglu līdzināšana un pārvietošana',selection:'Atlasītie mezgli',all:'Atlasīt visus mezglus',clear:'Notīrīt atlasi',none:'Atlasiet vienu Bezjē objektu, lai rediģētu mezglus.',
   pick:'Shift un klikšķis uz mezgla pievieno vai noņem to. Sarakstā izmantojiet Ctrl/⌘ un Shift vairāku mezglu vai diapazona atlasei.',
   drag:'Velciet atlasītu mezglu, lai pārvietotu visu atlasi. Velkot vadības turi, mainās attiecīgais līknes posms.',

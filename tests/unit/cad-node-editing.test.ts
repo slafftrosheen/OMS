@@ -5,7 +5,7 @@ import { Box } from '@tldraw/tldraw';
 import { fixture } from '../helpers/cad-editor';
 import { nodeAt, cubicAt, cubicPoints, type CadContour } from '../../src/lib/components/canvas/cad-curves';
 import { DEFAULT_CAD_SETTINGS as settings } from '../../src/lib/components/canvas/cad-settings';
-import { deleteCadCurveNodes, getCadCurveSelection, nudgeCadCurveNodes, setCadStraightSegment, splitCadCurveSegment } from '../../src/lib/components/canvas/cad-editing';
+import { editSelectedCadSegments, deleteCadCurveNodes, getCadCurveSelection, nudgeCadCurveNodes, setCadStraightSegment, splitCadCurveSegment } from '../../src/lib/components/canvas/cad-editing';
 import { getSelectedCadNode, getSelectedCadNodes, selectAllCadNodes, selectCadNode, setSelectedCadNodes, inspectCadNodeEvent, installCadNodeSelection, setCadNodeEditing, isCadNodeEditing } from '../../src/lib/components/canvas/cad-node-selection';
 import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
 
@@ -242,5 +242,68 @@ describe('canvas node inspection and handle targets', () => {
     }
     setCadNodeEditing(f.editor, true); f.state.tool = 'draw'; listener!({ type: 'pointer', name: 'pointer_move' });
     f.state.tool = 'select'; assert.equal(isCadNodeEditing(f.editor), false); cleanup();
+  });
+});
+
+
+describe('Shape property bar segment edits', () => {
+  it('subdivides a closed seam and a selected open span exactly in one undo step', () => {
+    const outer = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }].map(nodeAt);
+    outer[3].outX = -40; outer[0].inY = 20;
+    const inner = [{ x: 20, y: 20 }, { x: 80, y: 20 }, { x: 80, y: 70 }].map(nodeAt);
+    const f = setup([{ closed: true, nodes: outer }, { closed: false, nodes: inner }]);
+    const original = structuredClone(f.only());
+    setSelectedCadNodes(f.editor, [
+      { contourIndex: 1, nodeIndex: 2 }, { contourIndex: 0, nodeIndex: 3 },
+      { contourIndex: 1, nodeIndex: 1 }, { contourIndex: 0, nodeIndex: 0 }
+    ]);
+    assert.ok(editSelectedCadSegments(f.editor, 'split'));
+    const [a, b] = f.only().props.contours;
+    assert.deepEqual([a.nodes.length, b.nodes.length], [5, 4]);
+    assert.deepEqual(b.nodes[2], nodeAt({ x: 80, y: 45 }));
+    const before = cubicPoints(outer[3], outer[0]);
+    for (const t of [.1, .5, .75, 1]) {
+      const expected = cubicAt(before, t);
+      const actual = t <= .5 ? cubicAt(cubicPoints(a.nodes[3], a.nodes[4]), 2 * t)
+        : cubicAt(cubicPoints(a.nodes[4], a.nodes[0]), 2 * t - 1);
+      near(expected.x, actual.x); near(expected.y, actual.y);
+    }
+    assert.deepEqual(getSelectedCadNodes(f.editor).map(n => [n.contourIndex, n.nodeIndex]), [[0, 4], [1, 2]]);
+    assert.equal(f.marks.length, 2);
+    f.editor.bailToMark(f.marks[0].id);
+    assert.deepEqual(f.only(), original);
+  });
+
+  it('converts mixed segments without flattening existing curves and selects new nodes after splitting adjacent edges', () => {
+    const f = setup();
+    f.only().props.contours[0].nodes[1].outX = 22;
+    selectAllCadNodes(f.editor);
+    assert.ok(editSelectedCadSegments(f.editor, 'curve'));
+    let nodes = f.only().props.contours[0].nodes;
+    near(nodes[0].outX, 100 / 3);
+    assert.equal(nodes[1].outX, 22);
+    assert.equal(editSelectedCadSegments(f.editor, 'curve'), false);
+    assert.ok(editSelectedCadSegments(f.editor, 'line'));
+    nodes = f.only().props.contours[0].nodes;
+    assert.ok(nodes.every((n: typeof nodes[number]) => !n.inX && !n.outX && !n.inY && !n.outY));
+    assert.ok(editSelectedCadSegments(f.editor, 'split'));
+    assert.deepEqual(getSelectedCadNodes(f.editor).map(n => n.nodeIndex), [1, 3]);
+    assert.equal(editSelectedCadSegments(f.editor, 'split'), false);
+  });
+
+  it('declines disconnected selections, terminal endpoints, unavailable capacity and read-only edits atomically', () => {
+    const f = setup(), before = structuredClone(f.only());
+    setSelectedCadNodes(f.editor, [0,2].map(nodeIndex => ({ contourIndex: 0, nodeIndex })));
+    assert.equal(editSelectedCadSegments(f.editor, 'curve'), false);
+    selectCadNode(f.editor, 0, 2);
+    assert.equal(editSelectedCadSegments(f.editor, 'split'), false);
+    selectCadNode(f.editor, 0, 0);
+    f.state.isReadonly = true;
+    assert.equal(editSelectedCadSegments(f.editor, 'split'), false);
+    assert.deepEqual(f.only(), before);
+    f.state.isReadonly = false;
+    f.only().props.contours[0].nodes = Array.from({ length: 4096 }, (_, x) => nodeAt({ x, y: 0 }));
+    assert.equal(editSelectedCadSegments(f.editor, 'split'), false);
+    assert.equal(f.marks.length, 0);
   });
 });

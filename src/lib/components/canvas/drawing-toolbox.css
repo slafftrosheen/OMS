@@ -113,3 +113,24 @@
 @media (pointer: coarse) {
   .drawing-toolbox-layout { height: 44px; }
 }
+
+.drawing-corel-tools .drawing-customize-trigger {
+  position: sticky; bottom: 0; align-self: stretch; display: grid; place-items: center; min-height: 26px;
+  margin-top: 3px; border: 0; border-top: 1px solid var(--border); background: var(--bg-1); color: var(--ink-secondary);
+}
+.drawing-customize-panel {
+  position: absolute; z-index: 420; width: min(235px, calc(100% - 8px)); max-height: calc(100% - 8px);
+  display: flex; flex-direction: column; overflow: hidden; padding: 6px; gap: 5px;
+  border: 1px solid var(--border); border-radius: 3px; background: var(--bg-1); box-shadow: var(--glass-shadow-lg);
+}
+.drawing-customize-panel header { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.drawing-customize-panel header button { display: grid; place-items: center; border: 0; background: transparent; }
+.drawing-customize-options { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.drawing-customize-options fieldset { margin: 0; padding: 0 2px 4px; border: 0; }
+.drawing-customize-options legend { color: var(--ink-secondary); font-size: 11px; margin-bottom: 2px; }
+.drawing-customize-options label { display: flex; align-items: center; gap: 7px; min-height: 24px; cursor: pointer; }
+.drawing-customize-options label:hover { background: var(--bg-2); }
+.drawing-customize-reset { align-self: stretch; padding: 4px; border: 1px solid var(--border); background: var(--bg-2); }
+@media (pointer: coarse) {
+  .drawing-customize-options label, .drawing-corel-tools .drawing-customize-trigger { min-height: 44px; }
+}
