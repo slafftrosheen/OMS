@@ -69,8 +69,8 @@ function localContours(editor: Editor, shape: TLShape): CadContour[] {
     if (!validCadPoints(props.points, props.closed)) throw new CadOperationError('bounds');
     return [{ closed: props.closed, nodes: props.points.map(nodeAt) }];
   }
-  if (shape.type === 'line' && shape.props.spline === 'line') {
-    const nodes = sortedLinePoints(shape).map(([, point]) => nodeAt(point));
+  if (shape.type === 'line' && props.spline === 'line') {
+    const nodes = sortedLinePoints(shape as TLLineShape).map(([, point]) => nodeAt(point));
     return [{ closed: false, nodes }];
   }
   if (shape.type === 'cad-arc') {
@@ -274,12 +274,12 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
       resultBounds = affineEllipseBounds(ellipse.w, ellipse.h, multiplyMatrix(shear, forward));
     } else if (shape.type === 'geo' || shape.type === 'cad-arc') {
       type = 'cad-bezier';
-      props = { color: shape.props.color, fillRule: 'evenodd', contours: next };
+      props = { color: (shape.props as { color?: string }).color, fillRule: 'evenodd', contours: next };
       meta = { ...meta, omsVectorPaint: paintMetadata(convertedCurvePaint(editor, shape)) };
       resultBounds = curveBounds(result);
     } else {
       props = { ...shape.props, ...(shape.type === 'line' ? {
-        points: Object.fromEntries(sortedLinePoints(shape).map(([key, point], index) => [
+        points: Object.fromEntries(sortedLinePoints(shape as TLLineShape).map(([key, point], index) => [
           key, { ...point, x: next[0].nodes[index].x, y: next[0].nodes[index].y },
         ])),
       } : shape.type === 'cad-path'

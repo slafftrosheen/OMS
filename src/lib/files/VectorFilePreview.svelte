@@ -95,7 +95,7 @@
     <figure>
       <ArtworkViewport {width} {height} {name} pixels>
         <img src={thumbnail} alt={name} decoding="async" draggable="false"
-          onload={event => { width = event.currentTarget.naturalWidth; height = event.currentTarget.naturalHeight; }}
+          onload={event => { const image = event.currentTarget as HTMLImageElement; width = image.naturalWidth; height = image.naturalHeight; }}
           onerror={() => thumbnail = ''} />
       </ArtworkViewport>
       <figcaption>{cover ? copy.cover : copy.saved + ' · ' + page}</figcaption>

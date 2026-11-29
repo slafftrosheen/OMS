@@ -104,6 +104,15 @@ async function harness(run: (value: any) => Promise<void>) {
       const event = new MouseEvent(name, { bubbles: true, cancelable: true, clientX: point.x, clientY: point.y,
         buttons: name === 'pointerup' ? 0 : 1, ...mouseOptions });
       Object.defineProperties(event, { pointerId: { value: pointerId }, pointerType: { value: pointerType }, isPrimary: { value: isPrimary }, pressure: { value: .5 } });
+      if (name === 'pointerdown' && pointerType === 'mouse') {
+        // A real mouse moves back to the handle before the next press. Native
+        // canvas hooks otherwise discard a repeated end coordinate after Undo.
+        const hover = new MouseEvent('pointermove', { bubbles: true, cancelable: true,
+          clientX: point.x, clientY: point.y, ...mouseOptions, buttons: 0 });
+        Object.defineProperties(hover, { pointerId: { value: pointerId }, pointerType: { value: pointerType },
+          isPrimary: { value: isPrimary }, pressure: { value: 0 } });
+        await act(async () => { container.querySelector('.tl-canvas')!.dispatchEvent(hover); }); await tick();
+      }
       await act(async () => { element.dispatchEvent(event); }); await tick(); return event;
     };
     const key = async (element: EventTarget, name: string, key: string, options = {}) => {
@@ -146,7 +155,7 @@ describe('Pick rotate/skew with native tldraw and DOM events', () => {
       };
       await begin();
       const other = tldraw.createShapeId('other-writer');
-      await act(async () => editor.createShape({ ...before, id: other, x: 650 }));
+      await act(async () => editor.createShape({ ...before, id: other, index: tldraw.getIndexAbove(before.index), x: 650 }));
       await drop();
       assert.ok(editor.getShape(other)); assert.deepEqual(editor.getShape(source), before);
       assert.equal(editor.getCurrentPageShapeIds().size, 3);

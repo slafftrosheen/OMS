@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { resolve, join, extname, sep } from 'node:path';
-import { readdir, stat, access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { resolve, join, extname, sep, dirname } from 'node:path';
+import { readdir, stat, access, mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import esbuild from 'esbuild';
+import { compile } from 'svelte/compiler';
 import { runSuites, resetSuites } from './index.js';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -52,6 +53,13 @@ async function resolveWithExtensions(basePath) {
 const aliasPlugin = {
   name: 'rf-alias',
   setup(build) {
+    // React canvas controls also import Svelte attachment previews.
+    build.onLoad({ filter: /\.svelte$/ }, async ({ path }) => ({
+      contents: compile(await readFile(path, 'utf8'), {
+        filename: path, generate: 'client', css: 'injected'
+      }).js.code,
+      loader: 'js', resolveDir: dirname(path)
+    }));
     // Vite's ?url imports provide an asset URL, including for Canvas PDF workers.
     build.onResolve({ filter: /\?url$/ }, async args => {
       const result = await build.resolve(args.path.slice(0, -4), {

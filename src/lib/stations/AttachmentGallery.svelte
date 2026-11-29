@@ -137,7 +137,7 @@ function retryPreview() {
               <img 
                 src={attachment.thumbnailUrl || attachment.url} loading="lazy" decoding="async"
                 onerror={(event) => {
-                  const image = event.currentTarget;
+                  const image = event.currentTarget as HTMLImageElement;
                   if (attachment.thumbnailUrl && image.getAttribute('src') === attachment.thumbnailUrl) image.src = attachment.url;
                 }}
                 alt={attachment.caption || attachment.file_name}

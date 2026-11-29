@@ -47,6 +47,9 @@ export function paletteShades(hex: string): PaletteSwatch[] {
 }
 
 export function drawingPaletteState(editor: Editor) {
+  // Pointer flags are plain values; observe the native state transition so
+  // releasing Pick invalidates the cached permissions from pointerdown.
+  editor.getPath();
   const controls = captureToolkitControls(editor);
   const tool = editor.getCurrentToolId();
   const selection = tool === 'select' ? [...editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])]
@@ -114,7 +117,7 @@ export function applyPaletteSwatch(editor: Editor, swatch: PaletteSwatch, target
     if (state.native.length) {
       editor.setStyleForSelectedShapes(DefaultColorStyle, swatch.name);
       if (target === 'fill') for (const shape of state.native) {
-        if (shape.type === 'geo' && shape.props.fill === 'none')
+        if (shape.type === 'geo' && (shape.props as { fill?: string }).fill === 'none')
           editor.updateShape({ id: shape.id, type: shape.type, props: { fill: 'solid' } });
       }
     }

@@ -4,8 +4,10 @@ test('RGB samples keep their colour on native artwork and set the next outline o
   await page.goto('/drawing-workspace.html?mode=idea');
   const samples = page.locator('[data-rgb-sample]');
   await expect(samples).toHaveCount(32);
+  await page.getByTestId('drawing-tool-select').click();
   const nativePoint = await page.evaluate(() => (window as any).__drawingFixture.pickStack());
   await page.mouse.click(nativePoint.x, nativePoint.y);
+  await expect.poll(() => page.evaluate(() => (window as any).__drawingFixture.inspect().selected.length)).toBe(1);
   const well = page.locator('[data-rgb-sample="#00ffff"]');
   await expect(well).toBeDisabled();
   await expect(well).toHaveCSS('cursor', 'not-allowed');

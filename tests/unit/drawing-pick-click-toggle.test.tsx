@@ -324,9 +324,11 @@ describe('Corel ordinary repeated Pick click through native tldraw events', () =
       assert.deepEqual(f.editor.getSelectedShapeIds(), [g.outer]);
       assert.equal(f.container.querySelector('[data-testid="rendered-selection"]')?.textContent, g.outer);
       await f.settle(); assert.equal(skew.isDrawingSkewMode(f.editor), true); assert.deepEqual(f.editor.getSelectedShapeIds(), [g.outer]);
-      await f.select(g.a, g.b); await f.click(); await tick();
+      await f.select(g.a, g.b);
+      assert.equal(skew.isDrawingSkewMode(f.editor), false);
+      await f.click(); await tick();
       assert.deepEqual(f.editor.getSelectedShapeIds(), [g.a, g.b]);
-      await f.settle(); assert.equal(skew.isDrawingSkewMode(f.editor), false); assert.deepEqual(f.editor.getSelectedShapeIds(), [g.a, g.b]);
+      await f.settle(); assert.equal(skew.isDrawingSkewMode(f.editor), true); assert.deepEqual(f.editor.getSelectedShapeIds(), [g.a, g.b]);
       assert.deepEqual(f.editor.getCurrentPageShapesSorted(), before);
     });
   });

@@ -304,6 +304,7 @@ describe('Precise CAD geometry and editing', () => {
 describe('CAD polyline interaction', () => {
   it('snaps to exact transformed endpoints and centres with zoom tolerance and Ctrl override', () => {
     const f = fixture(); f.state.snap = true;
+    f.editor.updatePage({ meta: { omsCadSnap: { grid: false, page: false } } });
     f.editor.createShape({ id: 'shape:target', type: 'cad-path', x: 100, y: 50, rotation: Math.PI / 2, props: { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }] } });
     let p = snapCadPoint(f.editor, { x: 103, y: 148 }, null); near(p.x, 100); near(p.y, 150);
     f.state.zoom = 4; p = snapCadPoint(f.editor, { x: 103, y: 148 }, null); near(p.x, 103);

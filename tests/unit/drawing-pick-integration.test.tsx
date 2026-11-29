@@ -220,7 +220,7 @@ describe('combined Pick click, pivot and guideline controller integration', () =
     });
   });
 
-  it('hands ordinary drag back to native guide snapping after click toggles while keeping a fixed pivot and exact Undo/Escape', async () => {
+  it('snaps the grabbed midpoint to a guide after click toggles while keeping a fixed pivot and exact Undo/Escape', async () => {
     await harness(async ({ editor, add, addGuide, setPivot, pivot, skew, snapping, canvas, pointer, screen, snapshot, press, container, act, tick }) => {
       const id = await add(); await addGuide('x', 300); await addGuide('y', 300);
       await pointer(canvas, 'pointerdown', screen({ x: 150, y: 100 }));
@@ -234,8 +234,11 @@ describe('combined Pick click, pivot and guideline controller integration', () =
         // after native velocity settles below its snap threshold.
         await pointer(canvas, 'pointermove', screen({ x: 353.1, y: 304.1 }));
         assert.equal(editor.getPath(), 'select.translating');
-        near(editor.getShape(id).x, 300); near(editor.getShape(id).y, 300);
-        assert.equal(snapping.drawingPickGuideSnap(editor).get()?.guides.length, 2);
+        near(editor.getShape(id).x, 303.1); near(editor.getShape(id).y, 300);
+        const feedback = snapping.drawingPickGuideSnap(editor).get();
+        assert.equal(feedback?.guides.length, 1);
+        assert.equal(feedback?.guides[0].anchor, 'grab');
+        assert.equal(feedback?.feature?.kind, 'guidelines');
       };
       await move(); await pointer(canvas, 'pointerup', screen({ x: 353.1, y: 304.1 }));
       const after = snapshot(); nearPoint(pivot.readDrawingRotationPivot(editor).point, center);

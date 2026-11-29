@@ -69,7 +69,7 @@
       {:else if kind === 'image'}
         <ArtworkViewport width={imageWidth} height={imageHeight} {name} pixels>
           <img src={source} alt={name} decoding="async" draggable="false"
-            onload={event => { imageWidth = event.currentTarget.naturalWidth; imageHeight = event.currentTarget.naturalHeight; }}
+            onload={event => { const image = event.currentTarget as HTMLImageElement; imageWidth = image.naturalWidth; imageHeight = image.naturalHeight; }}
             onerror={() => { failed = true; }} />
         </ArtworkViewport>
       {:else if kind === 'video'}

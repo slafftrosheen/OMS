@@ -162,6 +162,7 @@ describe('Guideline drag with a real editor and DOM events', () => {
       const nativeState = editor.snaps.getIndicators();
       await act(async () => drawingPickGuideSnap(editor).set({
         guides: [], delta: { x: 5, y: 0 }, object: { point: { x: 185, y: 90 }, kind: 'endpoints' },
+        feature: { point: { x: 185, y: 90 }, kind: 'endpoints' },
       }));
       await tick();
       assert.equal(nativeLine(), null, 'obsolete native alignment lines do not contradict the actual geometric snap');

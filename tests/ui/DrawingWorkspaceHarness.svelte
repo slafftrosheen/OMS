@@ -27,7 +27,7 @@
     seed={...seed,attachments:[...(seed.attachments??[]),{id,url,originalName:file.name,mimeType:file.type,file_type:pocket,canvasDxfRelease:release}]};
     return {id,url};
   }
-  let editor: any;
+  let editor = $state.raw<any>(null);
   let readonly = $state(new URLSearchParams(location.search).has('readonly'));
   let theme = $state('LightVim');
   let workspaceWidth = $state('100%');
@@ -273,7 +273,7 @@
   <button onclick={() => readonly = !readonly}>Toggle read only</button>
   {#if draftSaveExample}<button onclick={captureCheckpoint}>Capture autosave checkpoint</button><button onclick={restoreCheckpoint} disabled={!checkpoint}>Restore checkpoint</button><span role="status">{exampleStatus}</span>{/if}
   {#if materialExample}<button onclick={loadMaterials}>Load material example</button>{/if}
-  {#if corelEditingExample}<button onclick={loadCorelEditing} disabled={readonly}>Load Corel editing example</button>{/if}
+  {#if corelEditingExample}<button onclick={loadCorelEditing} disabled={readonly || !editor}>Load Corel editing example</button>{/if}
   {#if textExample}<button onclick={loadSnapping} disabled={readonly}>Load snapping example</button>
     <button onclick={loadText}>Load text example</button>{/if}
   {#if intersectionExample}<button onclick={loadIntersections} disabled={readonly}>Load intersection example</button>{/if}

@@ -167,7 +167,7 @@ describe('Status bar selection summary', () => {
   });
 
   it('reads CAD vector paint, including a missing outline', () => {
-    const cad = { id: 'shape:cad', type: 'cad-path', props: { color: 'black' }, meta: { omsVectorPaint: { ...structuredClone(VECTOR_DEFAULT_PAINT), fill: '#24412f', stroke: 'none', strokeWidth: 0 } } } as any;
+    const cad = { id: 'shape:cad', type: 'cad-path', props: { color: 'black', closed: true }, meta: { omsVectorPaint: { ...structuredClone(VECTOR_DEFAULT_PAINT), fill: '#24412f', stroke: 'none', strokeWidth: 0 } } } as any;
     const summary = summarizeDrawingSelection([cad], theme);
     assert.deepEqual(summary.fill, { kind: 'colour', hex: '#24412f' });
     assert.deepEqual(summary.outline, { kind: 'none' });
