@@ -10,8 +10,10 @@ export function snapDrawingGuideToObjects(
 ): { geometry: DrawingGuideGeometry; snap: CadSnapResult } | null {
   if (!enabled || !validCadPoint(pointer)) return null;
   const query = rotate ? pointer : projectToDrawingGuide(geometry, pointer);
-  const snap = findCadSnap(editor, query, null, null, {
+  const anchor = rotate && geometry.axis === 'angle' ? geometry.pivot : null;
+  const snap = findCadSnap(editor, query, null, anchor, {
     enabled, includeEdgeAngle: !rotate && geometry.axis === 'angle',
+    guideNormal: rotate ? undefined : drawingGuideLine(geometry).normal,
     settings: { guidelines: false, page: false, grid: false },
   });
   if (!snap) return null;

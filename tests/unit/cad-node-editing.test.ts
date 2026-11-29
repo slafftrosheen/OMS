@@ -5,7 +5,7 @@ import { Box } from '@tldraw/tldraw';
 import { fixture } from '../helpers/cad-editor';
 import { nodeAt, cubicAt, cubicPoints, type CadContour } from '../../src/lib/components/canvas/cad-curves';
 import { DEFAULT_CAD_SETTINGS as settings } from '../../src/lib/components/canvas/cad-settings';
-import { editSelectedCadSegments, deleteCadCurveNodes, getCadCurveSelection, nudgeCadCurveNodes, setCadStraightSegment, splitCadCurveSegment } from '../../src/lib/components/canvas/cad-editing';
+import { breakCadCurveNodes, joinSelectedCadNodes, editSelectedCadSegments, deleteCadCurveNodes, getCadCurveSelection, nudgeCadCurveNodes, setCadStraightSegment, splitCadCurveSegment } from '../../src/lib/components/canvas/cad-editing';
 import { getSelectedCadNode, getSelectedCadNodes, selectedCadSegments, selectedCadSegmentLength, selectAllCadNodes, selectCadNode, setSelectedCadNodes, inspectCadNodeEvent, installCadNodeSelection, setCadNodeEditing, isCadNodeEditing } from '../../src/lib/components/canvas/cad-node-selection';
 import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
 
@@ -346,6 +346,100 @@ describe('Shape property bar segment edits', () => {
     f.state.isReadonly = false;
     f.only().props.contours[0].nodes = Array.from({ length: 4096 }, (_, x) => nodeAt({ x, y: 0 }));
     assert.equal(editSelectedCadSegments(f.editor, 'split'), false);
+    assert.equal(f.marks.length, 0);
+  });
+});
+
+describe('Shape property bar endpoint repair', () => {
+  const node = (x: number, y: number) => nodeAt({ x, y });
+  const index = (contourIndex: number, nodeIndex: number) => ({ contourIndex, nodeIndex });
+  const selected = (f: ReturnType<typeof setup>) => getSelectedCadNodes(f.editor).map(({ contourIndex, nodeIndex }) => index(contourIndex, nodeIndex));
+
+  it('opens a curved seam then joins its exact endpoints on a rotated compound object in place', () => {
+    const outer = { closed: true, nodes: [node(0, 0), { ...node(35, 12), inX: -7, outY: 20 }, node(80, 10)] };
+    const counter = { closed: true, nodes: [node(15, 2), node(16, 4), node(18, 2)] };
+    const f = setup([outer, counter]);
+    f.editor.createShape({ id: 'shape:group', type: 'group', x: 40, y: 90, rotation: .35 });
+    f.editor.updateShape({ id: 'shape:curve', parentId: 'shape:group', rotation: .67 });
+    const original = structuredClone(f.only());
+    selectCadNode(f.editor, 0, 1);
+    assert.ok(breakCadCurveNodes(f.editor));
+    assert.deepEqual(selected(f), [index(0, 0), index(0, 3)]);
+    assert.equal(f.only().props.contours[0].closed, false);
+    const opened = structuredClone(f.only());
+    assert.ok(joinSelectedCadNodes(f.editor));
+    assert.deepEqual(f.only(), { ...original, props: { ...original.props, contours: [
+      { closed: true, nodes: [outer.nodes[1], outer.nodes[2], outer.nodes[0]] }, counter
+    ] } });
+    assert.deepEqual(selected(f), [index(0, 0)]);
+    f.editor.bailToMark(f.marks[2].id);
+    assert.deepEqual(f.only(), opened);
+    f.editor.bailToMark(f.marks[0].id);
+    assert.deepEqual(f.only(), original);
+  });
+
+  it('joins the explicitly chosen pair in all four orientations independently of click order', () => {
+    const first = { closed: false, nodes: [
+      { ...node(10, 0), outY: 9 }, { ...node(25, 8), inX: -4 }
+    ] };
+    const second = { closed: false, nodes: [
+      { ...node(20, 0), outX: 7 }, { ...node(35, 8), inY: -5 }
+    ] };
+    const counter = { closed: true, nodes: [node(15, 2), node(16, 4), node(18, 2)] };
+    for (const a of [0, 1]) for (const b of [0, 1]) {
+      const f = setup([first, counter, second]);
+      setSelectedCadNodes(f.editor, [index(2, b), index(0, a)]);
+      assert.ok(joinSelectedCadNodes(f.editor));
+      const [result, untouched] = f.only().props.contours;
+      assert.deepEqual(untouched, counter);
+      assert.equal(f.only().props.contours.length, 2);
+      assert.deepEqual(selected(f), [index(0, 1)]);
+      assert.equal(result.closed, false);
+      const [start, mid, end] = result.nodes, A = first.nodes[a], B = second.nodes[b];
+      assert.deepEqual([mid.x, mid.y], [(A.x + B.x) / 2, (A.y + B.y) / 2]);
+      assert.deepEqual([start.x, end.x], a === 0 ? [second.nodes[1-b].x, first.nodes[1].x] : [first.nodes[0].x, second.nodes[1-b].x]);
+      assert.deepEqual([mid.inX, mid.inY, mid.outX, mid.outY], a === 0
+        ? [...(b === 0 ? [B.outX, B.outY] : [B.inX, B.inY]), A.outX, A.outY]
+        : [A.inX, A.inY, ...(b === 0 ? [B.outX, B.outY] : [B.inX, B.inY])]);
+    }
+  });
+
+  it('breaks multiple nodes on open and closed subpaths and retains all cubic segments exactly once', () => {
+    const open = { closed: false, nodes: [0, 20, 45, 80].map((x, i) => ({ ...node(x, 13 * i), inY: -5, outX: 7 })) };
+    const closed = { closed: true, nodes: [node(0, 0), node(20, 20), node(40, 0), node(15, -30)] };
+    const f = setup([open, closed]);
+    setSelectedCadNodes(f.editor, [index(0, 0), index(0, 2), index(0, 1), index(1, 1), index(1, 3)]);
+    assert.ok(breakCadCurveNodes(f.editor));
+    const paths: CadContour[] = f.only().props.contours;
+    assert.deepEqual(paths.map(c => [c.closed, c.nodes.map(n => n.x)]), [
+      [false, [0, 20]], [false, [20, 45]], [false, [45, 80]], [false, [20, 40, 15]], [false, [15, 0, 20]]
+    ]);
+    const cubics = (contours: CadContour[]) => contours.flatMap(c => c.nodes.slice(0, c.closed ? undefined : -1)
+      .map((n, i) => cubicPoints(n, c.nodes[(i+1) % c.nodes.length]).map(({ x, y }) => [x,y]).flat().join(','))).sort();
+    assert.deepEqual(cubics(paths), cubics([open, closed]));
+    assert.equal(selected(f).length, 8);
+    assert.equal(f.marks.length, 2);
+  });
+
+  it('rejects a two-node closure, unbreakable ends, locked artwork and topology above document limits', () => {
+    const f = setup([{ closed: false, nodes: [node(0, 0), node(10, 0)] }]);
+    selectAllCadNodes(f.editor);
+    assert.equal(joinSelectedCadNodes(f.editor), false);
+    assert.equal(breakCadCurveNodes(f.editor), false);
+    f.only().props.contours[0].nodes.push(node(80, 25));
+    selectCadNode(f.editor, 0, 1);
+    f.state.isReadonly = true;
+    assert.equal(breakCadCurveNodes(f.editor), false);
+    f.state.isReadonly = false;
+    f.only().props.contours[0].nodes = Array.from({ length: 4096 }, (_, x) => node(x, 5));
+    selectCadNode(f.editor, 0, 1);
+    assert.equal(breakCadCurveNodes(f.editor), false);
+    f.only().props.contours = Array.from({ length: 512 }, () => ({ closed: false, nodes: [node(0,0),node(1,1),node(2,0)] }));
+    selectCadNode(f.editor, 0, 1);
+    assert.equal(breakCadCurveNodes(f.editor), false);
+    setSelectedCadNodes(f.editor, [index(0, 0), index(511, 2)]);
+    f.only().isLocked = true;
+    assert.equal(joinSelectedCadNodes(f.editor), false);
     assert.equal(f.marks.length, 0);
   });
 });

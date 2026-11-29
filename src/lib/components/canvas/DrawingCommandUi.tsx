@@ -2,7 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, ty
 import { DrawingIcon } from './drawing-icons';
 import {
   ariaDrawingKeys, drawingCommandPath, drawingCommands, drawingMenuBar, drawingToolKeys, formatDrawingKeys,
-  type DrawingCommandId, type DrawingCommandSpec, type DrawingMenuEntry, type DrawingMenuId, type DrawingToolId,
+  type DrawingCommandId, type DrawingCommandSpec, type DrawingMenuEntry, type DrawingMenuId, type DrawingToolId, type DrawingToolSection,
 } from './drawing-command-map';
 import { drawingCommandDictionaries, useDrawingCommandText } from './drawing-command-copy';
 
@@ -116,7 +116,35 @@ export function DrawingMenuBar({ resolve, toolSections, toolRow, openMenu, summa
 }) {
   const words = useDrawingCommandText();
   const nav = useRef<HTMLElement>(null);
+  const typed = useRef<{ level: Element; prefix: string; at: number } | null>(null);
+  function navigate(event: React.KeyboardEvent<HTMLElement>) {
+    const target = event.target;
+    const level = target instanceof HTMLElement ? target.closest('.drawing-submenu-popover, .drawing-menu-popover') : null;
+    if (!level || !target || event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
+        event.key.length !== 1 || !event.key.trim()) {
+      typed.current = null;
+      onKeyDown(event);
+      return;
+    }
+    const key = fold(event.key), now = performance.now(), previous = typed.current;
+    const continued = previous && previous.level === level && now - previous.at < 700;
+    const prefix = continued && previous.prefix !== key ? previous.prefix + key : key;
+    typed.current = { level, prefix, at: now };
+    const choices = Array.from(level.querySelectorAll<HTMLElement>('button:not(:disabled), summary'))
+      .filter(row => row.closest('.drawing-submenu-popover, .drawing-menu-popover') === level && row.getClientRects().length);
+    // Repeated initials cycle; additional letters refine the item under focus first.
+    const start = Math.max(0, choices.indexOf(target as HTMLElement) + (prefix.length === 1 ? 1 : 0));
+    const ordered = [...choices.slice(start), ...choices.slice(0, start)];
+    const match = ordered.find(row => {
+      const name = row.getAttribute('aria-label') ?? row.querySelector('.drawing-menu-item-label')?.textContent ?? row.textContent ?? '';
+      return fold(name.trim()).startsWith(prefix);
+    });
+    event.preventDefault();
+    event.stopPropagation();
+    match?.focus();
+  }
   useLayoutEffect(() => {
+    typed.current = null;
     const menu = nav.current?.querySelector<HTMLDetailsElement>('[data-drawing-menu][open]');
     if (!openMenu || !menu) return;
     const update = () => placeMenu(menu);
@@ -141,7 +169,7 @@ export function DrawingMenuBar({ resolve, toolSections, toolRow, openMenu, summa
     if (testId) usedIds.add(testId);
     return <MenuCommand key={entry} id={entry} state={resolve(entry)} testId={testId} />;
   });
-  return <nav className="drawing-menus" aria-label={label} onKeyDown={onKeyDown} ref={nav}>
+  return <nav className="drawing-menus" aria-label={label} onKeyDown={navigate} ref={nav}>
     {drawingMenuBar.map(menu => <details key={menu.id} className="drawing-menu" data-drawing-menu={menu.id} open={openMenu === menu.id}>
       {summary(menu.id, words.menus[menu.id])}
       <div className="drawing-menu-popover drawing-menu-popover--list">{entries(menu.items)}</div>
@@ -191,7 +219,7 @@ export function matchQuickAccess(items: readonly QuickAccessItem[], query: strin
   return scored.sort((a, b) => a.score - b.score || a.item.label.localeCompare(b.item.label)).map(entry => entry.item);
 }
 
-export function buildQuickAccessItems(resolve: DrawingCommandResolver, tools: ReadonlyArray<{ id: DrawingToolId; label: string; icon: string; enabled: boolean; active: boolean; run: () => void }>,
+export function buildQuickAccessItems(resolve: DrawingCommandResolver, tools: ReadonlyArray<{ id: DrawingToolId; label: string; icon: string; enabled: boolean; active: boolean; section: DrawingToolSection; family: string; run: () => void }>,
   words: ReturnType<typeof useDrawingCommandText>): QuickAccessItem[] {
   const english = drawingCommandDictionaries.en;
   const commands = (Object.keys(drawingCommands) as DrawingCommandId[]).filter(id => id !== 'quickAccess').map(id => {
@@ -199,7 +227,9 @@ export function buildQuickAccessItems(resolve: DrawingCommandResolver, tools: Re
     const path = (drawingCommandPath(id) ?? []).map(part => part in words.menus ? words.menus[part as DrawingMenuId] : words.submenus[part as keyof typeof words.submenus]).join(' › ');
     return { key: `command:${id}`, kind: 'command' as const, label: words.commands[id].replace(/…$/, ''), alias: english.commands[id], path, keys: spec.keys, icon: spec.icon, enabled: state.enabled, checked: spec.check ? !!state.checked : undefined, run: state.run };
   });
-  const toolItems = tools.map(tool => ({ key: `tool:${tool.id}`, kind: 'tool' as const, label: tool.label, alias: english.tools[tool.id] ?? tool.id, path: words.ui.tool,
+  const toolItems = tools.map(tool => ({ key: `tool:${tool.id}`, kind: 'tool' as const, label: tool.label,
+    alias: [english.tools[tool.id] ?? tool.id, english.sections[tool.section], english.groups[tool.family]].join(' '),
+    path: [words.menus.tools, words.sections[tool.section], words.groups[tool.family]].join(' › '),
     keys: drawingToolKeys[tool.id], icon: tool.icon, enabled: tool.enabled, checked: tool.active || undefined, run: tool.run }));
   return [...toolItems, ...commands];
 }
@@ -215,7 +245,7 @@ export function DrawingQuickAccess({ mode, items, onClose, onMode }: {
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement);
-  const results = useMemo(() => matchQuickAccess(items, query).slice(0, 60), [items, query]);
+  const results = useMemo(() => matchQuickAccess(items, query), [items, query]);
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => {
     (mode === 'search' ? input.current : dialog.current?.querySelector<HTMLElement>('button'))?.focus();
@@ -237,7 +267,7 @@ export function DrawingQuickAccess({ mode, items, onClose, onMode }: {
       else if (!event.shiftKey && index === focusable.length - 1) { event.preventDefault(); focusable[0].focus(); }
       return;
     }
-    if (mode !== 'search') return;
+    if (mode !== 'search' || event.target !== input.current) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setActive(index => results.length ? (index + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length : 0);

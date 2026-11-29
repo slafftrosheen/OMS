@@ -52,6 +52,10 @@ export const drawingCommands = {
   repeat: { icon: 'fx-repeat', keys: 'Ctrl+Shift+D' },
   delete: { icon: 'delete', keys: 'Delete', native: true, testId: 'drawing-action-delete' },
   'select-all': { icon: 'select-all', keys: 'Ctrl+A', native: true, readOnly: true, testId: 'drawing-action-select-all' },
+  selectText: { icon: 'text', readOnly: true },
+  selectBitmaps: { icon: 'trace', readOnly: true },
+  selectGroups: { icon: 'group', readOnly: true },
+  selectNodes: { icon: 'nodes' },
   selectOpenCurves: { icon: 'cad-bezier', readOnly: true },
   selectClosedCurves: { icon: 'boundary', readOnly: true },
   selectSame: { icon: 'select-same', readOnly: true },
@@ -150,6 +154,7 @@ export const drawingCommands = {
   radial: { icon: 'fx-radial' },
   repeatPath: { icon: 'fx-repeat' },
   lettering: { icon: 'lettering' },
+  fitTextPath: { icon: 'lettering' },
   // Bitmaps
   trace: { icon: 'trace' },
   // Text
@@ -182,7 +187,7 @@ export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId;
 
 export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly DrawingMenuEntry[] }> = [
   { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'publishPdf', '-', 'files', 'preflight'] },
-  { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectNext', 'selectPrevious', '-', 'selectOpenCurves', 'selectClosedCurves', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
+  { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectText', 'selectBitmaps', 'selectGroups', 'selectNodes', '-', 'selectNext', 'selectPrevious', '-', 'selectOpenCurves', 'selectClosedCurves', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
   { id: 'view', items: ['wireframe', '-', { sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
   { id: 'layout', items: ['pageSetup', 'document', { sub: 'pages', items: ['insertPageBefore', 'insertPageAfter', 'renamePage', '-', 'movePageEarlier', 'movePageLater', '-', 'previousPage', 'nextPage'] }, '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
   { id: 'object', items: [
@@ -198,7 +203,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
   ] },
   { id: 'effects', items: ['contour', 'midline', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
   { id: 'bitmaps', items: ['trace'] },
-  { id: 'text', items: ['textDocker', 'fonts', 'findReplace', '-', 'convert', 'lettering'] },
+  { id: 'text', items: ['textDocker', 'fonts', 'findReplace', '-', 'fitTextPath', 'convert', 'lettering'] },
   { id: 'tools', items: [
     'options',
     { sub: 'options', items: ['pageSetup', 'document', 'snapOptions', 'penSettings'] },
@@ -214,7 +219,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
 /** Toolbox in desktop vector-suite order. Group ids are stable test hooks. */
 export const drawingToolIds = [
   'select', 'free-transform', 'nodes', 'knife', 'eraser', 'hand', 'zoom',
-  'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'draw', 'highlight',
+  'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'cad-bspline', 'cad-curve-three', 'draw', 'highlight',
   'rectangle', 'cad-rectangle-three', 'ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
   'pentagon', 'star', 'triangle', 'diamond',
   'text', 'cad-guide-two', 'cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
@@ -239,6 +244,8 @@ export const drawingToolTargets = {
   'cad-freehand': { kind: 'editor', tool: 'cad-freehand' },
   line: { kind: 'editor', tool: 'line', calibratedTool: 'cad-line' },
   'cad-bezier': { kind: 'editor', tool: 'cad-bezier' },
+  'cad-bspline': { kind: 'editor', tool: 'cad-bspline' },
+  'cad-curve-three': { kind: 'editor', tool: 'cad-curve-three' },
   'cad-polyline': { kind: 'editor', tool: 'cad-polyline' },
   draw: { kind: 'editor', tool: 'draw' },
   highlight: { kind: 'editor', tool: 'highlight' },
@@ -299,7 +306,7 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
     { id: 'hand', tools: ['zoom', 'hand'] },
   ] },
   { id: 'drawTools', groups: [
-    { id: 'curves', tools: ['cad-freehand', 'line', 'cad-bezier', 'cad-polyline'] },
+    { id: 'curves', tools: ['cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'cad-bspline', 'cad-curve-three'] },
     { id: 'artistic', tools: ['draw', 'highlight'] },
     { id: 'rectangle', tools: ['rectangle', 'cad-rectangle-three'] },
     { id: 'ellipse', tools: ['ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three'] },

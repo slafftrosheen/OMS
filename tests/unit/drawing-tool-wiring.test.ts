@@ -24,7 +24,7 @@ describe('drawing workspace tool wiring', () => {
     const app = readCanvas('CanvasApp.tsx');
     const registered = app.match(/tools=\{\[([^\]]+)\]\}/)?.[1].split(',').map(name => name.trim());
     assert.ok(registered?.length);
-    const sources = ['CadKnifeTool', 'CadGuideTool', 'CadPolylineTool', 'CadBezierTool', 'CadFreehandTool', 'CadTwoPointTool', 'CadThreePointTool', 'CadAngularDimensionTool', 'CadBoxTool']
+    const sources = ['CadKnifeTool', 'CadGuideTool', 'CadPolylineTool', 'CadBezierTool', 'CadBSplineTool', 'CadFreehandTool', 'CadTwoPointTool', 'CadThreePointTool', 'CadAngularDimensionTool', 'CadBoxTool']
       .map(name => readCanvas(`${name}.ts`)).join('\n');
     const declared = new Map([...sources.matchAll(/class (\w+) extends \w+\s*\{\s*static override id\s*=\s*'([^']+)'/g)]
       .map(([, name, id]) => [name, id]));

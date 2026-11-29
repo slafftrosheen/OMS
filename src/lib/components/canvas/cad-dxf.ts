@@ -1,18 +1,20 @@
 import { productionDxfNames, productionLayerId, readProductionLayers } from './cad-production-layers';
 import { dxfLineweightForMm, validDxfLineweight } from './cad-dxf-lineweight';
 import { validVectorPaint, type VectorPaint } from './cad-paint';
-import { rectangularClipContainsBounds } from './cad-appearance';
+import { cadShapeHasCuttingClip } from './cad-vector-clip';
+export { cadShapeHasCuttingClip } from './cad-vector-clip';
 import { dxfColor } from './cad-dxf-geometry';
 import { buildDxfCommonLines, DxfCommonLineLimitError } from './cad-dxf-common-lines';
 import { measureDxfCutLengths, type DxfCutLengths } from './cad-dxf-cut-lengths';
 import { optimiseCutOrder } from './cad-cut-order';
 import { buildDxfPreview, type DxfPreview, type DxfPreviewSource } from './cad-dxf-preview';
 import { vectorPaint } from './cad-vector';
-import type { CubicSpline2d, Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
+import { nativeCubicContour } from './cad-native-cubic';
+import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { drawingObjectName } from './drawing-operations';
 import { CAD_MAX_COORDINATE, cadMmPerPixel, validateCadSettings, type CadPoint, type CadSettings } from './cad-settings';
 
-import { contourSegments, curveBounds, flattenContours, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
+import { contourSegments, curveBounds, flattenContours, mapContours, validContours, type CadContour } from './cad-curves';
 
 export class CadDxfError extends Error {
   constructor(public code: 'empty' | 'invalid' | 'limit' | 'common-lines-limit' | 'settings') { super(code); this.name = 'CadDxfError'; }
@@ -95,28 +97,6 @@ export function cadShapeIsClipped(editor: Editor, shape: TLShape): boolean {
   return [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x, y: b.y + b.h }, { x: b.x + b.w, y: b.y + b.h }]
     .some(p => !pointInPolygon(matrix.applyToPoint(p), mask));
 }
-const clippingByProps = new WeakMap<TLShape['props'], { paint: unknown; clipped: boolean }>();
-
-/** A page-sized rectangular clip often accompanies a PDF/EPS import.
- * Its centerline is intact only when every clip contains the artwork. */
-export function cadShapeHasCuttingClip(shape: TLShape): boolean {
-  const paint = shape.meta.omsVectorPaint;
-  if (!(paint as { clips?: unknown[] })?.clips?.length) return false;
-  if (shape.type !== 'cad-bezier') return true;
-  // Paint clips and Bézier coordinates are in the same local space. Translation,
-  // rotation and camera changes retain the immutable props and paint records.
-  const cached = clippingByProps.get(shape.props);
-  if (cached && cached.paint === paint) return cached.clipped;
-  const contours = (shape.props as { contours?: CadContour[] }).contours;
-  let clipped = true;
-  if (contours && validVectorPaint(paint) && validContours(contours)) {
-    const bounds = curveBounds(contours);
-    clipped = !paint.clips!.every(clip => rectangularClipContainsBounds(clip, bounds));
-  }
-  clippingByProps.set(shape.props, { paint, clipped });
-  return clipped;
-}
-
 /** Decorative material fills retain their CAD cutting geometry; PDF/image
  * rasters do not acquire a cutting contour merely by being on the canvas. */
 export function cadShapeHasNonCuttingRaster(shape: TLShape): boolean {
@@ -144,23 +124,8 @@ export function cadShapeDxfGeometry(editor: Editor, shape: TLShape, settings: Ca
   if (shape.type === 'cad-path') return { entity: checkedPolyline(p.points.map(convert), p.closed) };
   if (shape.type === 'line') {
     if (p.spline === 'cubic') {
-      // Export the cubic handles from the same native geometry used to draw
-      // the line. The stored point list has anchors but no Bézier handles.
-      const { segments } = editor.getShapeGeometry(shape) as CubicSpline2d;
-      if (!segments?.length) return { reason: 'invalid' };
-      const nodes = [nodeAt(convert(segments[0].a))];
-      for (const segment of segments) {
-        const previous = nodes[nodes.length - 1];
-        const out = convert(segment.b);
-        const incoming = convert(segment.c);
-        const next = nodeAt(convert(segment.d));
-        previous.outX = out.x - previous.x; previous.outY = out.y - previous.y;
-        next.inX = incoming.x - next.x; next.inY = incoming.y - next.y;
-        nodes.push(next);
-      }
-      const contour = { closed: false, nodes };
-      if (!validContours([contour])) return { reason: 'invalid' };
-      return { entity: { type: 'spline', contour } };
+      const contour = nativeCubicContour(editor, shape, convert);
+      return contour ? { entity: { type: 'spline', contour } } : { reason: 'invalid' };
     }
     if (p.spline !== 'line') return { reason: 'curved' };
     const points = Object.values(p.points ?? {}).sort((a: any, b: any) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0) as CadPoint[];

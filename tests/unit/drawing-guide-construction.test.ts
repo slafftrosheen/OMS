@@ -1,10 +1,12 @@
 import { describe, it } from 'vitest';
+import { CubicSpline2d, Vec } from '@tldraw/tldraw';
 import assert from 'node:assert/strict';
 import { fixture } from '../helpers/cad-editor';
 import { bisectDrawingGuides, divideParallelGuides, guideThroughPoint, parallelGuideCopies, drawingGuidesFromSelection, middleDrawingGuide } from '../../src/lib/components/canvas/drawing-guide-construction';
 import { snapDrawingGuideToObjects } from '../../src/lib/components/canvas/drawing-guide-object-snap';
 import { drawingGuideLine, projectToDrawingGuide, type DrawingGuideGeometry } from '../../src/lib/components/canvas/drawing-guides';
-import { nodeAt } from '../../src/lib/components/canvas/cad-curves';
+import { cubicAt, nodeAt } from '../../src/lib/components/canvas/cad-curves';
+import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
 import { CAD_MAX_COORDINATE } from '../../src/lib/components/canvas/cad-settings';
 
 const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} != ${expected}`);
@@ -227,6 +229,71 @@ describe('Moving guidelines onto geometric object targets', () => {
       const projected = projectToDrawingGuide(result.geometry, point);
       near(projected.x, point.x); near(projected.y, point.y);
     }
+  });
+
+  it('places a translated angled guide tangent to a Bézier inside a rotated group', () => {
+    const f = fixture();
+    f.editor.createShape({ id: 'shape:group', type: 'group', x: 310, y: 210, rotation: .42 });
+    f.editor.createShape({ id: 'shape:curve', type: 'cad-bezier', parentId: 'shape:group',
+      props: { contours: [{ closed: false, nodes: [{ ...nodeAt({ x: 0, y: 0 }), outY: 120 },
+        { ...nodeAt({ x: 160, y: 0 }), inY: 120 }] }] } });
+    const matrix = f.editor.getShapePageTransform('shape:curve');
+    const t = .25;
+    const contact = matrix.applyToPoint(cubicAt([{ x: 0, y: 0 }, { x: 0, y: 120 }, { x: 160, y: 120 }, { x: 160, y: 0 }], t));
+    const dx = 960*t*(1-t), dy = 360*(1-2*t);
+    const angle = -(Math.atan2(dy, dx) + matrix.rotation()) * 180 / Math.PI;
+    const geometry = { axis: 'angle' as const, pivot: { x: contact.x+2, y: contact.y+3 }, angle };
+    const result = snapDrawingGuideToObjects(f.editor, geometry, geometry.pivot, true)!;
+    assert.equal(result.snap.kind, 'tangent');
+    near(result.snap.point.x, contact.x); near(result.snap.point.y, contact.y);
+    near(result.geometry.angle!, angle); near(signedDistance(result.geometry, contact), 0);
+    f.editor.updatePage({ meta: { omsCadSnap: { tangent: false, nearest: false } } });
+    assert.equal(snapDrawingGuideToObjects(f.editor, geometry, geometry.pivot, true), null);
+  });
+
+  it('snaps to visible PDF/EPS artwork inside a page clip and skips a cropped contour', () => {
+    const f = fixture();
+    const rect = (size: number) => ({ closed: true, nodes: [[0, 0], [size, 0], [size, size], [0, size]].map(([x,y]) => nodeAt({x,y})) });
+    const paint = (size: number) => ({ ...VECTOR_DEFAULT_PAINT, clips: [{ fillRule: 'nonzero', contours: [rect(size)] }] });
+    f.editor.createShape({ id: 'shape:import', type: 'cad-bezier', props: { contours: [rect(40)] }, meta: { omsVectorPaint: paint(60) } });
+    const guide = { axis: 'x' as const, position: 42 }, point = { x: 42, y: 1 };
+    assert.equal(snapDrawingGuideToObjects(f.editor, guide, point, true)?.geometry.position, 40);
+    f.editor.updateShape({ id: 'shape:import', meta: { omsVectorPaint: paint(30) } });
+    assert.equal(snapDrawingGuideToObjects(f.editor, guide, point, true), null);
+  });
+
+  it('clips parallel arc tangencies to the stored sweep across zero and rotates about an external pivot', () => {
+    const f = fixture();
+    f.editor.createShape({ id: 'shape:arc', type: 'cad-arc', props: { radius: 100, startAngle: 300, endAngle: 400 } });
+    f.editor.updatePage({ meta: { omsCadSnap: { quadrants: false, nearest: false, endpoints: false, midpoints: false } } });
+    const vertical: DrawingGuideGeometry = { axis: 'x', position: 103 };
+    const contact = snapDrawingGuideToObjects(f.editor, vertical, { x: 103, y: 4 }, true);
+    assert.equal(contact?.snap.kind, 'tangent'); near(contact!.geometry.position!, 100);
+    assert.equal(snapDrawingGuideToObjects(f.editor, { axis: 'x', position: -101 }, { x: -101, y: 4 }, true), null);
+    const angle = 30 * Math.PI / 180;
+    const target = { x: 100 * Math.cos(angle), y: -100 * Math.sin(angle) };
+    const pivot = { x: target.x - 90 * Math.sin(angle), y: target.y - 90 * Math.cos(angle) };
+    const result = snapDrawingGuideToObjects(f.editor, { axis: 'angle', pivot, angle: 0 },
+      { x: target.x + 2, y: target.y - 3 }, true, true)!;
+    assert.equal(result.snap.kind, 'tangent'); near(result.snap.point.x, target.x); near(result.snap.point.y, target.y);
+    assert.deepEqual(result.geometry.pivot, pivot); near(signedDistance(result.geometry, target), 0);
+  });
+
+  it('snaps to the rendered body and directional tangency of a native spline between handles', () => {
+    const f = fixture();
+    const spline = new CubicSpline2d({ points: [new Vec(0, 0), new Vec(130, 100), new Vec(260, 0)] });
+    f.editor.createShape({ id: 'shape:spline', type: 'line', x: 35, y: 50, props: { spline: 'cubic' } });
+    f.editor.getShapeGeometry = () => spline;
+    const { a, b, c, d } = spline.segments[0];
+    const t = .7, u = 1-t, contact = cubicAt([a,b,c,d], t);
+    const dx = u*u*(b.x-a.x)+2*u*t*(c.x-b.x)+t*t*(d.x-c.x);
+    const dy = u*u*(b.y-a.y)+2*u*t*(c.y-b.y)+t*t*(d.y-c.y);
+    const point = { x: 35+contact.x, y: 50+contact.y };
+    const geometry = { axis: 'angle' as const, pivot: { x: point.x+3, y: point.y+1 }, angle: -Math.atan2(dy, dx)*180/Math.PI };
+    const result = snapDrawingGuideToObjects(f.editor, geometry, geometry.pivot, true)!;
+    assert.equal(result.snap.kind, 'tangent'); near(result.snap.point.x, point.x); near(result.snap.point.y, point.y);
+    f.editor.updatePage({ meta: { omsCadSnap: { tangent: false } } });
+    assert.equal(snapDrawingGuideToObjects(f.editor, geometry, geometry.pivot, true)?.snap.kind, 'nearest');
   });
 
   it('rotates through the snapped endpoint while keeping the chosen pivot fixed', () => {

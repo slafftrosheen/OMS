@@ -8,7 +8,7 @@ import {
   beginDrawingGuideDrag, cancelDrawingGuideDrag, canDragDrawingGuide, drawingGuideDrag,
   drawingGuideNotice,
 } from './drawing-guide-drag';
-import { canvasPointToCad, readCadSettings, unitLengthToCanvas, type CadPoint } from './cad-settings';
+import { canvasPointToCad, readCadSettings, canvasNudgeDistance, type CadPoint } from './cad-settings';
 import { requestDrawingUi } from './drawing-ui-requests';
 import { useGuideText } from './guide-copy';
 import { drawingPickGrabIndicator, drawingPickGuideSnap } from './drawing-pick-guide-snap';
@@ -43,7 +43,7 @@ function handleGuideKey(editor: Editor, id: string, event: React.KeyboardEvent<S
     const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
     if (!remove && (guide.axis === 'angle' ? !dx && !dy : !(guide.axis === 'x' ? dx : dy))) return;
     const settings = readCadSettings(editor);
-    const step = (settings ? unitLengthToCanvas(settings.nudge, settings) : 1) * (event.shiftKey ? 10 : event.ctrlKey || event.metaKey ? 0.1 : 1);
+    const step = canvasNudgeDistance(settings, event);
     const change = remove ? { kind: 'remove' as const, ids: [id] }
       : guide.axis === 'angle' ? { kind: 'pose' as const, id, angle: guide.angle, pivot: { x: guide.pivot.x + step * dx, y: guide.pivot.y + step * dy } }
       : { kind: 'move' as const, id, position: guide.position + step * (guide.axis === 'x' ? dx : dy) };

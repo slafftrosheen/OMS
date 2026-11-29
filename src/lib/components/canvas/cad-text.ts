@@ -211,15 +211,17 @@ export function layoutCadArcText(font: any, text: string, options: CadTextArc & 
 }
 /** Shaped glyphs move rigidly along the guide; the guide itself is retained. */
 export function layoutCadGuideText(font: any, text: string, guide: TextGuide, options: {
-  height: number; offset: number; distance: number; reverse: boolean; layout?: Partial<CadTextLayout>;
-}): { contours: CadContour[]; advance: number } {
+  offset: number; distance: number; reverse: boolean; layout?: Partial<CadTextLayout>;
+} & ({ height: number; fontSize?: undefined } | { height?: undefined; fontSize: number })): { contours: CadContour[]; advance: number } {
   if (!isCadTextSingleLine(text)) throw new CadOperationError('arc-text-line');
-  if (![options.height, options.offset, options.distance].every(Number.isFinite) || options.height <= 0 || typeof options.reverse !== 'boolean') throw new CadOperationError('geometry');
-  const layout=validateCadTextLayout(options.layout),run=layoutGlyphRun(font,text,0,0,100,layout.letterSpacing);
+  const size = options.fontSize ?? options.height;
+  if (![size, options.offset, options.distance].every(Number.isFinite) || size <= 0 || typeof options.reverse !== 'boolean') throw new CadOperationError('geometry');
+  const layout=validateCadTextLayout(options.layout),run=layoutGlyphRun(font,text,0,0,100,layout.letterSpacing,options.fontSize !== undefined);
   if(!run.horizontal)throw new CadOperationError('guide-layout');
   const bounds=curveBounds(run.contours);
   if(!run.contours.length||!bounds.h)throw new CadOperationError('geometry');
-  const scale=options.height/bounds.h,advance=run.advance*scale;
+  const scale = options.fontSize === undefined ? options.height / bounds.h : options.fontSize / 100;
+  const advance = run.advance * scale;
   if(!Number.isFinite(advance)||advance<=0)throw new CadOperationError('arc-text-advance');
   const start=(guide.length-advance)*(layout.align==='middle'?.5:layout.align==='end'?1:0)+options.offset;
   if(advance>guide.length+1e-9||!guide.closed&&(start < -1e-9||start+advance>guide.length+1e-9))throw new CadOperationError('guide-fit');
@@ -240,20 +242,25 @@ export async function prepareCadText(editor: Editor, settings: CadSettings, opti
     source = options.sourceId ? editor.getShape(options.sourceId as TLShapeId) : null;
   assertCadEditable(editor, source ? [source.id] : []);
   if (options.arc && options.guide) throw new CadOperationError('geometry');
-  if (options.sourceId && (options.arc || options.guide)) throw new CadOperationError('selection');
+  if (options.sourceId && options.arc) throw new CadOperationError('selection');
   if (options.sourceId && source?.type !== 'text') throw new CadOperationError('selection');
   const p = source?.props as any,
     text = String(source ? p.text : options.text).replace(/\r\n?/g, '\n').normalize('NFC');
   if (!text.trim() || [...text].length > 500 || text.split('\n').length > 20) throw new CadOperationError('limit');
-  const layout = source ? null : validateCadTextLayout(options.layout);
-  const guide = options.guide ? selectedTextGuide(editor, settings, options.guide.shapeId) : undefined;
+  const guide = options.guide ? selectedTextGuide(editor, settings, options.guide.shapeId, options.sourceId) : undefined;
+  if (guide && source && editor.getShapeMask(source.id)) throw new CadOperationError('guide-source');
+  if (guide && source && !options.keepSource && editor.getBindingsInvolvingShape(source.id).length)
+    throw new CadOperationError('bound');
+  const layout = source && !guide ? null : validateCadTextLayout(source
+    ? { ...getDrawingTextSpacing(source as TLTextShape), align: options.layout?.align ?? p.textAlign }
+    : options.layout);
   const uploadedId = source ? getShapeDrawingFontId(source) : options.font.startsWith('omsfont-') ? options.font : null;
   const uploaded = uploadedId ? getLoadedDrawingFont(editor, uploadedId) : undefined;
   if (uploadedId && !uploaded) throw new CadOperationError('font');
   const font = uploaded?.font ?? await getCadFont(source ? p.font : options.font, options.fontData);
   let contours: CadContour[] = [], sourceContours: CadContour[] = [];
   let arcText: CadTextPlan['arcText'], guideText: CadTextPlan['guideText'];
-  if (source) {
+  if (source && !guide) {
     const fontSize = FONT_SIZES[p.size],
       bounds = editor.getShapeGeometry(source).bounds;
     const spacing = getDrawingTextSpacing(source as TLTextShape);
@@ -277,7 +284,8 @@ export async function prepareCadText(editor: Editor, settings: CadSettings, opti
     contours = mapContours(sourceContours, point => matrix.applyToPoint(point));
   } else if (guide && options.guide) {
     const offset=unitLengthToCanvas(options.guide.offset,settings),distance=unitLengthToCanvas(options.guide.distance,settings);
-    const result=layoutCadGuideText(font,text,guide,{height:unitLengthToCanvas(options.height,settings),offset,distance,reverse:options.guide.reverse,layout:layout!});
+    const size = source ? { fontSize: FONT_SIZES[p.size] * p.scale } : { height: unitLengthToCanvas(options.height,settings) };
+    const result=layoutCadGuideText(font,text,guide,{...size,offset,distance,reverse:options.guide.reverse,layout:layout!});
     contours=result.contours;
     const factor=cadMmPerPixel(settings);
     guideText={lengthMm:guide.length*factor,advanceMm:result.advance*factor,offsetMm:offset*factor,distanceMm:distance*factor,
@@ -302,22 +310,22 @@ export async function prepareCadText(editor: Editor, settings: CadSettings, opti
     }));
   }
   if (cadRevision(editor) !== revision) throw new CadOperationError('stale');
-  const shape = source ? sourceCurveResult(editor, source, sourceContours, 'nonzero', {
+  const shape = source ? sourceCurveResult(editor, source, guide ? contours : sourceContours, 'nonzero', {
     ...VECTOR_DEFAULT_PAINT,
     fill: getDefaultColorTheme({ isDarkMode: editor.user.getIsDarkMode() })[p.color].solid,
     stroke: 'none'
-  }, 'local') : { type: 'cad-bezier' as const, x: 0, y: 0, props: { contours, color: 'black', fillRule: 'nonzero' } };
+  }, guide ? 'page' : 'local') : { type: 'cad-bezier' as const, x: 0, y: 0, props: { contours, color: 'black', fillRule: 'nonzero' } };
   const plan = makeCadPlan(editor, settings, contours, {
-    sourceIds: source ? [source.id] : options.guide ? [options.guide.shapeId] : [],
+    sourceIds: [...(source ? [source.id] : []), ...(options.guide ? [options.guide.shapeId] : [])],
     removeIds: source && !options.keepSource ? [source.id] : [],
     name: 'Text outlines',
     fillRule: 'nonzero',
     warnings: [
       'font-outline-only',
-      ...(source ? ['text-layout-review'] : []),
+      ...(source && !guide ? ['text-layout-review'] : []),
       ...(arcText ? ['arc-text-review'] : []),
       ...(guideText ? ['guide-text-review'] : []),
-      ...(source && options.keepSource ? ['sources-overlap'] : [])
+      ...(source && !guide && options.keepSource ? ['sources-overlap'] : [])
     ],
     shapes: [
       {

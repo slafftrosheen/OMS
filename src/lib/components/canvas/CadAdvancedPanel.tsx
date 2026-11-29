@@ -10,7 +10,7 @@ import {drawingFontErrorLabel, useDrawingFontText, type DrawingFontLabel} from '
 import {readDrawingFonts, uploadDrawingFont, MAX_DRAWING_FONT_BYTES, MAX_DRAWING_FONTS_BYTES, MAX_DRAWING_FONTS} from './drawing-fonts';
 import { RasterTrace, VectorImport, VectorExport, CornerControls, VectorPaintControls, EllipseSegmentControls } from './CadVectorPanel';
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { useEditor, useValue, type Editor } from '@tldraw/tldraw';
+import { useEditor, useValue, type Editor, type TLTextShape } from '@tldraw/tldraw';
 import { captureToolkitControls } from './toolkit-controls';
 import { drawingObjectName } from './drawing-operations';
 import { cadCompoundFeedback, useCadAdvancedText, type CadAdvancedLabel } from './cad-advanced-copy';
@@ -25,6 +25,7 @@ import { isKnifeTarget, prepareCadKnife, type CadKnifePlan } from './cad-knife';
 import { applyCadCompound } from './cad-compound';
 import { isShapingDifference, isShapingOperation, prepareCadShaping, shapingOperations, type CadShapingOptions, type ShapingOperation } from './cad-shaping';
 import { decodeDxfAsync, dxfContainsText } from './cad-dxf-decode';
+import { isTextGuideShape } from './cad-text-guide';
 import { prepareCadText, getCadFont, isCadTextSingleLine, DEFAULT_TEXT_LAYOUT, type CadTextLayout, type CadTextPlan } from './cad-text';
 import { planDxfImport, readCadDxfAsync, type CadImportPlan, type DxfDrawing } from './cad-import';
 import { readProductionLayers } from './cad-production-layers';
@@ -32,7 +33,7 @@ import { drawingFileKind, DXF_FILE_ACCEPT } from './drawing-file-types';
 import type { DrawingImportQueue, QueuedImportControls } from './drawing-ui-requests';
 import { useDrawingText } from './drawing-copy';
 
-export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'importVector' | 'publishPdf' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'gradientFill' | 'ellipse' | 'polygon' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
+export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'fitTextPath' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'importVector' | 'publishPdf' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'gradientFill' | 'ellipse' | 'polygon' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
 export type CadTask = 'draw' | 'edit' | 'paint' | 'document' | 'files' | 'trace' | 'preflight';
 type SharedProps = { settings: CadSettings | null; revision: string; disabled: boolean };
 type Review<T extends CadPlan = CadPlan> = { plan: T; inputKey: string };
@@ -129,7 +130,7 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
     <RectangleShapePanel settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'rectangle' ? focusRequest.sequence : undefined} />
     <EllipseSegmentControls settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'ellipse' ? focusRequest.sequence : undefined} />
     <ParametricShapePanel settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'polygon' ? focusRequest.sequence : undefined} />
-    <TextOutlines settings={settings} revision={revision} disabled={state.controls.readOnly} focus={task === 'draw' && (focusRequest?.section === 'lettering' || focusRequest?.section === 'convert' && state.text)} newText={focusRequest?.section === 'lettering'} sequence={focusRequest?.sequence} />
+    <TextOutlines settings={settings} revision={revision} disabled={state.controls.readOnly} focus={task === 'draw' && (focusRequest?.section === 'lettering' || focusRequest?.section === 'fitTextPath' || focusRequest?.section === 'convert' && state.text)} requestedMode={focusRequest?.section === 'lettering' ? 'new' : focusRequest?.section === 'fitTextPath' ? 'fitPath' : 'selected'} sequence={focusRequest?.sequence} />
     </div><div hidden={task !== 'files'}>
     {!settings && !state.controls.readOnly && <button type="button" onClick={() => writeCadSettings(editor, DEFAULT_CAD_SETTINGS)}>{label('enableImportUnits')}</button>}
     {activeImport && <section className="drawing-import-queue" data-testid="drawing-import-queue" aria-label={drawingLabel('drawingImportQueue')}>
@@ -300,7 +301,7 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
         </details>
         <details className="drawing-node-tools"><summary>{label('contourTools')}</summary>
         <div className="drawing-cad-actions">
-          <button type="button" disabled={!contour.closed && (nodeIndex === 0 || nodeIndex === contour.nodes.length - 1)} onClick={() => { if (canChange(editor)) { result(breakCadCurveAtNode(editor, contourIndex, nodeIndex)); setNodeIndex(0); } }}>{label('breakNode')}</button>
+          <button type="button" disabled={!contour.closed && (nodeIndex === 0 || nodeIndex === contour.nodes.length - 1)} onClick={() => { if (canChange(editor)) result(breakCadCurveAtNode(editor, contourIndex, nodeIndex)); }}>{label('breakNode')}</button>
           <button type="button" onClick={() => { if (canChange(editor)) { result(reverseCadContour(editor, contourIndex)); setNodeIndex(0); } }}>{label('reverse')}</button>
           <button type="button" disabled={!contour.closed || nodeIndex === 0} onClick={() => { if (canChange(editor)) { result(setCadContourStart(editor, contourIndex, nodeIndex)); setNodeIndex(0); } }}>{label('startNode')}</button>
         </div>
@@ -315,17 +316,28 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
   </details>;
 }
 
-function TextOutlines({ settings, revision, disabled, focus, newText, sequence }: SharedProps & { focus: boolean; newText: boolean; sequence?: number }) {
+type OutlineMode = 'new' | 'selected' | 'fitPath';
+
+function TextOutlines({ settings, revision, disabled, focus, requestedMode, sequence }: SharedProps & { focus: boolean; requestedMode: OutlineMode; sequence?: number }) {
   const editor = useEditor(); const { label } = useCadAdvancedText(); const fontText=useDrawingFontText();
   const [fontError,setFontError]=useState<DrawingFontLabel|null>(null);
   const fontMessage=(key:DrawingFontLabel)=>fontText(key).replace('{file}',String(MAX_DRAWING_FONT_BYTES/1024/1024)).replace('{total}',String(MAX_DRAWING_FONTS_BYTES/1024/1024)).replace('{count}',String(MAX_DRAWING_FONTS));
   const section = useRef<HTMLDetailsElement>(null); useFocusSection(section, focus, sequence);
-  const source = useValue('outline text source', () => { const shape = editor.getOnlySelectedShape(); return shape?.type === 'text' ? { id: shape.id, editable: canChange(editor) } : null; }, [editor]);
-  const guide = useValue('outline text guide', () => {
-    const shape = editor.getOnlySelectedShape();
-    return shape ? { id: shape.id, name: drawingObjectName(shape), eligible: ['cad-bezier', 'cad-path', 'line'].includes(shape.type), editable: canChange(editor) } : null;
-  }, [editor]);
-  const [mode, setMode] = useState<'new' | 'selected'>('new'); const [text, setText] = useState('');
+  const [mode, setMode] = useState<OutlineMode>('new');
+  const { source, guide } = useValue('outline text selection', () => {
+    const selected = editor.getSelectedShapes();
+    const pair = mode === 'fitPath' && selected.length === 2;
+    const textShape = pair ? selected.find(shape => shape.type === 'text') : editor.getOnlySelectedShape();
+    const path = pair ? selected.find(isTextGuideShape) : editor.getOnlySelectedShape();
+    const editable = canChange(editor);
+    return {
+      source: textShape?.type === 'text' && (pair || mode !== 'fitPath')
+        ? { id: textShape.id, text: (textShape as TLTextShape).props.text, editable } : null,
+      guide: path && (pair || mode !== 'fitPath')
+        ? { id: path.id, name: drawingObjectName(path), eligible: isTextGuideShape(path), editable } : null,
+    };
+  }, [editor, mode]);
+  const [text, setText] = useState('');
   const [font, setFont] = useState<string>('sans');
   const documentFonts = useValue('outline document fonts', () => readDrawingFonts(editor), [editor]);
   const [fontData, setFontData] = useState<ArrayBuffer>(); const [fontName, setFontName] = useState('');
@@ -349,11 +361,11 @@ function TextOutlines({ settings, revision, disabled, focus, newText, sequence }
   useEffect(() => {
     if (!focus || sequence === consumedFocus.current) return;
     consumedFocus.current = sequence;
-    setMode(newText ? 'new' : 'selected');
-  }, [focus, newText, sequence]);
+    setMode(requestedMode);
+  }, [focus, requestedMode, sequence]);
   useEffect(() => { request.current++; setBusy(false); }, [revision, inputKey]);
   const isArc = mode === 'new' && baseline === 'arc';
-  const isGuide = mode === 'new' && baseline === 'guide';
+  const isGuide = mode === 'fitPath' || mode === 'new' && baseline === 'guide';
   const isCurved = isArc || isGuide;
   const activeAlignment = isGuide ? guideAlignment : isArc ? arcAlignment : alignment;
   const validRadius = Number.isFinite(number(values.radius)) && number(values.radius) > 0 && number(values.radius) <= 1_000_000;
@@ -361,8 +373,14 @@ function TextOutlines({ settings, revision, disabled, focus, newText, sequence }
   const validHeight = Number.isFinite(number(values.height)) && number(values.height) > 0 && number(values.height) <= 1_000_000;
   const validGuideOffset = Number.isFinite(number(values.guideOffset)) && Math.abs(number(values.guideOffset)) <= 1_000_000;
   const validGuideDistance = Number.isFinite(number(values.guideDistance)) && Math.abs(number(values.guideDistance)) <= 1_000_000;
-  const validLine = isCadTextSingleLine(text);
-  const valid = mode === 'selected' ? !!source?.editable : text.trim().length > 0 && [...text].length <= 500 && text.split('\n').length <= 20 && validHeight && (isGuide || ['x', 'y'].every(key => Number.isFinite(number(values[key])) && Math.abs(number(values[key])) <= 1_000_000)) && (font !== 'custom' || !!fontData) && number(tracking) >= -50 && number(tracking) <= 200 && (isGuide ? !!guide?.eligible && guide.editable && validGuideOffset && validGuideDistance && validLine : isArc ? validRadius && validAngle && validLine : number(lineHeight) >= 0.5 && number(lineHeight) <= 5);
+  const validLine = isCadTextSingleLine(mode === 'fitPath' ? source?.text ?? '' : text);
+  const validGuide = !!(guide?.eligible && guide.editable && validLine && validGuideOffset && validGuideDistance);
+  const validPosition = isGuide || ['x', 'y'].every(key => Number.isFinite(number(values[key])) && Math.abs(number(values[key])) <= 1_000_000);
+  const validNewText = !!text.trim() && [...text].length <= 500 && text.split('\n').length <= 20 &&
+    validHeight && validPosition && (font !== 'custom' || !!fontData) && number(tracking) >= -50 && number(tracking) <= 200 &&
+    (isGuide ? validGuide : isArc ? validRadius && validAngle && validLine : number(lineHeight) >= 0.5 && number(lineHeight) <= 5);
+  const valid = mode === 'new' ? validNewText : !!source?.editable &&
+    (mode === 'selected' || !!source.text.trim() && [...source.text].length <= 500 && validGuide);
   async function readFont(file?: File) {
     const id = ++fontRequest.current; setFontData(undefined); setFontName(''); setReview(null); setMessage(''); setFontError(null);
     if (!file) return;
@@ -380,7 +398,7 @@ function TextOutlines({ settings, revision, disabled, focus, newText, sequence }
     if (!settings || !valid || disabled || !canChange(editor, mode === 'selected' || isGuide)) return;
     const id = ++request.current; const key = inputKey; const before = cadRevision(editor); setBusy(true); setReview(null); setMessage('');
     try {
-      const plan = await prepareCadText(editor, settings, { text, font, fontData: font === 'custom' ? fontData : undefined, height: number(values.height), x: isGuide ? 0 : number(values.x), y: isGuide ? 0 : number(values.y), keepSource, sourceId: mode === 'selected' ? source?.id : undefined, layout: { align: activeAlignment, letterSpacing: number(tracking), lineHeight: isCurved ? DEFAULT_TEXT_LAYOUT.lineHeight : number(lineHeight) }, arc: isArc ? { radius: number(values.radius), angle: number(arcAngle), direction: arcDirection } : undefined, guide: isGuide && guide ? { shapeId: guide.id, offset: number(values.guideOffset), distance: number(values.guideDistance), reverse: guideReverse } : undefined });
+      const plan = await prepareCadText(editor, settings, { text, font, fontData: font === 'custom' ? fontData : undefined, height: number(values.height), x: isGuide ? 0 : number(values.x), y: isGuide ? 0 : number(values.y), keepSource, sourceId: mode !== 'new' ? source?.id : undefined, layout: { align: activeAlignment, letterSpacing: number(tracking), lineHeight: isCurved ? DEFAULT_TEXT_LAYOUT.lineHeight : number(lineHeight) }, arc: isArc ? { radius: number(values.radius), angle: number(arcAngle), direction: arcDirection } : undefined, guide: isGuide && guide ? { shapeId: guide.id, offset: number(values.guideOffset), distance: number(values.guideDistance), reverse: guideReverse } : undefined });
       if (!alive.current || id !== request.current) return;
       if (currentKey.current !== key || cadRevision(editor) !== before || !canChange(editor, mode === 'selected' || isGuide)) { setFailed(true); setMessage('stale'); return; }
       setReview({ plan, inputKey: key });
@@ -391,8 +409,8 @@ function TextOutlines({ settings, revision, disabled, focus, newText, sequence }
     <summary>{label('textOutlines')}</summary>
     <form onSubmit={event => { event.preventDefault(); void prepare(); }} aria-busy={busy || fontBusy}>
       <fieldset className="drawing-cad-fields" disabled={disabled || !settings || busy || fontBusy}>
-        <Field label={label('textMode')}><select value={mode} onChange={event => { setMode(event.target.value as typeof mode); setMessage(''); }}><option value="new">{label('newText')}</option><option value="selected">{label('selectedText')}</option></select></Field>
-        {mode === 'new' ? <>
+        <Field label={label('textMode')}><select value={mode} onChange={event => { setMode(event.target.value as typeof mode); setMessage(''); }}><option value="new">{label('newText')}</option><option value="selected">{label('selectedText')}</option><option value="fitPath">{label('fitTextPath')}</option></select></Field>
+        {mode === 'new' && <>
           <Field label={label('textBaseline')}><select value={baseline} onChange={event => { setBaseline(event.target.value as typeof baseline); setMessage(''); }}><option value="straight">{label('textStraight')}</option><option value="arc">{label('textArc')}</option><option value="guide">{label('textGuide')}</option></select></Field>
           {isGuide && <>{guide && <p className="drawing-help">{label('guideCurve')}: {guide.name}</p>}<p className="drawing-help">{label('guideSelection')}</p>{guide && !guide.editable && <Message value="blocked" error />}</>}
           <label className="drawing-cad-points"><span>{label('text')}</span><textarea value={text} maxLength={500} rows={3} required aria-invalid={isCurved && !validLine} aria-describedby={isCurved && !validLine ? arcLineErrorId : undefined} onChange={event => { setText(event.target.value); setMessage(''); }} /></label>
@@ -411,23 +429,33 @@ function TextOutlines({ settings, revision, disabled, focus, newText, sequence }
             {!validAngle && <Message id={arcAngleErrorId} value="arcAngleInvalid" error />}
             <Field label={label('arcDirection')}><select value={arcDirection} onChange={event => { setArcDirection(event.target.value as typeof arcDirection); setMessage(''); }}><option value="clockwise">{label('clockwise')}</option><option value="counterclockwise">{label('counterclockwise')}</option></select></Field>
           </>}
-          {isGuide && <>
-            <Field label={`${label('guideShift')} (${settings?.unit ?? 'mm'})`}><input type="number" min={-1_000_000} max={1_000_000} step="any" required value={values.guideOffset} aria-invalid={!validGuideOffset} aria-describedby={!validGuideOffset ? guideOffsetErrorId : undefined} onChange={event => { setValues(current => ({ ...current, guideOffset: event.target.value })); setMessage(''); }} /></Field>
-            {!validGuideOffset && <Message id={guideOffsetErrorId} value="guideOffsetInvalid" error />}
-            <Field label={`${label('guideDistance')} (${settings?.unit ?? 'mm'})`}><input type="number" min={-1_000_000} max={1_000_000} step="any" required value={values.guideDistance} aria-invalid={!validGuideDistance} aria-describedby={!validGuideDistance ? guideDistanceErrorId : undefined} onChange={event => { setValues(current => ({ ...current, guideDistance: event.target.value })); setMessage(''); }} /></Field>
-            {!validGuideDistance && <Message id={guideDistanceErrorId} value="guideOffsetInvalid" error />}
-            <label className="drawing-cad-check"><input type="checkbox" checked={guideReverse} onChange={event => { setGuideReverse(event.target.checked); setMessage(''); }} /><span>{label('guideReverse')}</span></label>
-          </>}
-          <Field label={label(isGuide ? 'guidePathAlignment' : isArc ? 'arcAnchor' : 'textAlignment')}><select value={activeAlignment} onChange={event => (isGuide ? setGuideAlignment : isArc ? setArcAlignment : setAlignment)(event.target.value as CadTextLayout['align'])}>{(['start','middle','end'] as const).map(value => <option key={value} value={value}>{label(value === 'start' ? isCurved ? 'textStart' : 'textLeft' : value === 'middle' ? 'textCenter' : isCurved ? 'textEnd' : 'textRight')}</option>)}</select></Field>
+        </>}
+        {mode === 'fitPath' && <>
+          <p className="drawing-help">{label('fitTextPathHelp')}</p>
+          {source && guide?.eligible && <p className="drawing-help">{source.text} · {guide.name}</p>}
+          {!validLine && <Message value="arcTextLine" error />}
+        </>}
+        {isGuide && <>
+          <Field label={`${label('guideShift')} (${settings?.unit ?? 'mm'})`}><input type="number" min={-1_000_000} max={1_000_000} step="any" required value={values.guideOffset} aria-invalid={!validGuideOffset} aria-describedby={!validGuideOffset ? guideOffsetErrorId : undefined} onChange={event => { setValues(current => ({ ...current, guideOffset: event.target.value })); setMessage(''); }} /></Field>
+          {!validGuideOffset && <Message id={guideOffsetErrorId} value="guideOffsetInvalid" error />}
+          <Field label={`${label('guideDistance')} (${settings?.unit ?? 'mm'})`}><input type="number" min={-1_000_000} max={1_000_000} step="any" required value={values.guideDistance} aria-invalid={!validGuideDistance} aria-describedby={!validGuideDistance ? guideDistanceErrorId : undefined} onChange={event => { setValues(current => ({ ...current, guideDistance: event.target.value })); setMessage(''); }} /></Field>
+          {!validGuideDistance && <Message id={guideDistanceErrorId} value="guideOffsetInvalid" error />}
+          <label className="drawing-cad-check"><input type="checkbox" checked={guideReverse} onChange={event => { setGuideReverse(event.target.checked); setMessage(''); }} /><span>{label('guideReverse')}</span></label>
+        </>}
+        {mode !== 'selected' && <Field label={label(isGuide ? 'guidePathAlignment' : isArc ? 'arcAnchor' : 'textAlignment')}><select value={activeAlignment} onChange={event => (isGuide ? setGuideAlignment : isArc ? setArcAlignment : setAlignment)(event.target.value as CadTextLayout['align'])}>{(['start','middle','end'] as const).map(value => <option key={value} value={value}>{label(value === 'start' ? isCurved ? 'textStart' : 'textLeft' : value === 'middle' ? 'textCenter' : isCurved ? 'textEnd' : 'textRight')}</option>)}</select></Field>}
+        {mode === 'new' && <>
           <Field label={label('letterSpacing')}><input type="number" min={-50} max={200} step="any" value={tracking} onChange={event => setTracking(event.target.value)}/></Field>
           {!isCurved && <Field label={label('lineSpacing')}><input type="number" min={0.5} max={5} step="any" value={lineHeight} onChange={event => setLineHeight(event.target.value)}/></Field>}
           <p className="drawing-help">{label(isGuide ? 'guideTextSpacingHelp' : isArc ? 'arcTextSpacingHelp' : 'textSpacingHelp')}</p>
-        </> : <><p className="drawing-help">{label(source?.editable ? 'selectedTextHelp' : 'noText')}</p>
-          <label className="drawing-cad-check"><input type="checkbox" checked={keepSource} onChange={event => setKeepSource(event.target.checked)} /><span>{label('keepSource')}</span></label></>}
+        </>}
+        {mode !== 'new' && <>
+          {mode === 'selected' && <p className="drawing-help">{label(source?.editable ? 'selectedTextHelp' : 'noText')}</p>}
+          <label className="drawing-cad-check"><input type="checkbox" checked={keepSource} onChange={event => setKeepSource(event.target.checked)} /><span>{label('keepSource')}</span></label>
+        </>}
         <button type="submit" disabled={!valid}>{label('preview')}</button>
       </fieldset>
     </form>
-    <p className="drawing-help">{label(isGuide ? 'guideTextHelp' : isArc ? 'arcTextHelp' : 'textHelp')}</p>
+    {mode !== 'fitPath' && <p className="drawing-help">{label(isGuide ? 'guideTextHelp' : isArc ? 'arcTextHelp' : 'textHelp')}</p>}
     {(busy || fontBusy) && <Message value="preparing" />}
     {review && <PlanReview review={review} inputKey={inputKey} revision={revision} disabled={disabled || !settings || busy || fontBusy || mode === 'selected' && !source?.editable || isGuide && (!guide?.eligible || !guide.editable)} onApplied={success => { setFailed(!success); setMessage(success ? 'applied' : 'failed'); if (success) setReview(null); }}>
       {review.plan.arcText && <dl className="drawing-cad-values"><dt>{label('arcBaselineRadius')}</dt><dd>{format(review.plan.arcText.radiusMm)}</dd><dt>{label('arcOccupiedSweep')}</dt><dd>{format(review.plan.arcText.sweepDegrees)}</dd></dl>}

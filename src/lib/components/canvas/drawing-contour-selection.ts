@@ -3,6 +3,7 @@ import { nativeContourPolygons } from './cad-editing';
 import { cadShapeHasCuttingClip, cadShapeHasNonCuttingRaster } from './cad-dxf';
 import { hasCanvasDraft } from './canvas-document';
 import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
+import { isDrawingArtwork } from './drawing-operations';
 import { isPageSelectionArtwork } from './drawing-select-same';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 import type { CadArcShape, CadPathShape } from './shapes/CadShapes';
@@ -34,7 +35,7 @@ export function drawingCurveClosure(shape: TLShape): CurveClosure | null {
   }
 }
 
-export function canSelectPageCurves(editor: Editor): boolean {
+export function canSelectPageArtwork(editor: Editor): boolean {
   if (editor.inputs.isPointing || editor.inputs.isDragging || editor.getEditingShapeId() ||
       hasCanvasDraft(editor) || isDrawingPointerGestureActive(editor)) return false;
   return editor.isIn('select.idle') ||
@@ -43,11 +44,23 @@ export function canSelectPageCurves(editor: Editor): boolean {
 
 /** Inspect the current page on invocation only. A no-match search preserves
  * the previous selection so it can still be measured or edited. */
-export function selectPageCurves(editor: Editor, kind: CurveClosure): number | null {
-  if (!canSelectPageCurves(editor)) return null;
+export function selectPageArtwork(editor: Editor, kind: CurveClosure | 'text' | 'image' | 'group'): number | null {
+  if (!canSelectPageArtwork(editor)) return null;
   const ids = editor.getCurrentPageShapesSorted().filter(shape => {
-    if (drawingCurveClosure(shape) !== kind || !isPageSelectionArtwork(editor, shape) || editor.isShapeOrAncestorLocked(shape)) return false;
-    return !cadShapeHasCuttingClip(shape) && !cadShapeHasNonCuttingRaster(shape);
+    if (kind === 'group') {
+      if (shape.type !== 'group' || shape.parentId !== editor.getCurrentPageId() || shape.isLocked) return false;
+      // Select outer groups once and keep production forms and locked members out of batch operations.
+      for (const id of editor.getShapeAndDescendantIds([shape.id])) {
+        const member = editor.getShape(id);
+        if (!member || member.isLocked || (member.type !== 'group' && !isDrawingArtwork(member))) return false;
+      }
+      return true;
+    }
+    let matches: boolean;
+    if (kind === 'image') matches = shape.type === 'image' || cadShapeHasNonCuttingRaster(shape);
+    else if (kind === 'text') matches = shape.type === 'text';
+    else matches = drawingCurveClosure(shape) === kind && !cadShapeHasCuttingClip(shape) && !cadShapeHasNonCuttingRaster(shape);
+    return matches && isPageSelectionArtwork(editor, shape) && !editor.isShapeOrAncestorLocked(shape);
   }).map(shape => shape.id);
   if (ids.length) editor.setSelectedShapes(ids);
   return ids.length;

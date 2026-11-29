@@ -19,7 +19,7 @@ const en = {
   legacy: 'This document uses canvas pixels. Apply settings to enable physical dimensions.',
   scaleHelp: 'At 1:1, 96 canvas px = 1 inch (25.4 mm). Scale 1:N changes the physical meaning of existing geometry, not the zoom or object positions.',
   coordinateHelp: 'X increases right; Y increases up from the document origin. Dimensions and gaps use the drawing unit.',
-  settingsInvalid: 'Use a valid scale, 0–6 decimal places and a positive nudge distance.', settingsSaved: 'Document settings applied.',
+  settingsInvalid: 'Check the scale, decimal places and nudge distance. Nudge factors must be between 1 and 1000.', settingsSaved: 'Document settings applied.',
   origin: 'Document origin', selectionOrigin: 'Origin at selection lower left', resetOrigin: 'Reset origin', anchor: 'Transform reference point', proportional: 'Keep proportions',
   anchorTopLeft: 'Top left', anchorTop: 'Top centre', anchorTopRight: 'Top right', anchorLeft: 'Middle left', anchorCenter: 'Centre', anchorRight: 'Middle right', anchorBottomLeft: 'Bottom left', anchorBottom: 'Bottom centre', anchorBottomRight: 'Bottom right',
   create: 'Exact geometry', kind: 'Object type', rectangle: 'Rectangle', ellipse: 'Ellipse', circle: 'Circle', line: 'Line', arc: 'Arc', polyline: 'Polyline / polygon',
@@ -115,7 +115,7 @@ const en = {
   dxfExportLimit: 'DXF export exceeds the drawing limit. Review a smaller selection.', dxfCommonLineLimit: 'Too many edges to check for shared cuts. Review a smaller selection with shared-edge cutting.',
   unsupported: 'Unsupported object type', annotation: 'Annotation or label', form: 'Order form', invalid: 'Invalid geometry', curved: 'Curved or freehand path', clipped: 'Clipped geometry', empty: 'Empty geometry',
   failed: 'The change could not be applied. Check the values, selection and locks.', invalidNumber: 'Enter a finite value; width and height must be positive.',
-  nudgeHelp: 'Arrow keys: nudge in drawing units · Shift: ×10 · Ctrl/⌘: ×0.1', repeatHint: 'Repeat gaps use drawing units. Rows and columns include the original.',
+  superNudge: 'Super nudge (×)', microNudge: 'Micro nudge (÷)', nudgeHelp: 'Arrow keys move by one nudge', repeatHint: 'Repeat gaps use drawing units. Rows and columns include the original.',
 } as const;
 type CadDictionary = { [K in keyof typeof en]: string };
 const ru: CadDictionary = {
@@ -134,7 +134,7 @@ const ru: CadDictionary = {
   legacy: 'Документ использует пиксели холста. Примените настройки для работы с физическими размерами.',
   scaleHelp: 'При масштабе 1:1, 96 px холста = 1 дюйм (25,4 мм). Масштаб 1:N меняет физические размеры существующей геометрии, но не приближение и не положение объектов.',
   coordinateHelp: 'X направлен вправо, Y — вверх от начала координат. Размеры и интервалы указаны в единицах чертежа.',
-  settingsInvalid: 'Укажите допустимый масштаб, 0–6 знаков после запятой и положительный шаг.', settingsSaved: 'Настройки документа применены.',
+  settingsInvalid: 'Проверьте масштаб, точность и шаг перемещения. Коэффициенты шага должны быть от 1 до 1000.', settingsSaved: 'Настройки документа применены.',
   origin: 'Начало координат', selectionOrigin: 'Начало в левом нижнем углу объекта', resetOrigin: 'Сбросить начало координат', anchor: 'Опорная точка преобразования', proportional: 'Сохранять пропорции',
   anchorTopLeft: 'Сверху слева', anchorTop: 'Сверху по центру', anchorTopRight: 'Сверху справа', anchorLeft: 'Слева по центру', anchorCenter: 'Центр', anchorRight: 'Справа по центру', anchorBottomLeft: 'Снизу слева', anchorBottom: 'Снизу по центру', anchorBottomRight: 'Снизу справа',
   create: 'Точная геометрия', kind: 'Тип объекта', rectangle: 'Прямоугольник', ellipse: 'Эллипс', circle: 'Окружность', line: 'Линия', arc: 'Дуга', polyline: 'Ломаная / многоугольник',
@@ -230,7 +230,7 @@ const ru: CadDictionary = {
   dxfExportLimit: 'Превышен предел экспорта DXF. Проверьте меньшую группу объектов.', dxfCommonLineLimit: 'Слишком много кромок для поиска общих резов. Повторите проверку общих кромок для меньшей группы объектов.',
   unsupported: 'Неподдерживаемый тип объекта', annotation: 'Аннотация или текст', form: 'Форма заказа', invalid: 'Некорректная геометрия', curved: 'Кривая или свободная линия', clipped: 'Обрезанная геометрия', empty: 'Пустая геометрия',
   failed: 'Не удалось применить изменение. Проверьте значения, выбор и блокировки.', invalidNumber: 'Введите конечное значение; ширина и высота должны быть положительными.',
-  nudgeHelp: 'Стрелки: шаг в единицах чертежа · Shift: ×10 · Ctrl/⌘: ×0.1', repeatHint: 'Интервалы заданы в единицах чертежа. Строки и столбцы включают оригинал.',
+  superNudge: 'Большой шаг (×)', microNudge: 'Малый шаг (÷)', nudgeHelp: 'Стрелки перемещают на один шаг', repeatHint: 'Интервалы заданы в единицах чертежа. Строки и столбцы включают оригинал.',
 };
 const lv: CadDictionary = {
   dxfCutOrder: 'Optimizēt griešanas secību', dxfCutOrderHelp: 'Vispirms gravēšana un rievošana, tad atveres pirms tās aptverošās kontūras, tad īsākais pārvietojums līdz nākamajai detaļai. Ietvere tiek noteikta pēc ārējiem taisnstūriem.', dxfRapid: 'Instrumenta pārvietojums starp griezumiem', dxfRapidSaved: '{before} → {after}', dxfTravelShow: 'Rādīt instrumenta pārvietojumus', dxfTravelLegend: 'Svītrlīnijas — pārvietojumi ar paceltu instrumentu; punkts — pirmais griezums.',
@@ -248,7 +248,7 @@ const lv: CadDictionary = {
   legacy: 'Dokuments izmanto audekla pikseļus. Lietojiet iestatījumus fiziskiem izmēriem.',
   scaleHelp: 'Mērogā 1:1, 96 audekla px = 1 colla (25,4 mm). Mērogs 1:N maina esošās ģeometrijas fiziskos izmērus, nevis tuvinājumu vai objektu pozīcijas.',
   coordinateHelp: 'X palielinās pa labi, Y — uz augšu no dokumenta sākumpunkta. Izmēri un atstarpes ir rasējuma vienībās.',
-  settingsInvalid: 'Norādiet derīgu mērogu, 0–6 decimālzīmes un pozitīvu pārvietošanas soli.', settingsSaved: 'Dokumenta iestatījumi lietoti.',
+  settingsInvalid: 'Pārbaudiet mērogu, precizitāti un pārvietošanas soli. Soļa koeficientiem jābūt no 1 līdz 1000.', settingsSaved: 'Dokumenta iestatījumi lietoti.',
   origin: 'Koordinātu sākumpunkts', selectionOrigin: 'Sākumpunkts objekta apakšējā kreisajā stūrī', resetOrigin: 'Atiestatīt sākumpunktu', anchor: 'Pārveidojuma atskaites punkts', proportional: 'Saglabāt proporcijas',
   anchorTopLeft: 'Augšā pa kreisi', anchorTop: 'Augšā centrā', anchorTopRight: 'Augšā pa labi', anchorLeft: 'Vidū pa kreisi', anchorCenter: 'Centrs', anchorRight: 'Vidū pa labi', anchorBottomLeft: 'Apakšā pa kreisi', anchorBottom: 'Apakšā centrā', anchorBottomRight: 'Apakšā pa labi',
   create: 'Precīza ģeometrija', kind: 'Objekta veids', rectangle: 'Taisnstūris', ellipse: 'Elipse', circle: 'Aplis', line: 'Līnija', arc: 'Loks', polyline: 'Lauzta līnija / daudzstūris',
@@ -344,7 +344,7 @@ const lv: CadDictionary = {
   dxfExportLimit: 'Pārsniegts DXF eksporta limits. Pārbaudiet mazāku objektu atlasi.', dxfCommonLineLimit: 'Pārāk daudz malu, lai atrastu kopīgos griezumus. Pārbaudiet kopīgās malas mazākā objektu atlasē.',
   unsupported: 'Neatbalstīts objekta veids', annotation: 'Anotācija vai teksts', form: 'Pasūtījuma veidlapa', invalid: 'Nederīga ģeometrija', curved: 'Līkne vai brīvrokas līnija', clipped: 'Apgriezta ģeometrija', empty: 'Tukša ģeometrija',
   failed: 'Izmaiņu nevarēja piemērot. Pārbaudiet vērtības, atlasi un bloķēšanu.', invalidNumber: 'Ievadiet galīgu vērtību; platumam un augstumam jābūt pozitīviem.',
-  nudgeHelp: 'Bulttaustiņi: solis rasējuma vienībās · Shift: ×10 · Ctrl/⌘: ×0.1', repeatHint: 'Atstarpes ir rasējuma vienībās. Rindas un kolonnas ietver oriģinālu.',
+  superNudge: 'Lielais solis (×)', microNudge: 'Mazais solis (÷)', nudgeHelp: 'Bulttaustiņi pārvieto par vienu soli', repeatHint: 'Atstarpes ir rasējuma vienībās. Rindas un kolonnas ietver oriģinālu.',
 };
 export type CadLabel = keyof typeof en;
 const subscribe = (notify: () => void) => locale.subscribe(notify);

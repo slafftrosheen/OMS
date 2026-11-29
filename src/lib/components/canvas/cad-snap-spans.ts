@@ -1,4 +1,4 @@
-import type { Editor, TLShape } from '@tldraw/tldraw';
+import type { CubicSpline2d, Editor, TLShape } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
 import { contourSegments, type CadContour } from './cad-curves';
 import type { CadPoint } from './cad-settings';
@@ -10,7 +10,7 @@ interface Span extends Bounds {
   midpoint?: CadPoint;
 }
 interface Block extends Bounds { spans: Span[] }
-interface SnapGeometry {
+interface SnapGeometry extends Bounds {
   blocks: Block[];
   origin: CadPoint;
   rotation: number;
@@ -29,11 +29,11 @@ export function nearSnapBounds(bounds: Bounds, point: CadPoint, tolerance: numbe
 
 /** A parent group can move without replacing its child's immutable record.
  * Compare the complete rigid page pose before reusing world-space controls. */
-export function cadSnapGeometry(shape: TLShape, transform: ReturnType<Editor['getShapePageTransform']>) {
+export function cadSnapGeometry(editor: Editor, shape: TLShape, transform: ReturnType<Editor['getShapePageTransform']>) {
   const origin = transform.applyToPoint({ x: 0, y: 0 }), rotation = transform.rotation();
   const previous = cache.get(shape);
   if (previous && previous.origin.x === origin.x && previous.origin.y === origin.y && previous.rotation === rotation) return previous;
-  const result: SnapGeometry = { origin, rotation, blocks: [] };
+  const result: SnapGeometry = { ...blank(), origin, rotation, blocks: [] };
   let block: Block | undefined;
   const add = (local: CadPoint[], curved: boolean) => {
     if (!block || block.spans.length === 16) {
@@ -42,7 +42,7 @@ export function cadSnapGeometry(shape: TLShape, transform: ReturnType<Editor['ge
     }
     const points = local.map(p => transform.applyToPoint(p));
     const span: Span = { ...blank(), points, localCurve: curved ? local : undefined };
-    for (const p of points) { extend(span, p); extend(block, p); }
+    for (const p of points) { extend(span, p); extend(block, p); extend(result, p); }
     block.spans.push(span);
   };
   if (shape.type === 'cad-bezier') {
@@ -53,6 +53,8 @@ export function cadSnapGeometry(shape: TLShape, transform: ReturnType<Editor['ge
         add(straight ? [a, d] : local, !straight);
       }
     }
+  } else if (shape.type === 'line') {
+    for (const { a, b, c, d } of (editor.getShapeGeometry(shape) as CubicSpline2d).segments) add([a, b, c, d], true);
   } else {
     const { points, closed } = shape.props as { points: CadPoint[]; closed: boolean };
     for (let i = 0; i < points.length - (closed ? 0 : 1); i++) add([points[i], points[(i + 1) % points.length]], false);

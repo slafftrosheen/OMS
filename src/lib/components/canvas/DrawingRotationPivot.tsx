@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
-import { readCadSettings, canvasPointToCad, unitLengthToCanvas } from './cad-settings';
+import { readCadSettings, canvasPointToCad, canvasNudgeDistance } from './cad-settings';
 import { readDrawingRotationPivot, setDrawingRotationPivot } from './drawing-rotation-pivot';
 import { cancelDrawingRotationPointer, drawingRotationNotice, drawingRotationPreview, startDrawingPivotPointer } from './drawing-pick-rotation';
 import { useRotationPivotText } from './rotation-pivot-copy';
@@ -31,7 +31,7 @@ export function DrawingRotationPivot({ interactive }: { interactive: boolean }) 
     const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!direction) return;
     event.preventDefault(); event.stopPropagation();
-    const step = (value.settings ? unitLengthToCanvas(value.settings.nudge, value.settings) : 1) * (event.shiftKey ? 10 : event.ctrlKey || event.metaKey ? .1 : 1);
+    const step = canvasNudgeDistance(value.settings, event);
     if (setDrawingRotationPivot(editor, { x: point.x + step * direction[0], y: point.y + step * direction[1] })) drawingRotationNotice(editor).set('moved');
   };
   return <g className={`drawing-rotation-pivot${value.pivot.custom ? ' is-custom' : ''}${interactive ? '' : ' is-inactive'}`}

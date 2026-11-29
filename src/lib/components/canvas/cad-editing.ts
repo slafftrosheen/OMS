@@ -1,4 +1,5 @@
 import { getSelectedCadNodes, selectedCadSegments, setSelectedCadNodes } from './cad-node-selection';
+import { breakCadNodes, cadNodeBreaks, joinCadEndpoints, type NodeIndex } from './cad-node-topology';
 import { getDefaultColorTheme, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { cadMmPerPixel, cadPointToCanvas, canvasPointToCad, validateCadSettings, type CadSettings } from './cad-settings';
@@ -286,24 +287,26 @@ export function setCadCurveClosed(editor: Editor, ci: number, closed: boolean): 
     contour.closed = closed;
   });
 }
-/** Open a closed seam, or split an open contour at an interior node. */
+/** Open the chosen seams and split open subpaths without replacing the source object. */
+export function breakCadCurveNodes(editor: Editor, nodes: readonly NodeIndex[] = getSelectedCadNodes(editor)) {
+  const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+  if (shape?.type !== 'cad-bezier') return false;
+  const cuts = cadNodeBreaks(shape.props.contours, nodes);
+  if (!cuts) return false;
+  let endpoints: NodeIndex[] = [];
+  const applied = editCurve(editor, contours => { endpoints = breakCadNodes(contours, cuts); });
+  if (applied) setSelectedCadNodes(editor, endpoints);
+  return applied;
+}
 export function breakCadCurveAtNode(editor: Editor, ci: number, ni: number): boolean {
-  return editCurve(editor, contours => {
-    const contour = contours[ci];
-    if (!contour || !Number.isInteger(ni) || !contour.nodes[ni]) throw new Error('node');
-    const endpoint = (node: CadBezierNode, start: boolean): CadBezierNode => ({ ...node, mode: 'corner',
-      ...(start ? { inX: 0, inY: 0 } : { outX: 0, outY: 0 }) });
-    if (contour.closed) {
-      const nodes = [...contour.nodes.slice(ni), ...contour.nodes.slice(0, ni)];
-      contour.nodes = [endpoint(nodes[0], true), ...nodes.slice(1), endpoint(nodes[0], false)];
-      contour.closed = false;
-    } else {
-      if (ni === 0 || ni === contour.nodes.length - 1) throw new Error('endpoint');
-      contours.splice(ci, 1,
-        { closed: false, nodes: [...contour.nodes.slice(0, ni), endpoint(contour.nodes[ni], false)] },
-        { closed: false, nodes: [endpoint(contour.nodes[ni], true), ...contour.nodes.slice(ni + 1)] });
-    }
-  });
+  return breakCadCurveNodes(editor, [{ contourIndex: ci, nodeIndex: ni }]);
+}
+export function joinSelectedCadNodes(editor: Editor): boolean {
+  const nodes = getSelectedCadNodes(editor);
+  let seam: NodeIndex | undefined;
+  const applied = editCurve(editor, contours => { seam = joinCadEndpoints(contours, nodes); });
+  if (applied && seam) setSelectedCadNodes(editor, [seam]);
+  return applied;
 }
 /** Only the selected outgoing segment changes; its neighbours keep their controls. */
 export function setCadSegmentKind(editor: Editor, ci: number, ni: number, kind: 'line' | 'curve'): boolean {

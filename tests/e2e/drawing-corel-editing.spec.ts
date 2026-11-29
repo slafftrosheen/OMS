@@ -15,6 +15,38 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} fits existing lettering to a circle from the Text menu`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&text=1`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.getByRole('button', { name: 'Load text example' }).click();
+    await page.getByRole('button', { name: 'Load snapping example' }).click();
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    await tree.getByRole('treeitem', { name: 'Sign title', exact: true }).click();
+    await tree.getByRole('treeitem', { name: 'Circular reference', exact: true }).click({ modifiers: ['Control'] });
+    await page.locator('[data-drawing-menu="text"] > summary').click();
+    await page.locator('[data-drawing-menu="text"]').getByRole('button', { name: 'Fit text to path…', exact: true }).click();
+
+    const panel = page.getByTestId('drawing-cad-text');
+    await expect(panel.getByLabel('Text source')).toHaveValue('fitPath');
+    await expect(panel.getByText('REKLĀMA · Circular reference')).toBeVisible();
+    await panel.getByLabel('Reverse path direction').check();
+    await panel.getByLabel('Distance from path (mm)').fill('3');
+    await panel.getByRole('button', { name: 'Prepare preview' }).click();
+    await panel.getByTestId('drawing-cad-apply-plan').click();
+    const after = await scene(page);
+    const result = after.shapes.find((s: any) => s.id === after.selected[0]);
+    expect(result.type).toBe('cad-bezier');
+    expect(result.meta.omsSourceText).toBe('REKLĀMA');
+    expect(result.meta.omsTextGuide).toMatchObject({ guideId: 'shape:snap-circle', reverse: true, closed: true });
+    expect(result.meta.omsTextGuide.distanceMm).toBeCloseTo(3, 7);
+    expect(after.shapes.some((s: any) => s.id === 'shape:text-one')).toBe(true);
+    expect(after.shapes.some((s: any) => s.id === 'shape:snap-circle')).toBe(true);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes.some((s: any) => s.id === result.id)).toBe(false);
+  });
+
   test(`${mode} copies calibrated selection measurements including holes from the status bar`, async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await load(page, mode);
@@ -122,6 +154,33 @@ for (const mode of ['idea', 'order']) {
     await expect(page.getByTestId('drawing-node-selection-count')).toContainText('8');
     // Only the eight newly inserted midpoints are selected. None share an edge.
     await expect(edgeLength).toHaveCount(0);
+    await page.getByTestId('drawing-undo').click();
+    expect(await artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} breaks and rejoins the selected seam in the Shape property bar`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    await expect.poll(async () => (await scene(page)).selected).toEqual(['shape:corel-a']);
+    const before = await artwork(page);
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-property-node-arrange').click();
+    const nodes = page.getByTestId('drawing-cad-node-arrange').getByRole('listbox', { name: 'Selected nodes' });
+    await nodes.selectOption('1:0');
+    const split = page.getByRole('button', { name: 'Break at selected nodes', exact: true });
+    const join = page.getByRole('button', { name: 'Join two nodes', exact: true });
+    await expect(join).toBeDisabled();
+    await split.click();
+    const opened = await artwork(page);
+    const contours = opened.find((s: any) => s.id === 'shape:corel-a').props.contours;
+    expect(contours.map((c: any) => [c.closed, c.nodes.length])).toEqual([[true, 4], [false, 5]]);
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('2');
+    await expect(split).toBeDisabled();
+    await join.click();
+    expect(await artwork(page)).toEqual(before);
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('1');
+    await page.getByTestId('drawing-undo').click();
+    expect(await artwork(page)).toEqual(opened);
     await page.getByTestId('drawing-undo').click();
     expect(await artwork(page)).toEqual(before);
   });

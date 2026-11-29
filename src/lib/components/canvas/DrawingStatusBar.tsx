@@ -122,7 +122,7 @@ export function DrawingStatusBar({ cursor, settings, selection, selectionText, t
 
   return <div className="drawing-status-bar">
     <div className="drawing-status-position">{cursor}
-      <span className="drawing-status-units" title={settings ? `${cad('nudge')}: ${settings.nudge} ${settings.unit} · ${cad('nudgeHelp')}` : label('units')}>
+      <span className="drawing-status-units" title={settings ? `${cad('nudge')}: ${settings.nudge} ${settings.unit} · ${cad('nudgeHelp')} · Shift ×${settings.superNudge} · Ctrl/⌘ ÷${settings.microNudge}` : label('units')}>
         {settings ? `${settings.unit} · 1:${settings.scale}` : label('units')}
       </span>
     </div>

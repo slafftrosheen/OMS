@@ -12,7 +12,7 @@ import { captureToolkitControls } from './toolkit-controls';
 import { useCadAdvancedText } from './cad-advanced-copy';
 import { useCadText, type CadLabel } from './cad-copy';
 import {
-  DEFAULT_CAD_SETTINGS, unitMm, validateCadSettings, validCadPoints, writeCadSettings,
+  DEFAULT_CAD_SETTINGS, unitMm, convertCadUnit, maxCadNudge, validNudgeFactor, validateCadSettings, validCadPoints, writeCadSettings,
   type CadPoint, type CadSettings,
 } from './cad-settings';
 import {
@@ -27,6 +27,11 @@ import type { DrawingImportQueue } from './drawing-ui-requests';
 import { preflightRevision, type PreflightDxfScope } from './drawing-preflight';
 import { usePreflightText } from './preflight-copy';
 
+function settingsFields(settings: CadSettings | null) {
+  const { unit, scale, precision, nudge, superNudge, microNudge } = settings ?? DEFAULT_CAD_SETTINGS;
+  return { unit, scale: String(scale), precision: String(precision), nudge: String(nudge),
+    superNudge: String(superNudge), microNudge: String(microNudge) };
+}
 function numeric(value: string): number { return value.trim() ? Number(value) : NaN; }
 function format(value: number, precision: number): string { return Number(value.toFixed(precision)).toString(); }
 function parsePoints(text: string, closed: boolean): CadPoint[] | null {
@@ -60,7 +65,7 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
   const consumedFocus = useRef<number>();
   useEffect(() => {
     if (!focusRequest || consumedFocus.current === focusRequest.sequence) return;
-    const drawingFocus = focusRequest.section === 'rectangle' || focusRequest.section === 'ellipse' || focusRequest.section === 'polygon' || focusRequest.section === 'lettering' || focusRequest.section === 'convert' && sourceIsText;
+    const drawingFocus = focusRequest.section === 'rectangle' || focusRequest.section === 'ellipse' || focusRequest.section === 'polygon' || focusRequest.section === 'lettering' || focusRequest.section === 'fitTextPath' || focusRequest.section === 'convert' && sourceIsText;
     if (!settings && drawingFocus) { setTask('document'); return; }
     consumedFocus.current = focusRequest.sequence;
     const fileFocus = ['files', 'publishPdf', 'importDxf', 'exportDxf', 'importVector'].includes(focusRequest.section);
@@ -70,15 +75,11 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
   const selected = useValue('cad selected measurement', () => settings ? getCadSelection(editor, settings, 'bottom-left') : null, [editor, settings]);
   const [message, setMessage] = useState<CadLabel | ''>('');
   const settingsKey = JSON.stringify(settings);
-  const [draft, setDraft] = useState(() => {
-    const value = settings ?? DEFAULT_CAD_SETTINGS;
-    return { unit: value.unit, scale: String(value.scale), precision: String(value.precision), nudge: String(value.nudge) };
-  });
-  useEffect(() => {
-    const value = settings ?? DEFAULT_CAD_SETTINGS;
-    setDraft({ unit: value.unit, scale: String(value.scale), precision: String(value.precision), nudge: String(value.nudge) });
-  }, [settingsKey]);
-  const proposed = validateCadSettings({ ...(settings ?? DEFAULT_CAD_SETTINGS), unit: draft.unit, scale: numeric(draft.scale), precision: numeric(draft.precision), nudge: numeric(draft.nudge) });
+  const [draft, setDraft] = useState(() => settingsFields(settings));
+  useEffect(() => { setDraft(settingsFields(settings)); }, [settingsKey]);
+  const proposed = validateCadSettings({ ...(settings ?? DEFAULT_CAD_SETTINGS), unit: draft.unit,
+    scale: numeric(draft.scale), precision: numeric(draft.precision), nudge: numeric(draft.nudge),
+    superNudge: numeric(draft.superNudge), microNudge: numeric(draft.microNudge) });
   const settingsErrorId = useId();
   const [known, setKnown] = useState('');
   useEffect(() => { setKnown(''); }, [settings?.unit]);
@@ -105,7 +106,7 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
           <Field label={label('unit')}><select value={draft.unit} onChange={event => {
             const unit = event.target.value as CadSettings['unit'];
             setDraft(previous => ({ ...previous, unit, nudge: Number.isFinite(numeric(previous.nudge))
-              ? String(numeric(previous.nudge) * unitMm(previous.unit) / unitMm(unit)) : previous.nudge }));
+              ? String(convertCadUnit(numeric(previous.nudge), previous.unit, unit)) : previous.nudge }));
             setMessage('');
           }}>
             {['mm', 'cm', 'm', 'in'].map(value => <option key={value} value={value}>{value}</option>)}
@@ -114,8 +115,12 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
             onChange={event => { setDraft(previous => ({ ...previous, scale: event.target.value })); setMessage(''); }} /></Field>
           <Field label={label('precision')}><input type="number" min="0" max="6" step="1" required value={draft.precision} aria-invalid={!Number.isInteger(numeric(draft.precision)) || numeric(draft.precision) < 0 || numeric(draft.precision) > 6}
             onChange={event => { setDraft(previous => ({ ...previous, precision: event.target.value })); setMessage(''); }} /></Field>
-          <Field label={`${label('nudge')} (${draft.unit})`}><input type="number" min="0.000001" max="10000" step="any" required value={draft.nudge} aria-invalid={!Number.isFinite(numeric(draft.nudge)) || numeric(draft.nudge) <= 0 || numeric(draft.nudge) > 10000}
+          <Field label={`${label('nudge')} (${draft.unit})`}><input type="number" min="0" max={maxCadNudge(draft.unit)} step="any" required value={draft.nudge} aria-invalid={!Number.isFinite(numeric(draft.nudge)) || numeric(draft.nudge) <= 0 || numeric(draft.nudge) > maxCadNudge(draft.unit)}
             onChange={event => { setDraft(previous => ({ ...previous, nudge: event.target.value })); setMessage(''); }} /></Field>
+          {(['superNudge', 'microNudge'] as const).map(key =>
+            <Field key={key} label={label(key)}><input type="number" min="1" max="1000" step="any" required
+              value={draft[key]} aria-invalid={!validNudgeFactor(numeric(draft[key]))}
+              onChange={event => { setDraft(previous => ({ ...previous, [key]: event.target.value })); setMessage(''); }} /></Field>)}
           <button type="submit" disabled={!proposed} data-testid="drawing-cad-apply">{label('apply')}</button>
         </fieldset>
         <p id={settingsErrorId} className={`drawing-help${!proposed ? ' is-error' : ''}`} role={!proposed ? 'alert' : undefined}>{!proposed ? label('settingsInvalid') : label('scaleHelp')}</p>

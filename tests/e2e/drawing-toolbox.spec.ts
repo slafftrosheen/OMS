@@ -1,6 +1,61 @@
 import { expect, test } from '@playwright/test';
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} draws and edits an open B-spline through the Curves flyout`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    const scene = () => page.evaluate(() => (window as any).__drawingFixture.inspect());
+    if (mode === 'order') await expect.poll(async () => (await scene()).shapes.some((s: any) => s.type === 'order-details')).toBe(true);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    await page.getByTestId('drawing-tools-curves').click();
+    await page.getByRole('menuitemradio', { name: 'B-spline', exact: true }).click();
+    const bounds = await page.locator('.tl-canvas').boundingBox();
+    const x = Math.round(bounds!.x + .35 * bounds!.width), y = Math.round(bounds!.y + .45 * bounds!.height);
+    for (const [dx, dy] of [[0,0], [35,-75], [80,-70], [130,45], [180,10]]) await page.mouse.click(x + dx, y + dy);
+    await page.mouse.move(x + 210, y - 60);
+    await expect(page.getByTestId('cad-live-path-length')).toContainText('Total path length ≈');
+    await expect(page.getByTestId('cad-bspline-controls')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('cad-bspline-controls')).toHaveCount(0);
+    const selectedNodes = async () => {
+      const { shapes, selected } = await scene();
+      return shapes.find((s: any) => selected.includes(s.id) && s.type === 'cad-bezier')?.props.contours[0].nodes.length;
+    };
+    await expect.poll(selectedNodes).toBe(3);
+    await page.keyboard.press('F10');
+    await page.getByTestId('drawing-cad-nodes').getByRole('button', { name: 'Split next segment', exact: true }).click();
+    await expect.poll(selectedNodes).toBe(4);
+  });
+
+  test(`${mode} draws an editable three-point curve from a dragged baseline and a curvature pick`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    const scene = () => page.evaluate(() => (window as any).__drawingFixture.inspect());
+    if (mode === 'order') await expect.poll(async () => (await scene()).shapes.some((s: any) => s.type === 'order-details')).toBe(true);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    await page.getByTestId('drawing-tools-curves').click();
+    await page.getByRole('menuitemradio', { name: '3-point curve', exact: true }).click();
+    const bounds = await page.locator('.tl-canvas').boundingBox();
+    const x = Math.round(bounds!.x + .4 * bounds!.width), y = Math.round(bounds!.y + .48 * bounds!.height);
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + 120, y, { steps: 5 }); await page.mouse.up();
+    await page.mouse.move(x + 40, y - 40);
+    await expect(page.getByTestId('cad-live-path-length')).toContainText('Total path length ≈');
+    await page.mouse.click(x + 40, y - 40);
+    await expect.poll(async () => {
+      const { shapes, selected } = await scene();
+      const curve = shapes.find((s: any) => selected.includes(s.id) && s.type === 'cad-bezier');
+      const contour = curve?.props.contours[0];
+      return contour?.closed === false && contour.nodes.length === 2 && contour.nodes[0].outY < 0;
+    }).toBe(true);
+    await expect(page.getByTestId('cad-live-path-length')).toHaveCount(0);
+    const count = (await scene()).shapes.length;
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await scene()).shapes.length).toBe(count - 1);
+  });
+
   test(`${mode} shows live perimeter and accumulated length while constructing artwork`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}`);

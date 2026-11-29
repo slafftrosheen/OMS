@@ -309,6 +309,42 @@ for (const mode of ['idea', 'order']) {
     await expect(page.locator('.drawing-menu[open]')).toHaveCount(0);
   });
 
+  test(`${mode} searches tool families and selects text or curve nodes from the Edit menu`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing&text`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    const edit = page.locator('[data-drawing-menu="edit"]');
+    const select = edit.locator('[data-drawing-submenu="selection"] > summary');
+    const openSelect = async () => {
+      await edit.locator('> summary').focus();
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.type('sel');
+      await expect(select).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+    };
+    await page.getByRole('button', { name: 'Load text example', exact: true }).click();
+    await expect.poll(async () => (await scene(page)).shapes.some((shape: any) => shape.id === 'shape:text-panel')).toBe(true);
+    await page.getByRole('button', { name: 'Load Corel editing example', exact: true }).click();
+    await expect.poll(async () => (await scene(page)).selected).toHaveLength(0);
+    await openSelect();
+    await expect(edit.locator('[data-command="selectNodes"]')).toBeDisabled();
+    await edit.locator('[data-command="selectText"]').click();
+    await expect.poll(async () => (await scene(page)).selected.slice().sort()).toEqual(['shape:text-one', 'shape:text-two']);
+    await page.getByRole('button', { name: 'Load Corel editing example', exact: true }).click();
+    const point = await page.evaluate(() => (window as any).__drawingFixture.point('shape:corel-a', .05, .2));
+    await page.mouse.click(point.x, point.y);
+    await openSelect();
+    await edit.locator('[data-command="selectNodes"]').click();
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('8');
+    await page.getByTestId('drawing-quick-trigger').click();
+    await page.getByTestId('drawing-quick-input').fill('curves polyline');
+    const option = page.getByTestId('drawing-quick-access').getByRole('option').first();
+    await expect(option).toContainText('Tools › Draw and construct › Curves');
+    await page.getByRole('tab', { name: /Keyboard shortcuts/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('drawing-shortcut-sheet')).toBeVisible();
+  });
+
   test(`${mode} Quick access finds and runs a command in the current language`, async ({ page }) => {
     await open(page, mode);
     await page.getByTestId('drawing-quick-trigger').click();

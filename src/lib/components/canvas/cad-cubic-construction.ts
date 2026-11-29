@@ -49,3 +49,19 @@ export function cubicConstructionPoints(anchor: CadPoint, points: CadPoint[], ki
   }
   return results;
 }
+
+/** A translated guideline touches a smooth cubic where its normal is
+ * perpendicular to the derivative. Using differences preserves the tangent
+ * direction on small curves placed far from the document origin. */
+export function cubicGuideTangentPoints(points: CadPoint[], normal: CadPoint): CadPoint[] {
+  const derivative = points.slice(1).map((p, i) => ({ x: p.x - points[i].x, y: p.y - points[i].y }));
+  const scale = Math.max(...derivative.map(d => Math.hypot(d.x, d.y)));
+  const tolerance = ROUNDING * scale;
+  const roots = bernsteinRoots(derivative.map(d => dot(d, normal)), tolerance);
+  return roots.flatMap(t => {
+    const u = 1 - t;
+    const dx = u*u*derivative[0].x + 2*u*t*derivative[1].x + t*t*derivative[2].x;
+    const dy = u*u*derivative[0].y + 2*u*t*derivative[1].y + t*t*derivative[2].y;
+    return Math.hypot(dx, dy) > tolerance ? [cubicAt(points, t)] : [];
+  });
+}

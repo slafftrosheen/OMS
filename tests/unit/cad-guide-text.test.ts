@@ -87,3 +87,94 @@ describe('guide lettering document and cutting integration',()=>{
     for(const fault of ['selection','geometry','readonly','creation']){const f=drawing(),plan=await prepareCadText(f.editor,DEFAULT_CAD_SETTINGS,options());if(fault==='selection')f.editor.selectNone();if(fault==='geometry')f.only().x=5;if(fault==='readonly')f.state.isReadonly=true;if(fault==='creation')f.state.failCreation=true;const before=structuredClone([...f.shapes.values()]);assert.equal(applyCadPlan(f.editor,plan),false);assert.deepEqual([...f.shapes.values()],before);}
   });
 });
+
+describe('fit selected editable text to path', () => {
+  const sourceId = 'shape:lettering', guideId = 'shape:guide';
+  function selectedPair() {
+    const f = drawing(line(1200));
+    f.editor.createShape({ id: 'shape:group', type: 'group', x: 250, y: 20, rotation: .8 });
+    f.editor.createShape({ id: sourceId, type: 'text', parentId: 'shape:group', x: 70, y: 100, rotation: .7,
+      opacity: .6, props: { text: 'BŪVE', font: 'sans', size: 'm', scale: 2, color: 'blue', textAlign: 'start' },
+      meta: { omsTextSpacing: { letterSpacing: 20, lineHeight: 2 } } });
+    f.editor.setSelectedShapes([guideId, sourceId]);
+    return f;
+  }
+
+  it('fits the source at its exact font size, using its own tracking, paint and transformed parent', async () => {
+    const f = selectedPair(), originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(fontData());
+    try {
+      const before = structuredClone([...f.shapes.values()]);
+      const plan = await prepareCadText(f.editor, DEFAULT_CAD_SETTINGS, options({
+        sourceId, text: 'ignored', height: 2, keepSource: false,
+        guide: { shapeId: guideId, offset: 0, distance: 0, reverse: false },
+        layout: { align: 'start', letterSpacing: -50 }
+      }));
+      assert.deepEqual(plan.sourceIds, [sourceId, guideId]);
+      assert.deepEqual(plan.removeIds, [sourceId]);
+      const { readCadFont, glyphRunContours } = await import('../../src/lib/components/canvas/cad-text');
+      const original = glyphRunContours(await readCadFont(fontData()), 'BŪVE', 10, 20, 48, 20);
+      plan.contours.forEach((contour, index) => contour.nodes.forEach((node, i) => {
+        near(node.x, original[index].nodes[i].x); near(node.y, original[index].nodes[i].y);
+      }));
+      assert.ok(applyCadPlan(f.editor, plan));
+      const result = f.only();
+      assert.equal(result.parentId, 'shape:group'); assert.equal(result.opacity, .6); assert.equal(result.props.color, 'blue');
+      assert.equal(result.meta.omsSourceText, 'BŪVE');
+      assert.equal(result.meta.omsTextLayout.letterSpacing, 20);
+      assert.equal(result.meta.omsVectorPaint.stroke, 'none');
+      result.props.contours.forEach((contour: CadContour, index: number) => contour.nodes.forEach((node, i) => {
+        const pageNode = f.editor.getShapePageTransform(result).applyToPoint(node);
+        near(pageNode.x, original[index].nodes[i].x); near(pageNode.y, original[index].nodes[i].y);
+      }));
+      assert.ok(f.shapes.has(guideId)); assert.ok(!f.shapes.has(sourceId));
+      assert.ok(new DxfParser().parseSync(buildCadDxf(f.editor, 'selected', DEFAULT_CAD_SETTINGS).text)!.entities.length > 4);
+      f.editor.bailToMark(f.marks[0].id);
+      assert.deepEqual([...f.shapes.values()], before);
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('accepts native circles, CAD ellipses and arcs directly as guides, in either selection order', () => {
+    for (const [type, props, closed, length] of [
+      ['cad-ellipse', { w: 240, h: 240 }, true, 240 * Math.PI],
+      ['geo', { geo: 'ellipse', w: 240, h: 240, growY: 0, text: '' }, true, 240 * Math.PI],
+      ['cad-arc', { radius: 200, startAngle: 30, endAngle: 210 }, false, 200 * Math.PI],
+    ] as const) {
+      const f = selectedPair();
+      f.editor.createShape({ id: guideId, type, props });
+      for (const ids of [[sourceId, guideId], [guideId, sourceId]]) {
+        f.editor.setSelectedShapes(ids);
+        const guide = selectedTextGuide(f.editor, DEFAULT_CAD_SETTINGS, guideId, sourceId);
+        assert.equal(guide.closed, closed); near(guide.length, length, .02);
+      }
+    }
+  });
+
+  it('follows the rendered handles, tangent and length of a rotated native spline', () => {
+    const f = selectedPair();
+    f.editor.createShape({ id: guideId, type: 'line', rotation: Math.PI / 2, x: 500, y: -20,
+      props: { spline: 'cubic', points: {} } });
+    f.editor.getShapeGeometry = () => ({ segments: [
+      { a: { x: 0, y: 0 }, b: { x: 0, y: 80 }, c: { x: 80, y: 80 }, d: { x: 80, y: 0 } },
+      { a: { x: 80, y: 0 }, b: { x: 80, y: -80 }, c: { x: 160, y: -80 }, d: { x: 160, y: 0 } }
+    ] });
+    const guide = selectedTextGuide(f.editor, DEFAULT_CAD_SETTINGS, guideId, sourceId);
+    near(guide.length, 320, .001);
+    const midpoint = guide.sample(80);
+    near(midpoint.point.x, 440, .001); near(midpoint.point.y, 20, .001);
+    near(midpoint.tangent.x, 0, .001); near(midpoint.tangent.y, 1, .001);
+    near(guide.sample(240).point.x, 560, .001);
+  });
+
+  it('rejects extra objects, missing text, clipping, stale selections and locked sources', async () => {
+    for (const reason of ['extra', 'missing', 'clip', 'locked']) {
+      const f = selectedPair();
+      if (reason === 'extra') f.editor.setSelectedShapes([sourceId, guideId, 'shape:group']);
+      if (reason === 'missing') f.editor.setSelectedShapes([guideId]);
+      if (reason === 'clip') f.shapes.get(sourceId).mask = [];
+      if (reason === 'locked') f.shapes.get(sourceId).isLocked = true;
+      await assert.rejects(prepareCadText(f.editor, DEFAULT_CAD_SETTINGS, options({ sourceId })), /guide-selection|guide-source|locked/);
+      assert.equal(f.marks.length, 0); assert.equal(f.shapes.size, 3);
+    }
+  });
+});

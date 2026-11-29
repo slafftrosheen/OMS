@@ -2,6 +2,38 @@ import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 const dxf=readFileSync('tests/fixtures/cad/production-reference.dxf');
 const fileId='22222222-2222-4222-8222-222222222222';
+for (const mode of ['idea', 'order']) {
+ test(`${mode} locates a self-crossing cut in imported artwork before DXF export`, async ({page}) => {
+  await page.setViewportSize({width:1440,height:950});
+  await page.goto(`/drawing-workspace.html?mode=${mode}`);
+  await page.getByTestId('drawing-tool-select').waitFor();
+  await page.getByTestId('drawing-cad-toggle').click();
+  await page.getByTestId('drawing-cad-apply').click();
+  const task=page.getByTestId('drawing-cad-task');
+  await task.selectOption('files');
+  const intake=page.getByTestId('drawing-cad-import');
+  await intake.locator('summary').click();
+  const source=[0,'SECTION',2,'HEADER',9,'$INSUNITS',70,4,0,'ENDSEC',0,'SECTION',2,'ENTITIES',
+   0,'LWPOLYLINE',90,4,70,1,10,0,20,0,10,100,20,100,10,0,20,100,10,80,20,0,0,'ENDSEC',0,'EOF',''].join('\n');
+  await intake.getByLabel('DXF file',{exact:true}).setInputFiles({name:'crossed-part.dxf',mimeType:'application/dxf',buffer:Buffer.from(source)});
+  await intake.getByRole('button',{name:'Prepare preview',exact:true}).click();
+  await intake.getByTestId('drawing-cad-apply-plan').click();
+  await task.selectOption('preflight');
+  const check=page.getByTestId('drawing-preflight');
+  await check.getByRole('button',{name:'Check drawing',exact:true}).click();
+  await expect(check).toContainText('Self-crossing cut',{timeout:3000});
+  await check.getByRole('combobox',{name:'Show',exact:true}).selectOption('crossing');
+  const finding=check.getByRole('listitem');
+  await expect(finding).toHaveCount(1);
+  await expect(finding).toContainText('Segment 1 × Segment 3');
+  const before=await page.evaluate(()=>(window as any).__drawingFixture.inspect().shapes);
+  await finding.getByRole('button',{name:'Locate',exact:true}).click();
+  await expect(page.getByTestId('drawing-preflight-highlight').locator('path')).toBeAttached();
+  expect(await page.evaluate(()=>(window as any).__drawingFixture.inspect().shapes)).toEqual(before);
+  await check.getByTestId('drawing-preflight-open-dxf').click();
+  await expect(page.getByRole('combobox',{name:'Export scope',exact:true})).toHaveValue('preflight');
+ });
+}
 test('locates a shared DXF section and previews the exported shared layer',async({page})=>{
  await page.setViewportSize({width:1440,height:950});
  await page.goto('/drawing-workspace.html?mode=idea');

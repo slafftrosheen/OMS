@@ -1,7 +1,7 @@
 import { atom, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { isCadSnapSuppressed, readCadSnapSettings, type CadSnapSettings } from './cad-snap-settings';
-import { isCadSnapTarget, isSnapEllipse, snapEllipseFrame } from './cad-snap-targets';
+import { curveSnapBounds, isCadSnapTarget, isSnapEllipse, snapEllipseFrame } from './cad-snap-targets';
 import { cadSnapCenter, cadSnapGeometry, nearSnapBounds, nearbyCadSpans } from './cad-snap-spans';
 import { nearestDrawingGuidePoint, readDrawingGuides } from './drawing-guides';
 import { drawingPageBounds } from './drawing-pages';
@@ -9,7 +9,7 @@ import { nearestDrawingPageSnap } from './drawing-page-snap';
 import { cubicAt, splitCubic } from './cad-curves';
 import { cubicLength } from './cad-curve-length';
 import { ellipseTangentPoints, perpendicularSegmentPoint } from './cad-construction-snaps';
-import { cubicConstructionPoints, MAX_CUBIC_CONSTRUCTION_SOURCES } from './cad-cubic-construction';
+import { cubicConstructionPoints, cubicGuideTangentPoints, MAX_CUBIC_CONSTRUCTION_SOURCES } from './cad-cubic-construction';
 import { MAX_SNAP_INTERSECTION_SOURCES, MAX_CUBIC_ELLIPSE_SNAP_PAIRS, snapIntersections, type SnapIntersectionSource } from './cad-intersections';
 import { MAX_CUBIC_CUBIC_SNAP_PAIRS, MAX_CUBIC_CUBIC_SNAP_STEPS } from './cad-cubic-intersections';
 export { lineSnapIntersection } from './cad-intersections';
@@ -20,6 +20,8 @@ export interface CadSnapResult { point: CadPoint; kind: CadSnapKind; edgeAngle?:
 export interface CadSnapQuery {
   settings?: Partial<CadSnapSettings>;
   includeEdgeAngle?: boolean;
+  /** A translating guide can touch a curve with its existing orientation. */
+  guideNormal?: CadPoint;
   excludeIds?: ReadonlySet<TLShapeId>;
   onlyIds?: ReadonlySet<TLShapeId>;
   shapes?: readonly TLShape[];
@@ -104,7 +106,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
     // Native page bounds use sampled vertices and can undershoot a rotated
     // ellipse. Its exact analytic envelope is checked below instead.
     if (!analytic) {
-      const bounds = editor.getShapePageBounds(shape);
+      const bounds = curveSnapBounds(editor, shape);
       if (bounds && !nearSnapBounds(bounds, point, tolerance)) continue;
     }
     const matrix = editor.getShapePageTransform(shape);
@@ -127,10 +129,10 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
       if (settings.endpoints) points.forEach(q => offerLocal(q, 'endpoints'));
       for (let i = 0; i < points.length - (closed ? 0 : 1); i++) segment(world(points[i]), world(points[(i + 1) % points.length]));
     };
-    if (shape.type === 'cad-bezier' || shape.type === 'cad-path') {
-      const geometry = cadSnapGeometry(shape, matrix);
+    if (shape.type === 'cad-bezier' || shape.type === 'cad-path' || shape.type === 'line' && p.spline === 'cubic') {
+      const geometry = cadSnapGeometry(editor, shape, matrix);
       if (settings.centers) {
-        const center = cadSnapCenter(editor, shape, geometry);
+        const center = shape.type === 'line' ? world(editor.getShapeGeometry(shape).bounds.center) : cadSnapCenter(editor, shape, geometry);
         if (center) offer(center, 'centers');
       }
       for (const span of nearbyCadSpans(geometry, point, tolerance)) {
@@ -141,24 +143,23 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         if (!localCurve) { segment(points[0], points[1]); continue; }
         if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) intersections.push({ kind: 'cubic', points });
         if (settings.midpoints) {
-          try { offer(span.midpoint ??= world(cubicMidpoint(localCurve)), 'midpoints'); } catch { /* Bounded integration refuses pathological curves. */ }
+          try {
+            // Preserve native line insertion handles at t=0.5. CAD uses half the arc length.
+            offer(span.midpoint ??= world(shape.type === 'line' ? cubicAt(localCurve, .5) : cubicMidpoint(localCurve)), 'midpoints');
+          } catch { /* Bounded integration refuses pathological curves. */ }
         }
         if (constructionAnchor && (settings.perpendicular || settings.tangent) && constructionCubics++ < MAX_CUBIC_CONSTRUCTION_SOURCES) {
           if (settings.perpendicular) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'perpendicular')) offer(candidate, 'perpendicular');
           if (settings.tangent) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'tangent')) offer(candidate, 'tangent');
         }
+        if (query.guideNormal && settings.tangent && constructionCubics++ < MAX_CUBIC_CONSTRUCTION_SOURCES) {
+          for (const contact of cubicGuideTangentPoints(points, query.guideNormal)) offer(contact, 'tangent');
+        }
         if (settings.nearest) nearestEdges.push({ project: () => nearestCubicPoint(point, points) });
       }
     } else if (shape.type === 'line') {
-      if (p.spline === 'line') {
-        const points = Object.values(p.points) as Array<CadPoint & { index: string }>;
-        path(points.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0), false);
-      } else {
-        for (const handle of editor.getShapeHandles(shape) ?? []) {
-          if (handle.type === 'vertex' && settings.endpoints) offerLocal(handle, 'endpoints');
-          if (handle.type === 'create' && settings.midpoints) offerLocal(handle, 'midpoints');
-        }
-      }
+      const points = Object.values(p.points) as Array<CadPoint & { index: string }>;
+      path(points.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0), false);
       if (settings.centers) offerLocal(editor.getShapeGeometry(shape).bounds.center, 'centers');
     } else if (shape.type === 'draw' || shape.type === 'highlight') {
       for (const stroke of p.segments) {
@@ -182,6 +183,18 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
       if (settings.endpoints && arc) { offerLocal(at(start), 'endpoints'); offerLocal(at(end), 'endpoints'); }
       if (settings.midpoints && arc) offerLocal(at((start + end) / 2), 'midpoints');
       if (settings.quadrants) for (let angle = Math.ceil(start / 90) * 90; angle <= end; angle += 90) offerLocal(at(angle), 'quadrants');
+      if (settings.tangent && query.guideNormal) {
+        // The extrema of the ellipse projected onto the guide normal are its
+        // two parallel tangencies. Limit them to the visible sweep on arcs.
+        const n = query.guideNormal;
+        const nx = n.x * Math.cos(rotation) + n.y * Math.sin(rotation);
+        const ny = -n.x * Math.sin(rotation) + n.y * Math.cos(rotation);
+        const first = Math.atan2(-ry * ny, rx * nx) * 180 / Math.PI;
+        for (const angle of [first, first + 180]) {
+          const delta = ((angle - start) % 360 + 360) % 360;
+          if (delta <= end - start + 1e-9 || 360 - delta < 1e-9) offerLocal(at(angle), 'tangent');
+        }
+      }
       if (settings.tangent && constructionAnchor) {
         const localAnchor = matrix.clone().invert().applyToPoint(constructionAnchor);
         for (const tangent of ellipseTangentPoints(localAnchor, { x: cx, y: cy }, rx, ry, start, end)) offerLocal(tangent, 'tangent');

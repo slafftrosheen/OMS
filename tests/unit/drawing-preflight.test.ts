@@ -4,7 +4,8 @@ import {createShapeId} from '@tldraw/tldraw';
 import {capturePreflightDxfScope,clearPreflightHighlight,inspectDrawingPreflight,locatePreflightIssue,preflightContourKey,readPreflightHighlight} from '../../src/lib/components/canvas/drawing-preflight';
 import {buildCadDxf} from '../../src/lib/components/canvas/cad-dxf';
 import {measureCadSelection} from '../../src/lib/components/canvas/cad-measurements';
-import {nodeAt} from '../../src/lib/components/canvas/cad-curves';
+import {visitStraightSelfCrossings} from '../../src/lib/components/canvas/preflight-crossings';
+import {contourSegments,nodeAt} from '../../src/lib/components/canvas/cad-curves';
 import {DEFAULT_CAD_SETTINGS,cadMmPerPixel} from '../../src/lib/components/canvas/cad-settings';
 import {VECTOR_DEFAULT_PAINT} from '../../src/lib/components/canvas/cad-paint';
 const settings={...DEFAULT_CAD_SETTINGS},mm=cadMmPerPixel(settings);
@@ -44,6 +45,55 @@ describe('production drawing check',()=>{
   assert.equal(JSON.stringify([...f.shapes.values()]),before);
   const scaled=inspectDrawingPreflight(f.editor,{...settings,scale:100},'all',.1);
   assert.equal(scaled.issues.some(i=>i.kind==='short'),false);
+ });
+ it('locates a zero-area bow tie at the crossing in a rotated group with custom calibration',()=>{
+  const group=make('group','carrier',{});group.x=100;group.y=200;group.rotation=Math.PI/2;
+  const bow=path('bow',[{x:0,y:0},{x:80,y:40},{x:0,y:40},{x:80,y:0}]);bow.parentId=group.id;
+  const f=fixture([group,bow]),inches={...settings,unit:'in' as const,scale:2.5,originX:10,originY:-20};
+  const before=JSON.stringify([...f.shapes.values()]);
+  const report=inspectDrawingPreflight(f.editor,inches,'selected'),crossings=report.issues.filter(i=>i.kind==='crossing');
+  assert.equal(report.omitted,1);
+  assert.equal(crossings.length,1);
+  const [crossing]=crossings;
+  assert.deepEqual([crossing.contour,crossing.segment,crossing.otherSegment],[0,0,2]);
+  assert.equal(locatePreflightIssue(f.editor,report,report.issues.indexOf(crossing)),true);
+  assert.deepEqual(f.selection(),[bow.id]);
+  const marker=readPreflightHighlight(f.editor)!;
+  assert.ok(Math.abs(marker.from.x-80)<1e-8&&Math.abs(marker.from.y-240)<1e-8);
+  assert.deepEqual(marker.from,marker.to);
+  assert.equal(JSON.stringify([...f.shapes.values()]),before);
+  bow.x=7;
+  assert.equal(readPreflightHighlight(f.editor),null);
+ });
+ it('checks straight spans within each open or closed contour and ignores endpoint touches and curved chords',()=>{
+  const crossing=[{x:0,y:0},{x:60,y:30},{x:0,y:30},{x:60,y:0}];
+  const nodes=crossing.map(nodeAt);
+  const bent=structuredClone(nodes);bent[0].outX=-50;bent[0].outY=30;
+  const shape=make('cad-bezier','mixed',{contours:[
+    {closed:false,nodes},{closed:false,nodes:bent},
+    {closed:false,nodes:[{x:0,y:0},{x:10,y:0},{x:10,y:10},{x:5,y:0}].map(nodeAt)},
+  ],color:'black'});
+  const report=inspect(fixture([shape,path('simple')]));
+  assert.deepEqual(report.issues.filter(i=>i.kind==='crossing').map(i=>i.contour),[0]);
+  assert.equal(report.crossingsIncomplete,false);
+ });
+ it('bounds crossing checks on dense paths without treating a partial scan as complete',()=>{
+  const nodes=Array.from({length:31},(_,i)=>nodeAt({x:i%2?100:0,y:(i*13)%31}));
+  const segments=[...contourSegments({nodes,closed:false})],budget={remaining:4};
+  assert.equal(visitStraightSelfCrossings(segments,budget,()=>{}),false);
+  assert.equal(budget.remaining,0);
+  const dense=path('dense',Array.from({length:1500},(_,i)=>({x:i%2?100:0,y:(i*631)%1499})),false);
+  const report=inspect(fixture([dense,path('plate')]));
+  assert.equal(report.crossingsIncomplete,true);
+  assert.deepEqual([report.checked,report.open,report.closed],[2,1,1]);
+ });
+ it('checks the actual rendered geometry of native cubic lines included in DXF',()=>{
+  const line=make('line','native',{spline:'cubic'}),f=fixture([line]);
+  const points=[{x:0,y:0},{x:40,y:40},{x:0,y:40},{x:40,y:0}];
+  f.editor.getShapeGeometry=()=>({segments:points.slice(1).map((d,i)=>({a:points[i],b:points[i],c:d,d}))});
+  const report=inspect(f);
+  assert.deepEqual([report.checked,report.segments,report.open],[1,3,1]);
+  assert.equal(report.issues.filter(i=>i.kind==='crossing').length,1);
  });
  it('reports invalid zero-length segments even when DXF omits the shape',()=>{
   const f=fixture([path('zero',[{x:1,y:2},{x:1,y:2},{x:10,y:2}],false)]),r=inspect(f);

@@ -1,10 +1,11 @@
-import type { Editor, TLShapeId } from '@tldraw/tldraw';
+import type { Editor, TLGeoShape, TLLineShape, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { assertCadEditable, CadOperationError } from './cad-plans';
 import { shapeCadContours } from './cad-editing';
 import { contourSegments, cubicAt, splitCubic, validContours, type CadContour } from './cad-curves';
 import { cubicLength } from './cad-measurements';
 import { cadMmPerPixel, type CadPoint, type CadSettings } from './cad-settings';
-import { validVectorPaint } from './cad-paint';
+import { cadShapeHasNonCuttingRaster } from './cad-dxf';
+import { nativeCubicContour } from './cad-native-cubic';
 
 export interface CadTextGuide { shapeId: string; offset: number; distance: number; reverse: boolean }
 export interface TextGuide {
@@ -68,18 +69,40 @@ export function buildTextGuide(contour: CadContour, tolerance = 0.001): TextGuid
   };
   return {length,closed:contour.closed,sample};
 }
-export function selectedTextGuide(editor: Editor, settings: CadSettings, shapeId: string): TextGuide {
-  const ids=editor.getSelectedShapeIds(),shape=editor.getShape(shapeId as TLShapeId);
-  if(ids.length!==1||ids[0]!==shapeId||!shape||!['cad-path','cad-bezier','line'].includes(shape.type))throw new CadOperationError('guide-selection');
-  assertCadEditable(editor,[shape.id]);
+export function isTextGuideShape(shape: TLShape): boolean {
+  if (shape.type === 'line') {
+    const { spline } = (shape as TLLineShape).props;
+    return spline === 'line' || spline === 'cubic';
+  }
+  if (shape.type === 'geo') {
+    const { geo, text } = (shape as TLGeoShape).props;
+    return geo === 'ellipse' && !text?.trim();
+  }
+  return ['cad-bezier', 'cad-path', 'cad-arc', 'cad-ellipse'].includes(shape.type);
+}
+
+export function selectedTextGuide(editor: Editor, settings: CadSettings, shapeId: string, textId?: string): TextGuide {
+  const ids = editor.getSelectedShapeIds(), shape = editor.getShape(shapeId as TLShapeId);
+  if (!shape || !isTextGuideShape(shape) || !ids.includes(shape.id) || ids.length !== (textId ? 2 : 1))
+    throw new CadOperationError('guide-selection');
+  if (textId && (!ids.includes(textId as TLShapeId) || editor.getShape(textId as TLShapeId)?.type !== 'text'))
+    throw new CadOperationError('guide-selection');
+  assertCadEditable(editor, ids);
   const paint=shape.meta.omsVectorPaint as any;
-  if(editor.getShapeMask(shape.id)||paint?.clips?.length||paint?.raster&&!(shape.type==='cad-bezier'&&paint.raster.usage==='material'&&validVectorPaint(paint))||editor.getBindingsInvolvingShape(shape.id).length)throw new CadOperationError('guide-source');
+  if(editor.getShapeMask(shape.id)||paint?.clips?.length||cadShapeHasNonCuttingRaster(shape)||editor.getBindingsInvolvingShape(shape.id).length)throw new CadOperationError('guide-source');
   let parent=editor.getShape(shape.parentId as TLShapeId);const seen=new Set<string>();
   while(parent&&!seen.has(parent.id)){
     if(parent.type!=='group')throw new CadOperationError('guide-source');
     seen.add(parent.id);parent=editor.getShape(parent.parentId as TLShapeId);
   }
-  const contours=shapeCadContours(editor,shape);
+  const tolerance = 0.001 / cadMmPerPixel(settings);
+  if (shape.type === 'line' && (shape as TLLineShape).props.spline === 'cubic') {
+    const matrix = editor.getShapePageTransform(shape);
+    const contour = nativeCubicContour(editor, shape, point => matrix.applyToPoint(point));
+    if (!contour) throw new CadOperationError('guide-selection');
+    return buildTextGuide(contour, tolerance);
+  }
+  const contours=shapeCadContours(editor,shape,tolerance);
   if(contours.length!==1)throw new CadOperationError('guide-selection');
-  return buildTextGuide(contours[0],0.001/cadMmPerPixel(settings));
+  return buildTextGuide(contours[0],tolerance);
 }

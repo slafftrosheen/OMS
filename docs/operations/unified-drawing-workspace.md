@@ -1,10 +1,10 @@
-# Shared drawing workspace and PDF analysis
+# OMSDraw shared drawing workspace and PDF analysis
 
 Idea boards and draft-order canvases use the same `DrawingWorkspace` around the existing tldraw editor. Opening, saving, restoring, editing order forms, and uploading attachments still use the existing document and form bridges. The saved-order file-pocket synchronization described below adds a database migration; drawing-only tools use the existing snapshot.
 
 ## Workspace
 
-The standard toolbar below the menus holds Zoom and **Snap to**. Type a percentage such as 37.5% and press Enter, or use the arrow to choose a preset. The property bar changes with the tool and selection. With Pick active, click empty space to see the page preset and orientation. Select artwork to see the nine-point reference control, position, size, proportion lock and rotation.
+The standard toolbar below the menus holds Zoom and **Snap to**. Type a percentage such as 37.5% and press Enter, or use the arrow to choose a preset. The property bar changes with the tool and selection. With Pick active, click empty space to set the page preset, orientation, drawing unit and nudge distance. Switching between mm, cm, m and inches preserves the physical stock size and nudge distance. Set the Shift multiplier and Ctrl/Command divisor under **CAD → Document → Document units & scale**. Select artwork to see the nine-point reference control, position, size, proportion lock and rotation.
 
 Page tabs sit below the drawing. The document palette alongside them collects vector colours used across the drawing’s pages, including gradient stops. Its swatches use the same fill and outline gestures as the vertical palette. On Idea boards, use **+** to add a page, click a tab to switch pages, or use the page count to jump by name. Order canvases show the active form page. Double-click its tab to open Page setup. The status bar shows tool guidance, cursor position and the selection’s paint. All controls sit outside the editor viewport so fit and drop coordinates use the visible drawing area.
 
@@ -13,6 +13,14 @@ On the vertical colour palette, left-click applies a fill and right-click applie
 Rectangle, Ellipse/circles and polygon shapes have separate toolbox positions. The small arrow opens the alternatives for a tool group. **F12** opens **Outline Pen**. The paint button opens fill controls, including gradient and material sections; **Ctrl/⌘+Shift+Q** opens **Convert outline to object**. The toolbox scrolls on short screens; flyouts are positioned outside that scrolling area.
 
 The rail beside the colour palette groups ten dockers by object editing, precision and production. Click a tab or use the named selector at the top to switch panels. Collapse the panel from its title and click a tab to reopen it. **Properties** follows the selected object or drawing tool. On a narrow screen the docker overlays the drawing. On the left, holding a grouped toolbox icon opens its flyout. Slide onto a tool and release to select it.
+
+### Drawing and repairing a sign outline
+
+- For an open curve, choose **3-point curve** from the Curves flyout. Drag between the endpoints, then click a point the curve should pass through. Shift gives a symmetric curve. Ctrl fits a circular arc.
+- For a flowing open contour, choose **B-spline** from the same flyout and click its control points. Backspace removes the last point. Double-click or press Enter to finish. The resulting Bézier spans can be edited with F10 or exported to DXF.
+- To repair a seam, use **F10** and select two endpoints in one editable Bézier object. **Join two nodes** brings them to their midpoint. **Break at selected nodes** opens a contour at each selected node. Use **Combine** first when the subpaths belong to different objects.
+- To bend existing lettering around artwork, select the text and its guide together. Open **Text → Fit Text to Path**, set the start offset and distance from the guide, then preview and apply the outlines. Keep the source text if you expect to revise the wording.
+- Before cutting, run **Preflight** and locate any reported self-crossing. The marker identifies where two straight spans within the same contour cross. The report identifies both segment numbers. Curved spans require a separate inspection.
 
 ### Using Pick
 
@@ -24,6 +32,8 @@ The rail beside the colour palette groups ten dockers by object editing, precisi
 | Right-click while moving artwork with the left mouse button held | Leave the original in place and move one copy. Release to drop it. Escape cancels the drag. Ctrl+D repeats the drop displacement. |
 | Drag a curved arrow or the center bullseye in rotation mode | Rotate the selection or snap its pivot to artwork, guides, the page or the grid. Hold Q for free placement. Double-click the bullseye to reset it. Side arrows skew supported artwork. Hold Ctrl or Shift for 15° rotation or skew increments. |
 | Alt-click overlapping artwork | Cycle through the stack. Add Shift to extend the selection or Ctrl to target a group member. Ctrl-click repeatedly to step through nested groups. |
+
+When dragging a guideline, enable **Tangent** in the Snap docker to place it tangent to a rotated ellipse, circular arc or supported Bézier span. The guide keeps its direction and the marker identifies the contact point.
 
 Snapping starts enabled for new users. All object, construction, guide, page and grid targets start enabled on pages with no saved choices. Use the **Snap** docker to change individual targets.
 
@@ -326,7 +336,7 @@ The docker lists the current page's guidelines, allows individual or global lock
 
 Guidelines live in versioned page metadata, not artwork shapes. They survive the existing drawing snapshot/JSON round trip and Undo/Redo without entering artwork fit bounds or SVG/DXF/raster exports. Invalid or future metadata is retained and reported instead of being overwritten. Position, save-capacity, stale-plan, lock and read-only guards are checked again when applying. Unfinished CAD drawing drafts and active pointer gestures prevent guideline edits that could otherwise be absorbed by another operation's cancellation history.
 
-An active guideline also supports keyboard nudging in the document's configured nudge unit, Shift for ten times the step and Ctrl/Command for one tenth. Delete removes it; Enter or Space opens its docker; Escape clears the active guideline. These keys do not edit the selected artwork underneath. Visual lines sit above artwork with no pointer ownership; their hit bands sit below real form/media elements so embedded controls retain their input behavior.
+An active guideline uses the same keyboard steps as artwork, selected nodes and the rotation center. Shift multiplies the step and Ctrl/Command divides it. Both factors default to ten and can be set per page. Delete removes it; Enter or Space opens its docker; Escape clears the active guideline. These keys do not edit the selected artwork underneath. Visual lines sit above artwork with no pointer ownership; their hit bands sit below real form/media elements so embedded controls retain their input behavior.
 
 ### Align selected artwork to a guideline
 
@@ -403,7 +413,7 @@ In **Rotate / skew**, drag the cross-and-ring center to a new point, then drag a
 
 For rotation around a custom center, Shift or Ctrl constrains the angle to 15° steps. Focus a corner and use Left/Right for 1° steps, or Shift/Ctrl for 15°. Enter or Space opens the numeric Transformations docker. With the default center, corner rotation continues through the native editor interaction.
 
-Focus the center and use arrow keys to move it by the current physical nudge step; Shift multiplies the step by ten and Ctrl/Command uses one tenth. Home, Enter, Space or double-click resets the center to the selection's default center. Escape cancels a pointer preview. Loss of capture/focus, wheel/scroll, changed page/selection/document/camera/viewport, read-only state or protection changes also cancels an in-flight preview without applying partial geometry.
+Focus the center and use arrow keys to move it by the current physical nudge step. Shift uses the configured super-nudge multiplier. Ctrl/Command uses the micro-nudge divisor. Home, Enter, Space or double-click resets the center to the selection's default center. Escape cancels a pointer preview. Loss of capture/focus, wheel/scroll, changed page/selection/document/camera/viewport, read-only state or protection changes also cancels an in-flight preview without applying partial geometry.
 
 The custom center is temporary state for the current page and selected IDs. It stays at its page coordinate during transformations, ordinary movement and Undo while that selection remains active; changing the selection or page resets it. It is not saved with the drawing or restored after reload. This fixed-page lifetime is an explicit OMS behavior, not a claim of complete CorelDRAW pivot parity.
 

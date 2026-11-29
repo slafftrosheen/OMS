@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
 import { CAD_CURVE_NODE_LIMIT } from './cad-curves';
-import { editSelectedCadSegments } from './cad-editing';
+import { breakCadCurveNodes, editSelectedCadSegments, joinSelectedCadNodes } from './cad-editing';
 import { getSelectedCadNodes, selectedCadSegments, selectedCadSegmentLength } from './cad-node-selection';
+import { canJoinCadEndpoints, cadNodeBreaks } from './cad-node-topology';
 import { cadMmPerPixel, canvasLengthToUnit, readCadSettings } from './cad-settings';
 import { DrawingIcon } from './drawing-icons';
 import { useNodeArrangeText } from './node-arrange-copy';
@@ -25,6 +26,7 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
     const lines = segments.filter(s => !s.curved && !s.coincident).length;
     const nodes = contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
     return { count: segments.length, line: curves > 0, curve: lines > 0,
+      join: canJoinCadEndpoints(contours, selectedNodes), break: !!cadNodeBreaks(contours, selectedNodes),
       split: lines + curves > 0 && nodes + lines + curves <= CAD_CURVE_NODE_LIMIT,
       measurement: selectedCadSegmentLength(contours, segments, tolerance) };
   }, [contours, selectedNodes, tolerance]);
@@ -37,6 +39,16 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
       title={t(measured ? 'selectedSegmentLength' : 'segmentLengthUnavailable')}>
       {t('length')} {length === null ? '—' : `${measured?.approximate ? '≈ ' : ''}${length.toFixed(settings?.precision ?? 2)} ${settings?.unit ?? 'px'}`}
     </span>}
+    {(['join', 'break'] as const).map(action => {
+      const label = t(action === 'join' ? 'joinNodes' : 'breakNodes');
+      return <button key={action} type="button" className="drawing-button" disabled={disabled || !state[action]}
+        title={t(action === 'join' ? 'joinHint' : 'breakHint')} aria-label={label} data-testid={`drawing-nodes-${action}`}
+        onClick={() => {
+          const applied = action === 'join' ? joinSelectedCadNodes(editor) : breakCadCurveNodes(editor);
+          onResult(applied);
+          if (applied) editor.focus();
+        }}><DrawingIcon name={action === 'join' ? 'join' : 'break-nodes'} /></button>;
+    })}
     {(['split', 'line', 'curve'] as const).map(action => {
       const label = t(action === 'split' ? 'subdivide' : action === 'line' ? 'makeStraight' : 'makeCurved');
       return <button key={action} type="button" className="drawing-button" disabled={disabled || !state[action]}

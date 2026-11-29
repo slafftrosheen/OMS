@@ -797,8 +797,9 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(async () => (await scene(page)).page.meta.omsCad.scale).toBe(10);
     await page.getByTestId('drawing-cad-task').selectOption('draw');
     await panel.locator('summary').filter({ hasText: /^Exact geometry$/ }).click();
-    await panel.getByLabel('Width (mm)', { exact: true }).fill('1200');
-    await panel.getByLabel('Height (mm)', { exact: true }).fill('600');
+    const geometry = panel.locator('details').filter({ has: page.getByTestId('drawing-cad-create') });
+    await geometry.getByRole('spinbutton', { name: 'Width (mm)', exact: true }).fill('1200');
+    await geometry.getByRole('spinbutton', { name: 'Height (mm)', exact: true }).fill('600');
     await page.getByTestId('drawing-cad-create').click();
     await expect.poll(async () => (await scene(page)).shapes.filter((s: any) => s.type === 'cad-path').length).toBe(1);
     const saved = await scene(page), panelShape = saved.shapes.find((s: any) => s.type === 'cad-path');

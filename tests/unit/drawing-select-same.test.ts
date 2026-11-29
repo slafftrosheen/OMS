@@ -4,7 +4,7 @@ import type { TLShapeId } from '@tldraw/tldraw';
 import { prepareSelectSame, applySelectSame, selectSameRevision, type SelectSameFields } from '../../src/lib/components/canvas/drawing-select-same';
 import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
 
-import { drawingCurveClosure, selectPageCurves } from '../../src/lib/components/canvas/drawing-contour-selection';
+import { drawingCurveClosure, selectPageArtwork } from '../../src/lib/components/canvas/drawing-contour-selection';
 
 const fields = (values: Partial<SelectSameFields>): SelectSameFields => ({ type: false, fill: false, outline: false, opacity: false, ...values });
 function shape(id: string, type = 'geo', props: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): any {
@@ -166,6 +166,31 @@ describe('page contour selection', () => {
     assert.equal(drawingCurveClosure(shape('label', 'geo', { geo: 'rectangle', text: 'Panel' })), null);
   });
 
+  it('selects text, bitmaps or outer artwork groups while excluding mixed production groups and locked children', () => {
+    const child = (id: string, type: string, parentId: string) => shape(id, type, {}, { parentId });
+    const c = canvas([shape('art', 'group'), child('subgroup', 'group', 'art'), child('title', 'text', 'subgroup'),
+      shape('photo', 'image'), shape('other-page', 'image', {}, { parentId: 'page:b' }),
+      shape('mixed', 'group'), child('form', 'order-details', 'mixed'), child('order-label', 'text', 'form'),
+      shape('protected', 'group'), shape('locked', 'image', {}, { parentId: 'protected', isLocked: true })]);
+    const children: Record<string, string[]> = { art: ['art', 'subgroup', 'title'], mixed: ['mixed', 'form', 'order-label'], protected: ['protected', 'locked'] };
+    const editor = { ...c.editor, inputs: {}, getEditingShapeId: () => null,
+      isShapeOrAncestorLocked: (s: any) => s.isLocked, getShapeAndDescendantIds: ([id]: string[]) => children[id] };
+    for (const [kind, expected] of [['text', 'title'], ['image', 'photo'], ['group', 'art']] as const) {
+      assert.equal(selectPageArtwork(editor, kind), 1);
+      assert.deepEqual(c.selection(), [expected]);
+    }
+  });
+
+  it('includes PDF image objects alongside native bitmaps and skips material fills on vectors', () => {
+    const raster = { width: 2, height: 1, png: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAD91JpzAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      rgb: 'eJz7z8AAAAMBAQA=', matrix: [1, 0, 0, 1, 0, 0] };
+    const c = canvas([shape('image', 'image'), paintShape('pdf-image', 'cad-bezier', { raster }),
+      paintShape('wood-sign', 'cad-bezier', { raster: { ...raster, usage: 'material' } })]);
+    const editor = { ...c.editor, inputs: {}, getEditingShapeId: () => null, isShapeOrAncestorLocked: () => false };
+    assert.equal(selectPageArtwork(editor, 'image'), 2);
+    assert.deepEqual(c.selection(), ['image', 'pdf-image']);
+  });
+
   it('inspects current-page group children and skips protected, clipped and locked artwork', () => {
     const c = canvas([shape('source'), shape('group', 'group'), shape('nested', 'geo', { geo: 'ellipse' }, { parentId: 'group' }),
       shape('lock', 'group', {}, { isLocked: true }), shape('locked-curve', 'line', {}, { parentId: 'lock' }),
@@ -173,11 +198,11 @@ describe('page contour selection', () => {
       shape('clipped', 'cad-ellipse', {}, { meta: { omsVectorPaint: { clips: [{}] } } }), shape('form', 'order-details')]);
     const editor = { ...c.editor, inputs: { isPointing: false, isDragging: false }, getEditingShapeId: () => null,
       isShapeOrAncestorLocked: (s: any) => s.isLocked || c.records.get(s.parentId)?.isLocked };
-    assert.equal(selectPageCurves(editor, 'closed'), 2);
+    assert.equal(selectPageArtwork(editor, 'closed'), 2);
     assert.deepEqual(c.selection(), ['source', 'nested']);
-    assert.equal(selectPageCurves(editor, 'open'), 0);
+    assert.equal(selectPageArtwork(editor, 'open'), 0);
     assert.deepEqual(c.selection(), ['source', 'nested']);
     c.busy();
-    assert.equal(selectPageCurves(editor, 'closed'), null);
+    assert.equal(selectPageArtwork(editor, 'closed'), null);
   });
 });

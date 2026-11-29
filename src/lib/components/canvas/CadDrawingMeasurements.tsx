@@ -5,6 +5,7 @@ import { canvasLengthToUnit, DEFAULT_CAD_SETTINGS, readCadSettings, unitLengthTo
 import { createDraftCurveMeasure, polylineDraftLength } from './cad-draft-length';
 import { ellipseLength } from './cad-curve-length';
 import type { CadBezierTool } from './CadBezierTool';
+import type { CadBezierShape } from './shapes/CadBezierShape';
 import { useMeasurementReadoutText, type MeasurementReadoutKey } from './measurement-readout-copy';
 import { cadFreehandPreview } from './cad-freehand-state';
 
@@ -59,10 +60,12 @@ function drawingMeasurement(editor: Editor, measureCurve: ReturnType<typeof crea
       text = `${format(points[1].x)} × ${format(points[2].y)} ${settings.unit}`;
     } else if (a && b) text = `${format(Math.hypot(b.x - a.x, b.y - a.y))} ${settings.unit}`;
   }
-  if (shape?.type === 'cad-bezier' && editor.getCurrentToolId() === 'cad-bezier') {
-    const tool = editor.getStateDescendant<CadBezierTool>('cad-bezier');
+  if (shape?.type === 'cad-bezier') {
+    const nodes = editor.getCurrentToolId() === 'cad-bezier'
+      ? editor.getStateDescendant<CadBezierTool>('cad-bezier')?.draftNodes
+      : ['cad-curve-three', 'cad-bspline'].includes(editor.getCurrentToolId()) ? (shape as CadBezierShape).props.contours[0]?.nodes : undefined;
     try {
-      const curve = tool && measureCurve(tool.draftNodes, tolerance);
+      const curve = nodes && measureCurve(nodes, tolerance);
       if (curve) detail = { label: 'totalLength', value: `${curve.approximate ? '≈ ' : ''}${format(curve.total)} ${settings.unit}` };
     } catch { detail = { label: 'measurementUnavailable' }; }
   }

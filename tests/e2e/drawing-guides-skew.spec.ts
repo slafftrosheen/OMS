@@ -168,6 +168,28 @@ for (const mode of ['idea', 'order']) {
     expect(await artwork(page)).toEqual(before);
   });
 
+  test(`${mode} places a ruler guide tangent to an ellipse and undoes the placement`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&intersections`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.getByRole('button', { name: 'Load intersection example' }).click();
+    await expect.poll(async () => (await scene(page)).shapes.some((s: any) => s.id === 'shape:intersection-ellipse')).toBe(true);
+    // Quadrants and nearest points are disabled in this drawing. Only tangency
+    // can place a horizontal guide exactly on the ellipse at y=40.
+    await page.evaluate(() => (window as any).__drawingFixture.viewAt({ x: 480, y: 40 }, 1));
+    const point = await page.evaluate(() => (window as any).__drawingFixture.pagePoint({ x: 483, y: 44 }));
+    const ruler = await center(page.getByTestId('drawing-ruler-horizontal'));
+    await page.mouse.move(ruler.x, ruler.y); await page.mouse.down();
+    await page.mouse.move(point.x, point.y, { steps: 8 });
+    await expect(page.getByTestId('drawing-guide-object-snap')).toHaveAttribute('data-snap-kind', 'tangent');
+    expect(await guides(page)).toHaveLength(0);
+    await page.mouse.up();
+    const [guide] = await guides(page);
+    expect(guide.axis).toBe('y'); expect(guide.position).toBeCloseTo(40, 7);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => guides(page)).toHaveLength(0);
+  });
+
   test(`${mode} ruler guidelines preview without writes and undo in one step`, async ({ page }) => {
     await load(page, mode);
     const before = await artwork(page);

@@ -7,11 +7,12 @@ import { DEFAULT_CAD_SETTINGS } from '../../src/lib/components/canvas/cad-settin
 import { DEFAULT_CAD_SNAP_SETTINGS, readCadSnapSettings, writeCadSnapSettings } from '../../src/lib/components/canvas/cad-snap-settings';
 import { cadSnapIndicator, clearCadSnap, findCadSnap, snapCadHandle, snapCadPoint } from '../../src/lib/components/canvas/cad-snap';
 import { applyDrawingGuideChange, prepareDrawingGuideChange, readDrawingGuides, type DrawingGuide } from '../../src/lib/components/canvas/drawing-guides';
+import { CadBSplineTool } from '../../src/lib/components/canvas/CadBSplineTool';
 import { CadPolylineTool } from '../../src/lib/components/canvas/CadPolylineTool';
 import { CadCircleTool, CadDimensionTool } from '../../src/lib/components/canvas/CadTwoPointTool';
 import { CadAngularDimensionTool } from '../../src/lib/components/canvas/CadAngularDimensionTool';
 import { CadBezierTool } from '../../src/lib/components/canvas/CadBezierTool';
-import { CadArcThreePointTool, CadCircleThreePointTool } from '../../src/lib/components/canvas/CadThreePointTool';
+import { CadArcThreePointTool, CadCircleThreePointTool, CadCurveThreePointTool } from '../../src/lib/components/canvas/CadThreePointTool';
 
 const guide = (id = 'guide:x', axis: 'x' | 'y' = 'x', position = 100): DrawingGuide => ({ id, axis, position, visible: true, locked: false });
 function setup(...guides: DrawingGuide[]) {
@@ -90,7 +91,7 @@ describe('document guidelines in the central CAD snap pipeline', () => {
   });
 
   it('shares targets with all CAD creation tools and clears its marker on cancellation', () => {
-    for (const Tool of [CadPolylineTool, CadCircleTool, CadDimensionTool, CadBezierTool, CadArcThreePointTool, CadCircleThreePointTool, CadAngularDimensionTool]) {
+    for (const Tool of [CadPolylineTool, CadBSplineTool, CadCircleTool, CadDimensionTool, CadBezierTool, CadArcThreePointTool, CadCircleThreePointTool, CadCurveThreePointTool, CadAngularDimensionTool]) {
       const f = setup(guide());
       const tool = new Tool(f.editor, undefined as any); tool.onEnter();
       f.editor.inputs.currentPagePoint = { x: 103, y: 20 }; tool.onPointerMove();
@@ -101,6 +102,18 @@ describe('document guidelines in the central CAD snap pipeline', () => {
       assert.equal(cadSnapIndicator(f.editor).get(), null, Tool.id); assert.equal(f.shapes.size, 0, Tool.id);
       assert.equal(readDrawingGuides(f.editor).guides.length, 1);
     }
+  });
+
+  it('snaps a three-point circular curve to guides while Ctrl chooses its curve family', () => {
+    const f = setup(guide('guide:first', 'x', 10), guide('guide:end', 'x', 100), guide('guide:through', 'y', 50));
+    const tool = new CadCurveThreePointTool(f.editor, undefined as any);
+    tool.onEnter(); f.editor.inputs.ctrlKey = true;
+    for (const [x, y] of [[12, 0], [103, 0], [60, 53]]) {
+      f.editor.inputs.currentPagePoint = { x, y }; tool.onPointerDown({ button: 0 } as any);
+    }
+    const nodes = f.only()!.props.contours[0].nodes;
+    close(nodes[0], { x: 10, y: 0 }); close(nodes.at(-1), { x: 100, y: 0 });
+    assert.ok(nodes.some((p: { x: number; y: number }) => p.x === 60 && p.y === 50));
   });
 
   it('commits dimension endpoints snapped to two guides in document coordinates', () => {

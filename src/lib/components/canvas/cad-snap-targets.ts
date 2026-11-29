@@ -1,6 +1,7 @@
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import type { CadPoint } from './cad-settings';
-import { nearSnapBounds } from './cad-snap-spans';
+import { cadShapeHasCuttingClip } from './cad-vector-clip';
+import { cadSnapGeometry, nearSnapBounds } from './cad-snap-spans';
 
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
 interface Entry { shape: TLShape; order: number }
@@ -9,7 +10,7 @@ type Branch = Bounds & ({ entries: BoundedEntry[] } | { left: Branch; right: Bra
 
 export function isCadSnapTarget(shape: TLShape) {
   return shape.opacity !== 0 && !['group', 'order-details', 'order-address', 'profile-7st', 'cad-dimension'].includes(shape.type) &&
-    !(shape.meta.omsVectorPaint as { clips?: unknown[] } | undefined)?.clips?.length;
+    !cadShapeHasCuttingClip(shape);
 }
 
 export function isSnapEllipse(shape: TLShape) {
@@ -28,6 +29,14 @@ export function snapEllipseFrame(shape: TLShape, matrix: ReturnType<Editor['getS
   const rotation = matrix.rotation(), c = Math.cos(rotation), s = Math.sin(rotation);
   const w = Math.hypot(rx * c, ry * s), h = Math.hypot(rx * s, ry * c);
   return { cx, cy, rx, ry, center, rotation, minX: center.x - w, minY: center.y - h, maxX: center.x + w, maxY: center.y + h };
+}
+
+/** Sampled hit-test bounds can miss the tops of large or highly zoomed
+ * curves. Cached control hulls contain every point of the rendered spline. */
+export function curveSnapBounds(editor: Editor, shape: TLShape) {
+  if (shape.type === 'cad-bezier' || shape.type === 'line' && (shape.props as { spline?: string }).spline === 'cubic')
+    return cadSnapGeometry(editor, shape, editor.getShapePageTransform(shape));
+  return editor.getShapePageBounds(shape);
 }
 
 function branch(entries: BoundedEntry[]): Branch {
@@ -58,7 +67,7 @@ export function pickSnapTargets(editor: Editor, shapes: TLShape[], originals: Re
       for (const [order, shape] of shapes.entries()) {
         if (!isCadSnapTarget(shape)) continue;
         if (originals.has(shape.id)) { dynamic.push({ shape, order }); continue; }
-        const bounds = isSnapEllipse(shape) ? snapEllipseFrame(shape, editor.getShapePageTransform(shape)) : editor.getShapePageBounds(shape);
+        const bounds = isSnapEllipse(shape) ? snapEllipseFrame(shape, editor.getShapePageTransform(shape)) : curveSnapBounds(editor, shape);
         if (bounds && Number.isFinite(bounds.minX) && Number.isFinite(bounds.minY) &&
             Number.isFinite(bounds.maxX) && Number.isFinite(bounds.maxY)) fixed.push({ shape, order, bounds });
         else dynamic.push({ shape, order });

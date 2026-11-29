@@ -1,7 +1,7 @@
 import React, { useId, useRef, useState } from 'react';
 import { useEditor, useValue, type Editor } from '@tldraw/tldraw';
 import { getCadSelection, transformCadSelection, type CadAnchor } from './cad-geometry';
-import { canvasLengthToUnit, canvasPointToCad, cadPointToCanvas, unitLengthToCanvas, type CadSettings } from './cad-settings';
+import { canvasLengthToUnit, canvasPointToCad, cadPointToCanvas, unitLengthToCanvas, convertCadUnit, maxCadNudge, readCadSettings, writeCadSettings, type CadUnit, type CadSettings } from './cad-settings';
 import { applyTransformPlan, getTransformSelectionBounds, prepareTransformPlan, TRANSFORM_ANCHORS, transformAnchorPoint } from './drawing-transform';
 import { applyRadialPlan, prepareRadialPlan } from './drawing-radial';
 import { DRAWING_PAGE_PRESETS, DRAWING_STOCK_PRESETS, readDrawingPageSize, saveDrawingPage, type DrawingPageSize } from './drawing-pages';
@@ -23,10 +23,10 @@ const fieldLabel = { x:'positionX', y:'positionY', w:'width', h:'height', rotati
 const mark = { x:'X', y:'Y', w:'W', h:'H', rotation:'∠' };
 
 function PickValue({ name, symbol, value, precision, step, disabled, invalid, onCommit }: {
-  name: string; symbol: string; value?: number; precision: number; step: number; disabled: boolean;
+  name: string; symbol: string; value?: number; precision: number | 'exact'; step: number; disabled: boolean;
   invalid: string; onCommit: (next: number) => boolean;
 }) {
-  const formatted = value === undefined ? '' : String(Number(value.toFixed(precision)));
+  const formatted = value === undefined ? '' : precision === 'exact' ? String(value) : String(Number(value.toFixed(precision)));
   const [draft, setDraft] = useState<string | null>(null), [error, setError] = useState(false);
   const cancel = useRef(false), id = useId();
   const commit = () => {
@@ -67,11 +67,12 @@ function Origin({anchor, onAnchor}: Pick<Props, 'anchor' | 'onAnchor'>) {
 
 const presets: Record<string, DrawingPageSize> = {...DRAWING_PAGE_PRESETS, ...DRAWING_STOCK_PRESETS};
 
-function PageProperties() {
+function PageProperties({settings}: { settings: CadSettings | null }) {
   const editor = useEditor(), {label} = useDrawingText(), {label: cad} = useCadText();
   const page = useValue('Pick page settings', () => editor.getCurrentPage(), [editor]);
   const readonly = useValue('Pick page access', () => editor.getInstanceState().isReadonly, [editor]);
   const size = readDrawingPageSize(editor);
+  const unit = settings?.unit ?? 'mm';
   const preset = size && Object.keys(presets).find(key => {
     const {widthMm:w,heightMm:h} = presets[key];
     return (w === size.widthMm && h === size.heightMm) || (h === size.widthMm && w === size.heightMm);
@@ -80,6 +81,13 @@ function PageProperties() {
   const save = (next: DrawingPageSize | null) => {
     if (editor.getCurrentPageId() !== page.id || editor.getSelectedShapeIds().length) return false;
     const ok = saveDrawingPage(editor, editor.getCurrentPage().name, next); setFailed(!ok); return ok;
+  };
+  const saveSettings = (patch: Partial<CadSettings>) => {
+    const latest = readCadSettings(editor);
+    if (!latest || editor.getCurrentPageId() !== page.id || editor.getSelectedShapeIds().length || latest.unit !== unit) return false;
+    const ok = writeCadSettings(editor, { ...latest, ...patch });
+    setFailed(!ok);
+    return ok;
   };
   return <div role="group" className="drawing-pick-bar" aria-label={label('pageSetup')} data-testid="drawing-pick-page">
     <label className="drawing-pick-preset"><DrawingIcon name="page-setup" />
@@ -97,14 +105,32 @@ function PageProperties() {
       </select>
     </label>
     {size && <><div className="drawing-pick-pair">
-      {(['widthMm','heightMm'] as const).map((axis, i) => <PickValue key={axis+size[axis]} symbol={i ? 'H' : 'W'} name={label(i ? 'pageHeight' : 'pageWidth')+' (mm)'}
-        value={size[axis]} precision={6} step={1} invalid={cad('invalidNumber')} disabled={readonly}
-        onCommit={next => next >= 1 && next <= 100000 && save({...size,[axis]:next})}/>)}
+      {(['widthMm','heightMm'] as const).map((axis, i) => <PickValue key={axis+size[axis]+unit} symbol={i ? 'H' : 'W'} name={label(i ? 'pageHeight' : 'pageWidth')+' ('+unit+')'}
+        value={convertCadUnit(size[axis], 'mm', unit)} precision={6} step={settings?.nudge ?? 1} invalid={cad('invalidNumber')} disabled={readonly}
+        onCommit={next => {
+          const mm = convertCadUnit(next, unit, 'mm');
+          return mm >= 1 && mm <= 100000 && save({...size,[axis]:mm});
+        }}/>)}
     </div>
     <button type="button" className="drawing-pick-button" aria-label={label('pageSwap')} title={label('pageSwap')}
       disabled={readonly || size.widthMm === size.heightMm} onClick={() => save({widthMm:size.heightMm,heightMm:size.widthMm})}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M3 3h9v5M3 3v14h5M8 12h13v9H8zM17 3l3 3-3 3m3-3h-6"/></svg>
-    </button><span className="drawing-unit">mm</span></>}
+    </button>{!settings && <span className="drawing-unit">mm</span>}</>}
+    {settings && <>
+      <label className="drawing-pick-preset">
+        <select aria-label={cad('unit')} title={cad('unit')} value={unit} disabled={readonly} onChange={event => {
+          const next = event.currentTarget.value as CadUnit;
+          saveSettings({ unit: next, nudge: convertCadUnit(settings.nudge, unit, next) });
+        }}>
+          {(['mm', 'cm', 'm', 'in'] as const).map(value => <option key={value}>{value}</option>)}
+        </select>
+      </label>
+      <div className="drawing-pick-part">
+        <PickValue key={unit+settings.nudge} symbol="↔" name={cad('nudge')+' ('+unit+')'} value={settings.nudge}
+          precision="exact" step={settings.nudge}
+          disabled={readonly} invalid={cad('invalidNumber')} onCommit={nudge => nudge > 0 && nudge <= maxCadNudge(unit) && saveSettings({ nudge })}/>
+      </div>
+    </>}
     {failed && <span role="alert">{label('changedFailed')}</span>}
   </div>;
 }
@@ -158,7 +184,7 @@ export function DrawingPickProperties({settings, anchor, onAnchor, proportional,
       resize:batch || !!(shape && util?.canResize(shape)), rotate:batch || !!(shape && (shape.type === 'cad-arc' || !util?.hideRotateHandle(shape))),
       fixed:!!(shape && !batch && util?.isAspectRatioLocked(shape))};
   }, [editor, settings, anchor]);
-  if (!state.ids) return <PageProperties key={state.page}/>;
+  if (!state.ids) return <PageProperties key={state.page} settings={settings}/>;
   const unit = settings?.unit ?? 'px';
   const version = JSON.stringify([state.page,state.ids,anchor,settings?.unit,settings?.scale,settings?.precision,settings?.originX,settings?.originY]);
   const field = (kind: Field) => {

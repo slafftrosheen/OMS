@@ -2,6 +2,9 @@ import {useSyncExternalStore} from 'react';
 import {get} from 'svelte/store';
 import {locale} from 'svelte-i18n';
 const en={
+  joinNodes:'Join two nodes', breakNodes:'Break at selected nodes',
+  joinHint:'Join two open ends at their midpoint. To join separate objects, combine them first.',
+  breakHint:'Split the curve at each selected interior node or open a closed contour at the selected node.',
   length:'Length', selectedSegmentLength:'Length of the selected segments', segmentLengthUnavailable:'The selected segment length could not be calculated.',
   segments:'Segments', subdivide:'Subdivide selected segments', makeStraight:'Convert selected segments to lines', makeCurved:'Convert selected lines to Bézier curves',
   segmentSelectionHint:'Select one node for its outgoing segment, or select both ends of each segment.',
@@ -17,6 +20,9 @@ const en={
 };
 type Key=keyof typeof en;
 const ru:Record<Key,string>={
+  joinNodes:'Соединить два узла', breakNodes:'Разорвать кривую в выбранных узлах',
+  joinHint:'Совместить два конца в их средней точке. Сначала объедините объекты, если концы принадлежат разным объектам.',
+  breakHint:'Разделить кривую в выбранных внутренних узлах или разомкнуть замкнутый контур в выбранном узле.',
   length:'Длина', selectedSegmentLength:'Длина выбранных сегментов', segmentLengthUnavailable:'Не удалось рассчитать длину выбранных сегментов.',
   segments:'Сегменты', subdivide:'Подразделить выбранные сегменты', makeStraight:'Преобразовать выбранные сегменты в прямые', makeCurved:'Преобразовать выбранные прямые в кривые Безье',
   segmentSelectionHint:'Выберите один узел для следующего сегмента или оба конца каждого нужного сегмента.',
@@ -31,6 +37,9 @@ const ru:Record<Key,string>={
   protected:'Узлы заблокированы или доступны только для чтения.',unchanged:'Узлы уже находятся в этом положении.',before:'Исходное',after:'Результат',node:'Контур : узел'
 };
 const lv:Record<Key,string>={
+  joinNodes:'Savienot divus mezglus', breakNodes:'Pārraut līkni atlasītajos mezglos',
+  joinHint:'Savienot divus galamezglus to viduspunktā. Ja tie pieder dažādiem objektiem, vispirms apvienojiet objektus.',
+  breakHint:'Sadalīt līkni atlasītajos iekšējos mezglos vai atvērt slēgtu kontūru atlasītajā mezglā.',
   length:'Garums', selectedSegmentLength:'Atlasīto posmu garums', segmentLengthUnavailable:'Neizdevās aprēķināt atlasīto posmu garumu.',
   segments:'Posmi', subdivide:'Sadalīt atlasītos posmus', makeStraight:'Pārveidot atlasītos posmus par taisnēm', makeCurved:'Pārveidot atlasītos taisnos posmus par Bezjē līknēm',
   segmentSelectionHint:'Atlasiet vienu mezglu nākamajam posmam vai atlasiet abus katra vajadzīgā posma galus.',

@@ -3,7 +3,7 @@ import { CadBezierShapeUtil } from '../../src/lib/components/canvas/shapes/CadBe
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { Box, Polygon2d, Vec, Mat, Editor, createTLStore, defaultShapeUtils, PageRecordType, getIndices } from '@tldraw/tldraw';
-import { DEFAULT_CAD_SETTINGS as defaults, validateCadSettings, readCadSettings, writeCadSettings, canvasLengthToUnit, unitLengthToCanvas, cadPointToCanvas, canvasPointToCad } from '../../src/lib/components/canvas/cad-settings';
+import { DEFAULT_CAD_SETTINGS as defaults, cadNudgeDistance, canvasNudgeDistance, convertCadUnit, validateCadSettings, readCadSettings, writeCadSettings, canvasLengthToUnit, unitLengthToCanvas, cadPointToCanvas, canvasPointToCad } from '../../src/lib/components/canvas/cad-settings';
 import { buildCadDxf, serializeCadDxf, CadDxfError } from '../../src/lib/components/canvas/cad-dxf';
 import { createCadGeometry, getCadSelection, transformCadSelection, getCadPathPoints, updateCadPathPoints, calibrateCadSelection, setCadOriginToSelection, nudgeCadSelection, createCadDimension, detachCadDimension, relinkCadDimension, convertSelectionToCadPath, getCadArc, updateCadArc } from '../../src/lib/components/canvas/cad-geometry';
 import { CadPathShapeUtil, CadEllipseShapeUtil, CadArcShapeUtil, CadDimensionShapeUtil } from '../../src/lib/components/canvas/shapes/CadShapes';
@@ -191,6 +191,29 @@ describe('CAD physical coordinates and saved settings', () => {
     f.editor.bailToMark(f.marks[0].id); assert.equal(readCadSettings(f.editor), null);
     for (const patch of [{ scale: 0 }, { scale: Infinity }, { unit: 'px' }, { precision: 1.5 }, { nudge: 0 }, { originX: NaN }]) assert.equal(validateCadSettings({ ...defaults, ...patch }), null);
     f.state.isReadonly = true; assert.equal(writeCadSettings(f.editor, defaults), false);
+  });
+  it('preserves legacy keyboard steps and the physical distance of custom nudges across units', () => {
+    const { superNudge, microNudge, ...legacy } = defaults;
+    const keys = { shiftKey: false, ctrlKey: false, metaKey: false };
+    assert.deepEqual(validateCadSettings(legacy), defaults);
+    near(cadNudgeDistance(defaults, { ...keys, ctrlKey: true }), defaults.nudge / microNudge);
+    near(cadNudgeDistance(defaults, { ...keys, shiftKey: true }), defaults.nudge * superNudge);
+    const f = fixture(), settings = { ...defaults, nudge: 2.54, superNudge: 4, microNudge: 5 };
+    assert.ok(writeCadSettings(f.editor, settings));
+    assert.deepEqual(readCadSettings(f.editor), settings);
+    for (const modifier of [{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      const input = { ...keys, ...modifier };
+      const units = { ...settings, unit: 'in' as const, nudge: convertCadUnit(settings.nudge, 'mm', 'in') };
+      near(canvasNudgeDistance(units, input), canvasNudgeDistance(settings, input));
+    }
+    near(cadNudgeDistance(settings, { ...keys, shiftKey: true, ctrlKey: true }), 10.16);
+    near(cadNudgeDistance(settings, { ...keys, metaKey: true }), .508);
+    near(canvasNudgeDistance(null, { ...keys, shiftKey: true }), 10);
+    assert.ok(validateCadSettings({ ...settings, nudge: convertCadUnit(10000, 'm', 'mm') }));
+    for (const factor of [0, .5, -1, NaN, null, '10', Infinity, 1001]) {
+      assert.equal(validateCadSettings({ ...settings, microNudge: factor }), null);
+      assert.equal(validateCadSettings({ ...settings, superNudge: factor }), null);
+    }
   });
   it('calibrates a known span and changes origin without moving the drawing', () => {
     const f = fixture(); createCadGeometry(f.editor, { kind: 'rectangle', x: 10, y: 20, width: 100, height: 50 }, defaults);

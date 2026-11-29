@@ -13,7 +13,10 @@ export function CadConstructionOverlay() {
     : pointer ? [...points, pointer] : points;
   return <svg data-testid={state.draft.kind === 'knife' ? 'drawing-knife-blade' : undefined} aria-hidden="true" width={1} height={1} style={{ position: 'absolute', overflow: 'visible', pointerEvents: 'none', zIndex: 1000001 }}>
     <polyline points={guides.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="var(--color-selected, #4169e1)" strokeWidth={scale} strokeDasharray={`${4 * scale} ${4 * scale}`} />
-    {points.map((p, i) => <g key={i}><circle cx={p.x} cy={p.y} r={4 * scale} fill="var(--rf-cv-sheet, white)" stroke="var(--color-selected, #4169e1)" strokeWidth={1.5 * scale}/><text x={p.x + 8 * scale} y={p.y - 8 * scale} fontSize={12 * scale} fill="var(--color-selected, #4169e1)" className="rf-cv-label">{i + 1}</text></g>)}
+    {state.draft.kind === 'bspline'
+      ? <path data-testid="cad-bspline-controls" d={points.map(p => `M${p.x} ${p.y}h0`).join(' ')}
+          fill="none" stroke="var(--color-selected, #4169e1)" strokeLinecap="round" strokeWidth={5 * scale}/>
+      : points.map((p, i) => <g key={i}><circle cx={p.x} cy={p.y} r={4 * scale} fill="var(--rf-cv-sheet, white)" stroke="var(--color-selected, #4169e1)" strokeWidth={1.5 * scale}/><text x={p.x + 8 * scale} y={p.y - 8 * scale} fontSize={12 * scale} fill="var(--color-selected, #4169e1)" className="rf-cv-label">{i + 1}</text></g>)}
     {pointer && points.length === 2 && !valid && <path d={`M${pointer.x - 5 * scale},${pointer.y - 5 * scale}l${10 * scale},${10 * scale}m0,${-10 * scale}l${-10 * scale},${10 * scale}`} stroke="var(--rf-cv-snap, #dc2626)" strokeWidth={2 * scale} />}
   </svg>;
 }

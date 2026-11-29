@@ -1,12 +1,12 @@
 import {describe,it} from 'vitest';
 import assert from 'node:assert/strict';
 import {fixture} from '../helpers/cad-editor';
-import {threePointGeometry,cadConstruction} from '../../src/lib/components/canvas/cad-construction';
-import {CadArcThreePointTool,CadCircleThreePointTool} from '../../src/lib/components/canvas/CadThreePointTool';
+import {threePointGeometry,threePointCurveGeometry,cadConstruction} from '../../src/lib/components/canvas/cad-construction';
+import {CadArcThreePointTool,CadCircleThreePointTool,CadCurveThreePointTool} from '../../src/lib/components/canvas/CadThreePointTool';
 import {CadCircleTool} from '../../src/lib/components/canvas/CadTwoPointTool';
 import {CadArcShapeUtil} from '../../src/lib/components/canvas/shapes/CadShapes';
 import {cubicLength,measureCadSelection} from '../../src/lib/components/canvas/cad-measurements';
-import {nodeAt} from '../../src/lib/components/canvas/cad-curves';
+import {contourSegments,cubicAt,nodeAt} from '../../src/lib/components/canvas/cad-curves';
 import {transformDrawingSelection} from '../../src/lib/components/canvas/drawing-commands';
 import {transformCadSelection} from '../../src/lib/components/canvas/cad-geometry';
 import {buildCadDxf} from '../../src/lib/components/canvas/cad-dxf';
@@ -17,6 +17,52 @@ const close=(a:number,b:number,tolerance=1e-8)=>assert.ok(Math.abs(a-b)<=toleran
 const polar=(a:number)=>({x:100+50*Math.cos(a*Math.PI/180),y:200-50*Math.sin(a*Math.PI/180)});
 
 describe('three-point CAD construction',()=>{
+ it('keeps both ends and interpolates an off-centre third pick on an oblique editable cubic', () => {
+  const a = { x: 120, y: 30 }, b = { x: 60, y: 110 }, through = { x: 120, y: 100 };
+  const segment = [...contourSegments(threePointCurveGeometry(a, b, through, 'free')!.props.contours[0])][0];
+  const first = Math.hypot(through.x - a.x, through.y - a.y), second = Math.hypot(through.x - b.x, through.y - b.y);
+  const hit = cubicAt(segment, first / (first + second));
+  close(hit.x, through.x); close(hit.y, through.y);
+  assert.deepEqual(cubicAt(segment, 0), a); assert.deepEqual(cubicAt(segment, 1), b);
+  const symmetric = [...contourSegments(threePointCurveGeometry(a, b, through, 'symmetric')!.props.contours[0])][0];
+  const apex = cubicAt(symmetric, .5);
+  close((apex.x - 90) * (b.x - a.x) + (apex.y - 70) * (b.y - a.y), 0);
+  close((apex.x - through.x) * (b.y - a.y) - (apex.y - through.y) * (b.x - a.x), 0);
+  assert.equal(threePointCurveGeometry(a, a, through, 'free'), null);
+  assert.equal(threePointCurveGeometry(a, b, a, 'free'), null);
+ });
+ it('preserves circular direction and the third pick for minor, major and reversed sweeps', () => {
+  for (const [start, through, end] of [[0, 30, 80], [80, 30, 0], [15, 200, 340], [340, 200, 15]]) {
+   const a = polar(start), b = polar(end), c = polar(through);
+   const contour = threePointCurveGeometry(a, b, c, 'circular')!.props.contours[0];
+   assert.equal(contour.closed, false);
+   close(contour.nodes[0].x, a.x); close(contour.nodes[0].y, a.y);
+   close(contour.nodes.at(-1)!.x, b.x); close(contour.nodes.at(-1)!.y, b.y);
+   assert.ok(contour.nodes.some(p => p.x === c.x && p.y === c.y));
+   for (const segment of contourSegments(contour)) for (const t of [.2,.5,.8]) {
+    const p = cubicAt(segment, t);
+    close(Math.hypot(p.x - 100, p.y - 200), 50, .0003);
+   }
+  }
+ });
+ it('retains the circular baseline modifier, cancels stale previews and finishes a three-click curve', () => {
+  const f = fixture(), tool = new CadCurveThreePointTool(f.editor, undefined as any);
+  const click = (x: number, y: number) => {
+   f.editor.inputs.currentPagePoint = { x, y }; tool.onPointerDown({ button: 0, pointerId: 1 } as any);
+  };
+  tool.onEnter(); click(0, 0);
+  f.editor.inputs.ctrlKey = true;
+  f.editor.inputs.currentPagePoint = { x: 100, y: 0 };
+  tool.onPointerUp({ pointerId: 1 } as any);
+  f.editor.inputs.ctrlKey = false;
+  f.editor.inputs.currentPagePoint = { x: 20, y: -40 }; tool.onPointerMove();
+  assert.ok([...f.shapes.values()][0].props.contours[0].nodes.length > 2);
+  tool.onKeyDown({ key: 'Escape' } as any); assert.equal(f.shapes.size, 0);
+  tool.onEnter(); click(0, 0); click(100, 0); click(20, -40);
+  const shape = [...f.shapes.values()][0];
+  assert.equal(shape.type, 'cad-bezier'); assert.equal(shape.props.contours[0].nodes.length, 2);
+  assert.deepEqual(f.editor.getSelectedShapeIds(), [shape.id]); assert.equal(f.state.tool, 'select');
+ });
  it('retains minor and major arc loci for either click direction, including a zero-degree crossing',()=>{
   for(const [a,b,c,sweep] of [[0,45,90,90],[90,45,0,90],[10,180,350,340],[350,180,10,340],[350,0,10,20]]){
    const geometry=threePointGeometry('arc',polar(a),polar(b),polar(c))!;

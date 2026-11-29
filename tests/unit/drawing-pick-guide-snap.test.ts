@@ -83,7 +83,17 @@ async function harness(run: (h: any) => Promise<void>) {
   const ready = (...ids: string[]) => { editor.select(...ids as any); editor.mark('pick-guide-ready'); };
   const down = async (page: { x: number; y: number }, extra = {}) => { await pointer('pointer_down', page, { target: 'selection', handle: 'background', ...extra }); await tick(150); };
   const move = async (page: { x: number; y: number }, extra = {}) => {
-    await pointer('pointer_move', page, extra); await tick(150); await pointer('pointer_move', page, extra);
+    await pointer('pointer_move', page, extra);
+    // tldraw flushes pointer moves on a tick and samples their velocity on
+    // the following frame. Wait for the native drag to settle even at low FPS.
+    const frame = () => new Promise<void>(resolve => editor.once('tick', () => resolve()));
+    await frame();
+    for (let i = 0; i < 32; i++) {
+      await frame();
+      if (editor.inputs.pointerVelocity.len() === 0) break;
+    }
+    assert.equal(editor.inputs.pointerVelocity.len(), 0, 'native pointer did not settle');
+    await pointer('pointer_move', page, extra);
   };
   const up = (page: { x: number; y: number }, extra = {}) => pointer('pointer_up', page, extra);
   const snapshot = () => structuredClone(editor.store.getStoreSnapshot('document'));

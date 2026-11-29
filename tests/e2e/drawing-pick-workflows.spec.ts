@@ -22,6 +22,41 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} Pick bar preserves physical stock and applies custom keyboard nudge distances`, async ({ page }) => {
+    await load(page, mode);
+    const bar = page.getByTestId('drawing-pick-page');
+    await bar.getByRole('combobox', { name: 'Size preset' }).selectOption('A4');
+    await bar.getByRole('combobox', { name: 'Drawing unit' }).selectOption('cm');
+    await expect(bar.getByRole('spinbutton', { name: 'Page width (cm)' })).toHaveValue('21');
+    const height = bar.getByRole('spinbutton', { name: 'Page height (cm)' });
+    await height.fill('30.5');
+    await height.press('Enter');
+    await expect.poll(async () => (await scene(page)).page.meta.omsPageSize).toEqual({ widthMm: 210, heightMm: 305 });
+    const step = bar.getByRole('spinbutton', { name: 'Nudge distance (cm)' });
+    await expect(step).toHaveValue('0.1');
+    await step.fill('0.254');
+    await step.press('Enter');
+    await page.getByTestId('drawing-cad-toggle').click();
+    const panel = page.getByTestId('drawing-cad-panel');
+    await panel.getByTestId('drawing-cad-task').selectOption('document');
+    await panel.getByRole('spinbutton', { name: 'Super nudge (×)' }).fill('4');
+    await panel.getByRole('spinbutton', { name: 'Micro nudge (÷)' }).fill('5');
+    await panel.getByTestId('drawing-cad-apply').click();
+    await expect.poll(async () => (await scene(page)).page.meta.omsCad.microNudge).toBe(5);
+    await page.getByTestId('drawing-cad-toggle').click();
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    await pick(page);
+    const originalX = (await artwork(page))[0].x;
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect.poll(async () => (await artwork(page))[0].x).toBeCloseTo(originalX + 38.4, 5);
+    await page.keyboard.press('Control+ArrowLeft');
+    await expect.poll(async () => (await artwork(page))[0].x).toBeCloseTo(originalX + 38.4 - 1.92, 5);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await expect(bar.getByRole('combobox', { name: 'Drawing unit' })).toBeDisabled();
+    await expect(bar.getByRole('spinbutton', { name: 'Nudge distance (cm)' })).toBeDisabled();
+  });
+
   test(`${mode} right-click during a Pick drag leaves one snapped copy and supports Undo`, async ({ page }) => {
     await load(page, mode);
     await page.evaluate(() => { const fixture = (window as any).__drawingFixture; fixture.emptyArea(); fixture.pickMoveSample(); });

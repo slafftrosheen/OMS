@@ -18,7 +18,7 @@ import {useAppearanceText} from './appearance-copy';
 import {DrawingFindReplacePanel} from './DrawingFindReplacePanel';
 import {useFindReplaceText} from './find-replace-copy';
 import {DrawingSelectSamePanel} from './SelectSamePanel';
-import { canSelectPageCurves, selectPageCurves } from './drawing-contour-selection';
+import { canSelectPageArtwork, selectPageArtwork } from './drawing-contour-selection';
 import {useSelectSameText} from './select-same-copy';
 import {useParametricShapeText} from './parametric-shape-copy';
 import {useRectangleShapeText} from './rectangle-shape-copy';
@@ -71,7 +71,7 @@ import {DrawingFontPicker, NextDrawingFontPicker} from './DrawingFonts';
 import {applySelectedDrawingFont, clearSelectedDrawingFontOverrides, drawingFontValue, setNextDrawingFont} from './drawing-fonts';
 import {ProductionSaveButton} from './ProductionSaveButton';
 import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
   ArrowShapeArrowheadEndStyle, ArrowShapeArrowheadStartStyle, DefaultDashStyle,
   DefaultFillStyle, DefaultFontStyle, DefaultHorizontalAlignStyle, DefaultSizeStyle, DefaultTextAlignStyle,
@@ -102,7 +102,7 @@ import { CadPanel } from './CadPanel';
 import { cadCompoundFeedback, useCadAdvancedText } from './cad-advanced-copy';
 import type { CadFocusRequest } from './CadAdvancedPanel';
 import { useCadText, type CadLabel } from './cad-copy';
-import { canvasLengthToUnit, canvasPointToCad, readCadSettings, unitLengthToCanvas, type CadSettings } from './cad-settings';
+import { canvasLengthToUnit, canvasPointToCad, readCadSettings, cadNudgeDistance, canvasNudgeDistance, type CadSettings } from './cad-settings';
 import { getCadSelection, nudgeCadSelection, transformCadSelection, type CadAnchor } from './cad-geometry';
 import { useVectorText } from './cad-vector-copy';
 import { DrawingIcon } from './drawing-icons';
@@ -148,7 +148,6 @@ const selectionShortcuts: ReadonlySet<DrawingCommandId> = new Set([
 const arrowDelta = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
 } as const;
-const nudgeMultiplier = (event: KeyboardEvent) => event.shiftKey ? 10 : event.ctrlKey || event.metaKey ? 0.1 : 1;
 
 type Slot = 'commands' | 'standard' | 'properties' | 'tools' | 'docker' | 'dockerTabs' | 'palette' | 'status' | 'navigator' | 'rulerX' | 'rulerY' | 'rulerOrigin';
 type Panel = DrawingDocker | null;
@@ -275,7 +274,7 @@ export function DrawingWorkspace({ children, order, hidden, onImport, accountId 
   const { label } = useDrawingText();
   return <Context.Provider value={{ hosts, panel, setPanel, root, order, onImport, fullscreen: nativeFullscreen || expanded, toggleFullscreen, rulers, setRulers, wireframe, setWireframe }}>
     <div ref={root} className={`drawing-workspace ${hidden ? 'drawing-workspace--hidden' : ''} ${panel ? 'has-docker' : ''} ${compact ? 'is-compact' : ''} ${rulers ? '' : 'no-rulers'}`}
-      data-testid="drawing-workspace" data-drawing-wireframe={(!hidden && wireframe) || undefined} data-fullscreen={nativeFullscreen || expanded} data-expanded={expanded || undefined} data-mode={order ? 'order' : 'idea'} aria-label={label('workspace')}>
+      data-testid="drawing-workspace" data-drawing-wireframe={(!hidden && wireframe) || undefined} data-fullscreen={nativeFullscreen || expanded} data-expanded={expanded || undefined} data-mode={order ? 'order' : 'idea'} role="region" aria-label={`OMSDraw · ${label('workspace')}`}>
       {!hidden && <><div className="drawing-commands" ref={refs.commands} />
         <div className="drawing-standard" role="toolbar" aria-label={label('standardToolbar')} ref={refs.standard} />
         <div className="drawing-properties" ref={refs.properties} />
@@ -629,7 +628,9 @@ export function DrawingChrome() {
     context?.panel === 'properties' && editor.isIn('select.idle') && editor.getSelectedShapeIds().length
       ? readPropertyPaintSelection(editor) : null, [editor, context?.panel]);
   const selectionSummary = useMemo(() => summarizeDrawingSelection(state.selectedShapes, getDefaultColorTheme({ isDarkMode: false }) as any), [state.selectedShapes]);
-  const [notice, setNotice] = useState('');
+  const [notification, setNotice] = useState<string | { text: string; selection: readonly TLShapeId[] }>('');
+  const notice = typeof notification === 'string' ? notification
+    : notification.selection === editor.getSelectedShapeIds() ? notification.text : '';
   const guides = useValue('Guidelines toolbar state', () => ({ ...readDrawingGuides(editor), valid: drawingGuidesAreValid(editor) }), [editor]);
   const guideRelation = useValue('Guideline construction direction', () => twoPointGuideDraft(editor).get()?.reference?.relation, [editor]);
   const guideNotice = useValue('Guideline editing message', () => drawingGuideNotice(editor).get(), [editor]);
@@ -899,15 +900,15 @@ export function DrawingChrome() {
       }}
       onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault(); event.stopPropagation(); setOpenMenu(name);
+          event.preventDefault(); event.stopPropagation();
           const trigger = event.currentTarget;
-          const menu = trigger.parentElement;
-          const last = event.key === 'ArrowUp';
-          requestAnimationFrame(() => {
-            const choices = Array.from(menu?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),details > summary') ?? [])
-              .filter(choice => choice !== trigger && choice.getClientRects().length > 0);
-            choices[last ? choices.length - 1 : 0]?.focus();
-          });
+          // Focus must be inside the menu before the next key. Deferring it to
+          // the next paint loses typed prefixes and can steal focus back later.
+          flushSync(() => setOpenMenu(name));
+          const level = trigger.parentElement?.querySelector(':scope > .drawing-menu-popover');
+          const choices = Array.from(level?.querySelectorAll<HTMLElement>('button:not(:disabled), summary') ?? [])
+            .filter(choice => choice.closest('.drawing-submenu-popover, .drawing-menu-popover') === level && choice.getClientRects().length);
+          choices[event.key === 'ArrowUp' ? choices.length - 1 : 0]?.focus();
         }
       }}>{text}</summary>;
   }
@@ -1027,7 +1028,7 @@ export function DrawingChrome() {
           else if (!editor.getInstanceState().isReadonly && (arrow || removeNodes && !event.repeat)) {
             const nodes = getSelectedCadNodes(editor);
             if (nodes.length) {
-              const step = (cad ? unitLengthToCanvas(cad.nudge, cad) : 1) * nudgeMultiplier(event);
+              const step = canvasNudgeDistance(cad, event);
               const applied = arrow ? nudgeCadCurveNodes(editor, arrow[0] * step, -arrow[1] * step) : deleteCadCurveNodes(editor, nodes);
               setNotice(applied ? '' : label('changedFailed'));
             }
@@ -1050,7 +1051,7 @@ export function DrawingChrome() {
         return;
       }
       if (cad && pickIdle && editor.getSelectedShapeIds().length && arrow && !event.altKey) {
-        const amount = cad.nudge * nudgeMultiplier(event);
+        const amount = cadNudgeDistance(cad, event);
         event.preventDefault(); event.stopPropagation();
         if (!nudgeCadSelection(editor, arrow[0] * amount, arrow[1] * amount, cad)) setNotice(cadLabel('failed'));
         return;
@@ -1319,13 +1320,23 @@ export function DrawingChrome() {
       case 'copy': return make(!!nativeActions.copy && controls.selected > 0, () => { nativeActions.copy?.onSelect('menu'); });
       case 'paste': return make(!!nativeActions.paste, () => { nativeActions.paste?.onSelect('menu'); });
       case 'repeat': return make(true, openRepeat);
-      case 'selectOpenCurves':
-      case 'selectClosedCurves': return make(controls.hasShapes && canSelectPageCurves(editor), () => {
-        const kind = id === 'selectOpenCurves' ? 'open' : 'closed';
-        const count = selectPageCurves(editor, kind);
+      case 'selectNodes': return make(controls.canEditSelection && state.single?.type === 'cad-bezier' && canSelectPageArtwork(editor), () => {
+        if (!canSelectPageArtwork(editor) || !selectAllCadNodes(editor)) return false;
+        focusCad('nodes');
+        editor.focus();
+        return true;
+      });
+      case 'selectText': case 'selectBitmaps': case 'selectGroups':
+      case 'selectOpenCurves': case 'selectClosedCurves': return make(controls.hasShapes && canSelectPageArtwork(editor), () => {
+        const kinds = { selectText: 'text', selectBitmaps: 'image', selectGroups: 'group', selectOpenCurves: 'open', selectClosedCurves: 'closed' } as const;
+        const kind = kinds[id];
+        const count = selectPageArtwork(editor, kind);
         if (count === null) { setNotice(selectSameLabel('pickRequired')); return false; }
         if (!count) { setNotice(selectSameLabel('noMatches')); return false; }
-        setNotice(selectSameLabel(kind === 'open' ? 'openMatches' : 'closedMatches').replace('{count}', String(count)));
+        setCadNodeEditing(editor, false);
+        setDrawingSkewMode(editor, false);
+        setNotice({ text: selectSameLabel(kind === 'open' ? 'openMatches' : kind === 'closed' ? 'closedMatches' : 'selected').replace('{count}', String(count)),
+          selection: editor.getSelectedShapeIds() });
         editor.focus();
         return true;
       });
@@ -1438,6 +1449,7 @@ export function DrawingChrome() {
       case 'radial': return make(true, () => openArrange('radial'));
       case 'repeatPath': return make(true, () => openArrange('pathRepeat'));
       case 'lettering': return cad('lettering');
+      case 'fitTextPath': return cad('fitTextPath');
       case 'trace': return cad('trace');
       case 'textDocker': return make(true, () => setPanel('text'));
       case 'fonts': return make(true, focusFonts);
@@ -1548,10 +1560,10 @@ export function DrawingChrome() {
     });
     if (created) flash(words.ui.pageFrame); else setNotice(label('changedFailed'));
   }
-  const quickItems = quick ? buildQuickAccessItems(commandState, toolGroups.flatMap(group => group.tools).map(tool => ({
-    id: tool, label: toolLabel(tool), icon: tool, active: toolActive(tool),
+  const quickItems = quick ? buildQuickAccessItems(commandState, toolCategories.flatMap(section => section.groups.flatMap(group => group.tools.map(tool => ({
+    id: tool, label: toolLabel(tool), icon: tool, active: toolActive(tool), section: section.id, family: group.id,
     enabled: toolEnabled(tool), run: () => chooseTool(tool),
-  })), words) : [];
+  })))), words) : [];
   const shapeName = (type: string | null) => type ? words.shapes[type] ?? words.shapes.curve : words.shapes.curve;
   const selectionText = !selectionSummary.count ? words.ui.noSelection
     : selectionSummary.count === 1 ? `${shapeName(selectionSummary.type)}${cadSelection && settings ? ` · ${Number(cadSelection.w?.toFixed(settings.precision) ?? 0)} × ${Number(cadSelection.h?.toFixed(settings.precision) ?? 0)} ${settings.unit}` : ''}`
@@ -1577,7 +1589,7 @@ export function DrawingChrome() {
 
   return <>
     {portal('commands', <>
-      <strong className="drawing-title">OMS<span> DRAW</span></strong>
+      <strong className="drawing-title">OMS<span>Draw</span></strong>
       <DrawingMenuBar label={words.ui.menuBar} resolve={commandState} openMenu={openMenu} onKeyDown={navigateMenus}
         summary={(id: DrawingMenuId, text: string) => menuSummary(id, text)}
         toolSections={toolCategories.map(category => ({

@@ -6,6 +6,10 @@ import { captureCanvasDocument, registerCanvasDraft } from '../../src/lib/compon
 import { captureOrderCanvasSnapshot } from '../../src/lib/components/canvas/capture-order-canvas-snapshot';
 import { CadPolylineTool } from '../../src/lib/components/canvas/CadPolylineTool';
 import { CadBezierTool } from '../../src/lib/components/canvas/CadBezierTool';
+import { CadBSplineTool, openDrawingBSpline } from '../../src/lib/components/canvas/CadBSplineTool';
+import { cubicPoints } from '../../src/lib/components/canvas/cad-curves';
+import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
+import { DEFAULT_CAD_SETTINGS } from '../../src/lib/components/canvas/cad-settings';
 import { CadCircleTool, CadDimensionTool } from '../../src/lib/components/canvas/CadTwoPointTool';
 import { CadArcThreePointTool, CadCircleThreePointTool } from '../../src/lib/components/canvas/CadThreePointTool';
 import { CadAngularDimensionTool } from '../../src/lib/components/canvas/CadAngularDimensionTool';
@@ -33,6 +37,37 @@ function setup(Tool: any) {
 }
 
 describe('CAD drafts at the persistence boundary', () => {
+  it('authors exact clamped B-splines and reduces two or three controls to a line or quadratic', () => {
+    const controls = [{x:0,y:0},{x:6,y:12},{x:12,y:12},{x:18,y:0},{x:24,y:6}];
+    const nodes = openDrawingBSpline(controls)!.nodes;
+    assert.equal(nodes.length, 3); assert.equal(nodes[1].mode, 'smooth');
+    const round = (points: {x:number;y:number}[]) => points.map(({ x,y }) => [Math.round(x*1e8)/1e8,Math.round(y*1e8)/1e8]);
+    assert.deepEqual(round(cubicPoints(nodes[0], nodes[1])), [[0,0],[6,12],[9,12],[12,9]]);
+    assert.deepEqual(round(cubicPoints(nodes[1], nodes[2])), [[12,9],[15,6],[18,0],[24,6]]);
+    assert.equal(openDrawingBSpline(controls.slice(0, 2))!.nodes[0].outX, 0);
+    const quad = openDrawingBSpline(controls.slice(0, 3))!.nodes;
+    assert.deepEqual(round(cubicPoints(quad[0], quad[1])), [[0,0],[4,8],[8,12],[12,12]]);
+    assert.equal(openDrawingBSpline([{ x:NaN,y:1 }, controls[0]]), null);
+  });
+  it('drops hover-only controls from autosave, supports backing up, and exports committed cubic spans', () => {
+    const f = setup(CadBSplineTool);
+    f.click(0, 0); f.move(10, 80); assert.deepEqual(f.saved(), []);
+    f.click(10, 70); f.click(45, 65); f.click(70, 20); f.click(90, -10);
+    const end = (shape: any) => shape.props.contours[0].nodes.at(-1).x;
+    f.move(200, 70); f.move(160, -40);
+    assert.equal(end([...f.shapes.values()][0]), 160); assert.equal(end(f.saved()[0]), 90);
+    f.tool.onKeyDown({ key: 'Backspace' }); assert.equal(end(f.saved()[0]), 70);
+    f.click(100, 20); f.move(240, 0); f.tool.onDoubleClick();
+    assert.equal(end(f.only()), 100);
+    const dxf = buildCadDxf(f.editor, 'selected', DEFAULT_CAD_SETTINGS);
+    assert.equal(dxf.entities, 1); assert.match(dxf.text, /\bSPLINE\b/);
+    for (const change of ['escape', 'readOnly']) {
+      const abandoned = setup(CadBSplineTool); abandoned.click(0, 0); abandoned.click(30, 50);
+      if (change === 'readOnly') { abandoned.state.isReadonly = true; abandoned.tool.onPointerMove(); }
+      else abandoned.tool.onKeyDown({ key: 'Escape' });
+      assert.equal(abandoned.shapes.size, 0);
+    }
+  });
   it('saves only committed polyline vertices without completing or changing the live preview', () => {
     const f = setup(CadPolylineTool); f.click(10, 20); f.click(110, 20); f.move(140, 80);
     const before = JSON.stringify([...f.shapes.values()]), marks = f.marks.length;
