@@ -1,8 +1,9 @@
+import { CDR_SOURCE_MAX_BYTES } from '../../files/cdr-source-limits';
 import { isCdrArchive, isRiffCdr, probeCdrArchive } from './cad-cdr-file';
 
 export const VECTOR_PDF_INPUT_LIMIT = 12 * 1024 * 1024;
 // Stay below the existing adapter-node and reverse proxy limits of 32 MiB.
-export const VECTOR_CONVERSION_LIMIT = 30 * 1024 * 1024;
+export const VECTOR_CONVERSION_LIMIT = CDR_SOURCE_MAX_BYTES;
 const EPS_HEADER_SIZE = 30;
 const FORMAT_PROBE_SIZE = 32;
 

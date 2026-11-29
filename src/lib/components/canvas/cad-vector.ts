@@ -1,3 +1,5 @@
+import { validatedDrawingPageSize } from './drawing-pages';
+import { getPrintInk } from './cad-print-ink';
 import { transformAppearance } from "./cad-appearance";
 import type { Editor } from "@tldraw/tldraw";
 import { getDefaultColorTheme } from "@tldraw/tldraw";
@@ -41,7 +43,7 @@ export function prepareVectorImport(
   name: string,
   sourceIds: string[] = [],
   removeIds: string[] = [],
-  options: { center?: boolean; group?: boolean; compactForSave?: boolean } = {},
+  options: { center?: boolean; group?: boolean; compactForSave?: boolean; useSourceSheet?: boolean } = {},
 ): CadPlan {
   assertCadEditable(editor, sourceIds);
   if (
@@ -54,8 +56,12 @@ export function prepareVectorImport(
     throw new CadOperationError("geometry");
   const mmPerPixel = cadMmPerPixel(settings);
   const scale = widthMm / document.width / mmPerPixel;
-  let { x, y } = point;
-  if (options.center) {
+  const sourceSheet = options.useSourceSheet ? validatedDrawingPageSize({
+    widthMm, heightMm: document.height * (widthMm / document.width),
+  }, settings) : null;
+  if (options.useSourceSheet && !sourceSheet) throw new CadOperationError('cdr-sheet-size');
+  let { x, y } = sourceSheet ? { x: 0, y: 0 } : point;
+  if (options.center && !sourceSheet) {
     const bounds = curveBounds(document.paths.flatMap(path => path.contours));
     x -= (bounds.x + bounds.w / 2) * scale;
     y -= (bounds.y + bounds.h / 2) * scale;
@@ -118,6 +124,7 @@ export function prepareVectorImport(
       removeIds,
       warnings,
       groupResult: options.group,
+      ...(sourceSheet ? { sourceSheet } : {}),
       shapes,
     },
   );
@@ -128,5 +135,9 @@ export function paintMetadata(
   paint: VectorPaint,
 ): import("@tldraw/tldraw").JsonObject {
   if (!validVectorPaint(paint)) throw new CadOperationError("geometry");
-  return JSON.parse(JSON.stringify(paint));
+  const metadata = JSON.parse(JSON.stringify(paint));
+  // Geometry and width edits retain inks. Any replacement appearance drops its superseded plate.
+  if (paint.fillInk && !getPrintInk(paint, 'fill')) delete metadata.fillInk;
+  if (paint.strokeInk && !getPrintInk(paint, 'stroke')) delete metadata.strokeInk;
+  return metadata;
 }

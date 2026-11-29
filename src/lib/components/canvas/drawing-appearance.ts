@@ -97,6 +97,8 @@ function updateFor(shape: TLShape, source: DrawingAppearance, fields: DrawingApp
     if (fields.fill) {
       if (paint.raster || !source.available.fill) throw new Error('incompatible');
       if ((copied.gradient || copied.fill !== 'none') && !geometry.closed) throw new Error('incompatible');
+      if (copied.fillInk) paint.fillInk = structuredClone(copied.fillInk);
+      else delete paint.fillInk;
       paint.fill = copied.fill; paint.fillOpacity = copied.fillOpacity;
       delete paint.gradient;
       if (copied.gradient) {
@@ -109,7 +111,7 @@ function updateFor(shape: TLShape, source: DrawingAppearance, fields: DrawingApp
           [sx, 0, 0, sy, b.x - a.x * sx, b.y - a.y * sy]).gradient;
       }
     }
-    if (fields.outline) for (const key of ['stroke', 'strokeWidth', 'hairline', 'strokeOpacity', 'lineCap', 'lineJoin', 'miterLimit', 'dash', 'dashOffset'] as const)
+    if (fields.outline) for (const key of ['stroke', 'strokeWidth', 'hairline', 'strokeInk', 'strokeOpacity', 'lineCap', 'lineJoin', 'miterLimit', 'dash', 'dashOffset'] as const)
       (paint as any)[key] = structuredClone(copied[key]);
     if (!validVectorPaint(paint)) throw new Error('incompatible');
     update.meta = { ...shape.meta, omsVectorPaint: paintMetadata(paint) };

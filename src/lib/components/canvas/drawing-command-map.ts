@@ -37,6 +37,8 @@ export const drawingCommands = {
   importVector: { icon: 'vector-import' },
   export: { icon: 'export', keys: 'Ctrl+E', readOnly: true },
   exportDxf: { icon: 'dxf', readOnly: true },
+  exportCdr: { icon: 'export', readOnly: true },
+  printSeparations: { icon: 'pdf', readOnly: true },
   publishPdf: { icon: 'pdf', readOnly: true },
   files: { icon: 'files', readOnly: true },
   preflight: { icon: 'preflight', readOnly: true },
@@ -145,6 +147,7 @@ export const drawingCommands = {
   polygonShape: { icon: 'polygon' },
   ellipseSegments: { icon: 'ellipse-segments' },
   paint: { icon: 'paint', keys: 'Shift+F11', readOnly: true },
+  printInks: { icon: 'paint', readOnly: true },
   gradientFill: { icon: 'paint', keys: 'F11', readOnly: true },
   outline: { icon: 'outline', keys: 'F12' },
   outlineColor: { icon: 'outline', keys: 'Shift+F12' },
@@ -186,7 +189,7 @@ export type DrawingSubmenuId = typeof drawingSubmenuIds[number];
 export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId; items: readonly DrawingMenuEntry[] } | { embed: 'toolDirectory' };
 
 export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly DrawingMenuEntry[] }> = [
-  { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'publishPdf', '-', 'files', 'preflight'] },
+  { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'exportCdr', 'publishPdf', 'printSeparations', '-', 'files', 'preflight'] },
   { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectText', 'selectBitmaps', 'selectGroups', 'selectNodes', '-', 'selectNext', 'selectPrevious', '-', 'selectOpenCurves', 'selectClosedCurves', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
   { id: 'view', items: ['wireframe', '-', { sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
   { id: 'layout', items: ['pageSetup', 'document', { sub: 'pages', items: ['insertPageBefore', 'insertPageAfter', 'renamePage', '-', 'movePageEarlier', 'movePageLater', '-', 'previousPage', 'nextPage'] }, '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
@@ -199,7 +202,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
     'artworkClip', '-', 'convert', 'outlineObject', '-',
     { sub: 'nodeTools', items: ['nodes', 'nodeArrange', 'nodeReduce'] },
     { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'ellipseSegments'] },
-    '-', { sub: 'appearance', items: ['paint', 'gradientFill', '-', 'outline', 'outlineColor', 'copyProperties'] },
+    '-', { sub: 'appearance', items: ['paint', 'gradientFill', 'printInks', '-', 'outline', 'outlineColor', 'copyProperties'] },
   ] },
   { id: 'effects', items: ['contour', 'midline', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
   { id: 'bitmaps', items: ['trace'] },

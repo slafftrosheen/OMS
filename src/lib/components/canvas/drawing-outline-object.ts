@@ -177,7 +177,7 @@ export function prepareOutlineToObject(editor: Editor, settings: CadSettings, op
     const local=mapContours(shapeCadContours(editor,shape,options.toleranceMm/factor/16),p=>editor.getPointInShapeSpace(shape,p));
     const contours=expandOutlineContours(local,paint,factor,options.toleranceMm);
     return {sourceId:shape.id,contours,previewContours:mapContours(contours,p=>editor.getShapePageTransform(shape).applyToPoint(p)),
-      paint:{...VECTOR_DEFAULT_PAINT,fill:paint.stroke,fillOpacity:paint.strokeOpacity,stroke:'none',strokeWidth:0,dash:[]},
+      paint:{...VECTOR_DEFAULT_PAINT,fill:paint.stroke,...(paint.strokeInk ? {fillInk:paint.strokeInk} : {}),fillOpacity:paint.strokeOpacity,stroke:'none',strokeWidth:0,dash:[]},
       retainSource:options.keepOriginal||paint.fill!=='none'||!!paint.gradient||!!paint.raster||!!shape.meta.omsMaterialTexture,
       previewOpacity:effectiveOpacity(editor,shape.id)};
   });

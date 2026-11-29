@@ -1,3 +1,6 @@
+import { isCdrArchive, isRiffCdr } from '$lib/components/canvas/cad-cdr-file';
+import { CDR_SOURCE_MAX_BYTES, CDR_SOURCE_MIME } from '$lib/files/cdr-source-limits';
+import { orderFileLimit } from '$lib/order/file-limits';
 import { error as kitError, isHttpError } from '@sveltejs/kit';
 import { createHash, randomUUID } from 'node:crypto';
 import { readCanvasDxfRelease } from '$lib/order/canvas-dxf-release';
@@ -5,10 +8,10 @@ import { PRODUCTION_FILE_POCKETS, type ProductionFilePocket } from '$lib/order/f
 import { logger } from '$lib/server/logging/logger';
 import { buildOrderFileLink, formatFileRecord } from './contract';
 import { ORDER_FILE_BUCKET, normalizeOrderFile, storedOrderFileKey, isOrderUuid,
-  MAX_ORDER_FILE_BYTES, matchesOrderFileSignature } from './order-storage';
+  matchesOrderFileSignature } from './order-storage';
 import { canManageOrderFile } from '$lib/server/order/draft-contract';
 
-const CANVAS_EXPORT_EXTENSIONS = new Set(['pdf', 'eps', 'svg', 'png', 'dxf']);
+const CANVAS_EXPORT_EXTENSIONS = new Set(['pdf', 'eps', 'svg', 'png', 'dxf', 'cdr']);
 
 function parseRelease(value: FormDataEntryValue | null) {
   if (value === null) return null;
@@ -43,8 +46,8 @@ export async function uploadOrderFile(request: Request, locals: App.Locals) {
     }
   }
   const length = Number(request.headers.get('content-length') ?? '0');
-  if (length > MAX_ORDER_FILE_BYTES + 1024 * 1024) {
-    throw kitError(413, 'Upload exceeds the 25 MiB limit');
+  if (length > CDR_SOURCE_MAX_BYTES + 1024 * 1024) {
+    throw kitError(413, 'Upload exceeds the 30 MiB limit');
   }
 
   let form: FormData;
@@ -54,7 +57,7 @@ export async function uploadOrderFile(request: Request, locals: App.Locals) {
   if (!(candidate instanceof File)) throw kitError(400,'No file provided');
   let metadata: ReturnType<typeof normalizeOrderFile>;
   try { metadata=normalizeOrderFile(candidate); }
-  catch(err) { throw kitError(candidate.size>MAX_ORDER_FILE_BYTES ? 413 : 415,(err as Error).message); }
+  catch(err) { throw kitError(candidate.size>orderFileLimit(candidate.name) ? 413 : 415,(err as Error).message); }
 
   const orderRef=String(form.get('order_id') ?? form.get('orderId') ?? '').trim();
   if (!orderRef || (!isOrderUuid(orderRef) && !/^[a-zA-Z0-9_.\/-]{1,16}$/.test(orderRef))) {
@@ -89,6 +92,10 @@ export async function uploadOrderFile(request: Request, locals: App.Locals) {
   const originalName = candidate.name.slice(0, 255);
   if (!matchesOrderFileSignature(metadata.extension,buffer.subarray(0,4096))) {
     throw kitError(415,'File contents do not match the declared image/PDF/archive format');
+  }
+  if (requestId && metadata.extension === 'cdr') {
+    if (!isRiffCdr(buffer) && !isCdrArchive(buffer)) throw kitError(415, 'Expected a native CorelDRAW drawing');
+    metadata.mime = CDR_SOURCE_MIME;
   }
   if (release && (!buffer.subarray(0, 23).toString('ascii').startsWith('0\r\nSECTION\r\n2\r\nHEADER\r\n') ||
       !buffer.subarray(-8).toString('ascii').endsWith('\r\nEOF\r\n'))) {

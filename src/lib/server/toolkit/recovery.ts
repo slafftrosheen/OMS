@@ -1,7 +1,7 @@
 import { error, isHttpError } from '@sveltejs/kit';
 import { randomUUID } from 'node:crypto';
 import { requireToolkitManager, validateCanvasPayload, validateCanvasTitle } from './access';
-import { isUuid, MAX_TOOLKIT_ASSET_BYTES, TOOLKIT_ASSET_BUCKET, TOOLKIT_MIMES } from './assets';
+import { isUuid, toolkitAssetLimit, TOOLKIT_ASSET_BUCKET, TOOLKIT_MIMES } from './assets';
 
 const MAX_RECOVERY_ASSETS = 100;
 const MAX_RECOVERY_BYTES = 250 * 1024 * 1024;
@@ -64,7 +64,7 @@ function validStoredAsset(row: StoredAsset, sourceId: string) {
   return isUuid(row.id) && row.canvas_id === sourceId && row.storage_path === `${sourceId}/${row.id}` &&
     typeof row.file_name === 'string' && row.file_name.trim().length > 0 && row.file_name.length <= 180 &&
     !/[\\/\r\n\0<>]/.test(row.file_name) && TOOLKIT_MIMES.has(row.mime_type) &&
-    Number.isSafeInteger(row.bytes) && row.bytes > 0 && row.bytes <= MAX_TOOLKIT_ASSET_BYTES;
+    Number.isSafeInteger(row.bytes) && row.bytes > 0 && row.bytes <= toolkitAssetLimit(row.mime_type);
 }
 
 /** Copy the media bytes first, then publish the snapshot and independent asset

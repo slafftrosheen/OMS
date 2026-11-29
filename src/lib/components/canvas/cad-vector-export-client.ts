@@ -6,6 +6,10 @@ import {
   serializeVectorDocument,
   type VectorExportScope,
 } from "./cad-vector-export";
+import { activeSpotInks, printPlates, type PdfColourOutput } from './cad-pdf-inks';
+import { openPressTransform } from './cad-lcms';
+import type { PressProfile } from './cad-press-profile';
+import { prepareProcessRasters } from './cad-pdf-process-raster';
 import { encodePdfRaster } from "./cad-raster";
 import {
   decodeOriginalDrawingRaster,
@@ -21,6 +25,8 @@ export async function prepareVectorExportWithAssets(
   scope: VectorExportScope,
   format: "pdf" | "eps",
   signal: AbortSignal,
+  output: PdfColourOutput = "document",
+  profile?: PressProfile,
 ) {
   if (signal.aborted) throw new Error("cancelled");
   const result = prepareVectorExport(editor, settings, scope, format, true);
@@ -54,8 +60,15 @@ export async function prepareVectorExportWithAssets(
       ...(raster.repeat ? { repeat: raster.repeat } : {}) };
   }
   check();
-  return {
-    ...result,
-    text: result.paths.length ? serializeVectorDocument(result.paths, format, result.sheet) : "",
-  };
+  const press = profile && output !== 'document' ? await openPressTransform(profile) : undefined;
+  try {
+    check();
+    const rasters = await prepareProcessRasters(result.paths, output, signal, press);
+    check();
+    return {
+      ...result,
+      plates: output === 'plates' && result.paths.length ? printPlates(activeSpotInks(result.paths)) : [],
+      text: result.paths.length ? serializeVectorDocument(result.paths, format, result.sheet, output, rasters, press) : "",
+    };
+  } finally { press?.dispose(); }
 }

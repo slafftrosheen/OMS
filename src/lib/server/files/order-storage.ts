@@ -1,4 +1,4 @@
-import { MAX_ORDER_FILE_BYTES, ORDER_FILE_MIME, orderFileMime } from '$lib/order/file-limits';
+import { orderFileLimit, ORDER_FILE_MIME, orderFileMime } from '$lib/order/file-limits';
 
 export { MAX_ORDER_FILE_BYTES } from '$lib/order/file-limits';
 
@@ -17,7 +17,7 @@ export function normalizeOrderFile(file: Pick<File,'name'|'type'|'size'>) {
   if (!orderFileMime(file.name, file.type)) {
     throw new Error('File extension does not match its MIME type');
   }
-  if (file.size < 1 || file.size > MAX_ORDER_FILE_BYTES) throw new Error('File must be 1 byte–25 MiB');
+  if (file.size < 1 || file.size > orderFileLimit(file.name)) throw new Error(`File must be 1 byte–${orderFileLimit(file.name) / 1024 ** 2} MiB`);
   const safeName=file.name.replace(/[\\/\r\n\0<>]/g,'_').slice(0,180);
   return { mime:expected, fileName:safeName, extension:ext };
 }

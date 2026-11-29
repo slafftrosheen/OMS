@@ -1,6 +1,8 @@
 import { filePreviewKind } from '../files/file-preview';
+import { CDR_SOURCE_MAX_BYTES, isCdrName } from '../files/cdr-source-limits';
 
 export const MAX_ORDER_FILE_BYTES = 25 * 1024 * 1024;
+export const orderFileLimit = (name: string) => isCdrName(name) ? CDR_SOURCE_MAX_BYTES : MAX_ORDER_FILE_BYTES;
 
 export const ORDER_FILE_MIME: Readonly<Record<string, string>> = Object.freeze(Object.assign(Object.create(null), {
   pdf: 'application/pdf', eps: 'application/postscript', svg: 'image/svg+xml',
@@ -14,7 +16,7 @@ export const ORDER_FILE_ACCEPT = Object.keys(ORDER_FILE_MIME).map(ext => `.${ext
 export const ORDER_FILE_FORMATS = Object.keys(ORDER_FILE_MIME).join(', ').toUpperCase();
 
 export function orderFileProblem(file: Pick<File, 'name' | 'size'>): 'fileSizeLimit' | 'unsupportedFile' | null {
-  if (file.size < 1 || file.size > MAX_ORDER_FILE_BYTES) return 'fileSizeLimit';
+  if (file.size < 1 || file.size > orderFileLimit(file.name)) return 'fileSizeLimit';
   const dot = file.name.lastIndexOf('.');
   if (dot < 0 || !ORDER_FILE_MIME[file.name.slice(dot + 1).toLowerCase()]) return 'unsupportedFile';
   return null;

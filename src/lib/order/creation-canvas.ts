@@ -88,6 +88,14 @@ export function prepareCreationCanvas(snapshot:unknown,localOrderId:string,order
    }
    visit(child);
   }
+  // CDR originals are independent attachments. Removing the file keeps the imported geometry.
+  if(Array.isArray(value.meta?.omsCdrSources))for(const source of value.meta.omsCdrSources){
+   if(!source?.fileId)continue;
+   const id=fileLinks[source.fileId];
+   if(removedIds.has(source.fileId)){delete source.fileId;delete source.url;}
+   else if(id){source.fileId=id;source.url=`${base}/api/files/${encodeURIComponent(id)}/download`;}
+   else if(typeof source.url==='string'&&source.url.startsWith('blob:'))throw new Error('A CorelDRAW source has not finished uploading. Retry Save.');
+  }
   const raster=value.meta?.omsVectorPaint?.raster;
   if(raster?.external){
    const id=fileLinks[raster.fileId];

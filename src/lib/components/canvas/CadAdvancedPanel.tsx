@@ -1,3 +1,6 @@
+import { editingBSpline } from './cad-bspline-edit';
+import { useNodeArrangeText } from './node-arrange-copy';
+import { DrawingPrintInkPanel } from './DrawingPrintInkPanel';
 import {ParametricShapePanel} from './ParametricShapePanel';
 import {RectangleShapePanel} from './RectangleShapePanel';
 import {OutlinePenPanel} from './OutlinePenPanel';
@@ -8,6 +11,7 @@ import {DrawingPreflightPanel} from './DrawingPreflightPanel';
 import type { PreflightDxfScope } from './drawing-preflight';
 import {drawingFontErrorLabel, useDrawingFontText, type DrawingFontLabel} from './font-copy';
 import {readDrawingFonts, uploadDrawingFont, MAX_DRAWING_FONT_BYTES, MAX_DRAWING_FONTS_BYTES, MAX_DRAWING_FONTS} from './drawing-fonts';
+import { CdrSourceFiles } from './CdrSourceFiles';
 import { RasterTrace, VectorImport, VectorExport, CornerControls, VectorPaintControls, EllipseSegmentControls } from './CadVectorPanel';
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useEditor, useValue, type Editor, type TLTextShape } from '@tldraw/tldraw';
@@ -25,6 +29,7 @@ import { isKnifeTarget, prepareCadKnife, type CadKnifePlan } from './cad-knife';
 import { applyCadCompound } from './cad-compound';
 import { isShapingDifference, isShapingOperation, prepareCadShaping, shapingOperations, type CadShapingOptions, type ShapingOperation } from './cad-shaping';
 import { decodeDxfAsync, dxfContainsText } from './cad-dxf-decode';
+import { NativeCdrExportPanel } from './NativeCdrExportPanel';
 import { isTextGuideShape } from './cad-text-guide';
 import { prepareCadText, getCadFont, isCadTextSingleLine, DEFAULT_TEXT_LAYOUT, type CadTextLayout, type CadTextPlan } from './cad-text';
 import { planDxfImport, readCadDxfAsync, type CadImportPlan, type DxfDrawing } from './cad-import';
@@ -33,7 +38,7 @@ import { drawingFileKind, DXF_FILE_ACCEPT } from './drawing-file-types';
 import type { DrawingImportQueue, QueuedImportControls } from './drawing-ui-requests';
 import { useDrawingText } from './drawing-copy';
 
-export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'fitTextPath' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'importVector' | 'publishPdf' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'gradientFill' | 'ellipse' | 'polygon' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
+export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'fitTextPath' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'exportCdr' | 'importVector' | 'publishPdf' | 'printSeparations' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'printInks' | 'gradientFill' | 'ellipse' | 'polygon' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
 export type CadTask = 'draw' | 'edit' | 'paint' | 'document' | 'files' | 'trace' | 'preflight';
 type SharedProps = { settings: CadSettings | null; revision: string; disabled: boolean };
 type Review<T extends CadPlan = CadPlan> = { plan: T; inputKey: string };
@@ -112,6 +117,7 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
     <div hidden={task !== 'paint'}>
     <VectorPaintControls settings={settings} revision={revision} disabled={disabled} focusSequence={task === 'paint' && focusRequest?.section === 'paint' ? focusRequest.sequence : undefined}
       gradientFocusSequence={task === 'paint' && focusRequest?.section === 'gradientFill' ? focusRequest.sequence : undefined} />
+    {task === 'paint' && <DrawingPrintInkPanel disabled={disabled} focusSequence={focusRequest?.section === 'printInks' ? focusRequest.sequence : undefined}/>}
     <OutlinePenPanel settings={settings} revision={revision} disabled={disabled} focusSequence={task === 'paint' && (focusRequest?.section === 'outline' || focusRequest?.section === 'outlineColor') ? focusRequest.sequence : undefined}
       focusColor={focusRequest?.section === 'outlineColor'} />
     <OutlineToObjectPanel settings={settings} revision={revision} disabled={disabled} focusSequence={task === 'paint' && focusRequest?.section === 'outlineObject' ? focusRequest.sequence : undefined} />
@@ -142,8 +148,12 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
     {!queuedDxf && <VectorImport settings={settings} revision={revision} disabled={state.controls.readOnly}
       key={activeImport?.sequence ?? 'vector-picker'} queued={queued}
       focusRequest={task === 'files' ? activeImport ?? (focusRequest?.section === 'importVector' ? focusRequest : undefined) : undefined} />}
+    <NativeCdrExportPanel settings={settings} revision={revision}
+      focus={task === 'files' && focusRequest?.section === 'exportCdr' ? focusRequest.sequence : undefined} />
+    {task === 'files' && <CdrSourceFiles />}
     <VectorExport settings={settings} revision={revision} disabled={state.controls.readOnly}
-      focusSequence={task === 'files' && focusRequest?.section === 'publishPdf' ? focusRequest.sequence : undefined} />
+      separations={focusRequest?.section === 'printSeparations'}
+      focusSequence={task === 'files' && (focusRequest?.section === 'publishPdf' || focusRequest?.section === 'printSeparations') ? focusRequest.sequence : undefined} />
     {(!activeImport || queuedDxf) && <DxfImport settings={settings} revision={revision} disabled={state.controls.readOnly}
       key={activeImport?.sequence ?? 'dxf-picker'} queued={queued}
       focusRequest={task === 'files' ? activeImport ?? (focusRequest?.section === 'importDxf' ? focusRequest : undefined) : undefined} />}
@@ -206,6 +216,8 @@ function PlanReview({ review, inputKey, revision, disabled, onApplied, blocked =
 
 function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedProps & { focus: boolean; sequence?: number; onCorner: () => void }) {
   const editor = useEditor(); const { label } = useCadAdvancedText();
+  const splineText = useNodeArrangeText();
+  const splineEditing = useValue('F10 inspector control polygon mode', () => !!editingBSpline(editor), [editor]);
   const section = useRef<HTMLDetailsElement>(null); useFocusSection(section, focus, sequence);
   const selected = useValue('advanced curve nodes', () => settings ? getCadCurveSelection(editor, settings) : null, [editor, settings]);
   const conversionIssue = useValue('advanced curve conversion availability', () => getCadCurveConversionIssue(editor), [editor]);
@@ -257,7 +269,7 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
     : conversionIssue === 'bound' ? 'bound' : conversionIssue === 'locked' || conversionIssue === 'readonly' ? 'blocked' : null;
   return <details ref={section} className="drawing-cad-section" data-testid="drawing-cad-nodes" onFocusCapture={() => setCadNodeEditing(editor, true)}>
     <summary>{label('nodes')}</summary>
-    {!selected || !contour || !node ? <>
+    {splineEditing ? <p className="drawing-help">{splineText('splineInspector')}</p> : !selected || !contour || !node ? <>
       <p className="drawing-help">{label('noCurve')}</p>
       <p className="drawing-help">{label('convertHelp')}</p>
       {conversionHelp && <p id={errorId} className="drawing-help is-error" role="status">{label(conversionHelp)}</p>}

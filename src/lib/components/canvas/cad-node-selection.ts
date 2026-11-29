@@ -1,4 +1,5 @@
 import { atom, type Editor, type TLEventInfo } from '@tldraw/tldraw';
+import { leaveBSplineControls, pressBSplineControl } from './cad-bspline-edit';
 import { cubicPoints, type CadContour } from './cad-curves';
 import { cubicLength } from './cad-curve-length';
 import type { CadBezierShape } from './shapes/CadBezierShape';
@@ -15,7 +16,7 @@ function editing(editor: Editor) {
   return value;
 }
 export function isCadNodeEditing(editor: Editor): boolean { return editing(editor).get() && editor.getCurrentToolId() === 'select'; }
-export function setCadNodeEditing(editor: Editor, enabled: boolean): void { editing(editor).set(enabled); }
+export function setCadNodeEditing(editor: Editor, enabled: boolean): void { editing(editor).set(enabled); if (!enabled) leaveBSplineControls(editor); }
 function selection(editor: Editor) {
   let value = selections.get(editor);
   if (!value) { value = selectionAtom(); selections.set(editor, value); }
@@ -128,6 +129,8 @@ export function inspectCadNodeEvent(editor: Editor, event: TLEventInfo): void {
   if (event.type !== 'pointer' || event.name !== 'pointer_down' || event.button !== 0 ||
       event.target !== 'handle' || event.shape.type !== 'cad-bezier' ||
       editor.getOnlySelectedShape()?.id !== event.shape.id) return;
+  const control = /^bspline:(\d+)$/.exec(event.handle.id);
+  if (control) { pressBSplineControl(editor, Number(control[1]), event.shiftKey); return; }
   const match = /^(\d+):(\d+):(node|in|out)$/.exec(event.handle.id);
   if (!match) return;
   const node = { contourIndex: Number(match[1]), nodeIndex: Number(match[2]) };

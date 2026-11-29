@@ -1,7 +1,8 @@
 import { validVectorPaint } from './cad-paint';
 import { createShapeId, getIndicesBetween, type Editor, type TLParentId, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
-import { cadMmPerPixel, validateCadSettings, type CadSettings } from './cad-settings';
+import { DRAWING_PAGE_SIZE_KEY, validatedDrawingPageSize, type DrawingPageSize } from './drawing-pages';
+import { cadMmPerPixel, readCadSettings, validateCadSettings, type CadSettings } from './cad-settings';
 import { CAD_PLAN_GEOMETRY_LIMITS, curveBounds, validContours, type CadContour } from './cad-curves';
 import { retainCadSourceGroups } from './cad-source-groups';
 import { applyProductionLayerDefinitions, type ProductionLayer } from './cad-production-layers';
@@ -35,6 +36,7 @@ export interface CadPlan {
   heightMm: number;
   shapes?: CadPlannedShape[];
   productionLayers?: ProductionLayer[];
+  sourceSheet?: DrawingPageSize;
   blocked?: boolean;
   /** Preserve each painted object; grouping never combines contours or paint. */
   groupResult?: boolean;
@@ -117,7 +119,7 @@ function cadPlanPlacement(editor: Editor, plan: CadPlan, aboveId: TLShapeId, exp
   return { parentId, above, nextSibling, indices: [] as TLShape['index'][] };
 }
 
-export function applyCadPlan(editor: Editor, plan: CadPlan): boolean {
+export function applyCadPlan(editor: Editor, plan: CadPlan, onCreated?: (ids: TLShapeId[]) => void): boolean {
   try {
     if (plan.placement !== undefined) {
       if (!plan.placement || typeof plan.placement.parentId !== 'string') return false;
@@ -129,6 +131,11 @@ export function applyCadPlan(editor: Editor, plan: CadPlan): boolean {
     assertCadEditable(editor, plan.sourceIds);
     if (plan.blocked) return false;
     if (plan.revision !== cadRevision(editor) || !validCadPlanContours(plan.contours, plan.shapes)) return false;
+    let sourceSheet: DrawingPageSize | null = null;
+    if (plan.sourceSheet !== undefined) {
+      const settings = readCadSettings(editor);
+      if (!settings || !(sourceSheet = validatedDrawingPageSize(plan.sourceSheet, settings))) return false;
+    }
     if (plan.groupResult !== undefined && typeof plan.groupResult !== 'boolean') return false;
     if (plan.groupName !== undefined && (typeof plan.groupName !== 'string' || !plan.groupName.trim())) return false;
     if (
@@ -225,8 +232,13 @@ export function applyCadPlan(editor: Editor, plan: CadPlan): boolean {
         })) throw new CadOperationError('placement');
         editor.setSelectedShapes(selected);
         if (plan.productionLayers) applyProductionLayerDefinitions(editor, plan.productionLayers);
+        if (sourceSheet) {
+          const page = editor.getCurrentPage();
+          editor.updatePage({ id: page.id, meta: { ...page.meta, [DRAWING_PAGE_SIZE_KEY]: { ...sourceSheet } } });
+        }
+        onCreated?.(ids);
         // Check the size after native defaults, grouping and layer policies have been applied.
-        if ((grouped || placements.size || plan.productionLayers) &&
+        if ((grouped || placements.size || plan.productionLayers || sourceSheet || onCreated) &&
             editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000)
           throw new CadOperationError('save-limit');
         if ((grouped || placements.size) && editor.getCurrentPageShapeIds().size > editor.options.maxShapesPerPage)

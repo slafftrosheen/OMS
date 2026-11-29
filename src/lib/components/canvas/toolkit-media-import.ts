@@ -2,6 +2,7 @@
  * shapes are references. A failed snapshot never destroys the stored file.
  */
 import { TOOLKIT_MEDIA_MAX_BYTES, TOOLKIT_MEDIA_MIMES, toolkitFileMime, toolkitDocumentKind } from './toolkit-media-types';
+import { CDR_SOURCE_MAX_BYTES, CDR_SOURCE_MIME, isCdrName } from '$lib/files/cdr-source-limits';
 export interface ToolkitPosition { x: number; y: number; }
 export interface ToolkitStoredAsset {
   id: string; fileName: string; mime: string; bytes: number; url: string;
@@ -26,10 +27,11 @@ export function canonicalToolkitAsset(boardId: string, value: unknown): ToolkitS
   }
   const data = value as Record<string, unknown>;
   const id = data.id, mime = data.mime, fileName = data.fileName, bytes = data.bytes;
+  const cdr = mime === CDR_SOURCE_MIME && typeof fileName === 'string' && isCdrName(fileName);
   if (typeof id !== 'string' || !UUID.test(id) ||
-      typeof mime !== 'string' || !SUPPORTED.has(mime) ||
+      typeof mime !== 'string' || (!cdr && !SUPPORTED.has(mime)) ||
       typeof fileName !== 'string' || !fileName.trim() || fileName.length > 180 ||
-      typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_BYTES) {
+      typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > (cdr ? CDR_SOURCE_MAX_BYTES : MAX_BYTES)) {
     throw new Error('File upload completed but server metadata was invalid. Check the asset library before retrying.');
   }
   const url = `/api/toolkit/assets/${boardId}/${id}`;
@@ -43,7 +45,7 @@ export function placeToolkitAsset(
   const center = editor.getViewportPageBounds?.().center ?? { x: 0, y: 0 };
   const position = point ?? { x: center.x - 200, y: center.y - 150 };
   const pdf = asset.mime === 'application/pdf';
-  const kind = toolkitDocumentKind(asset.mime);
+  const kind = asset.mime === CDR_SOURCE_MIME ? 'file' : toolkitDocumentKind(asset.mime);
   editor.createShape({
     type: 'document', x: position.x, y: position.y,
     props: {

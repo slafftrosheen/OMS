@@ -8,6 +8,8 @@ import { useProductionToolsText } from './production-tools-copy';
 import { setCanvasSurface, useCanvasSurface } from './canvas-surface';
 import { isKnifeTarget } from './cad-knife';
 import { cadConstruction, threePointHintKey } from './cad-construction';
+import { CadBSplineProperties } from './CadBSplineProperties';
+import { changeBSplineCount, editingBSpline, leaveBSplineControls, placeBSplineControls, selectBSplineControls } from './cad-bspline-edit';
 import { CadSegmentControls } from './CadSegmentControls';
 import { getSelectedCadNodes, isCadNodeEditing, selectAllCadNodes, setCadNodeEditing } from './cad-node-selection';
 import {CadPointEntry} from './CadPointEntry';
@@ -565,6 +567,7 @@ export function DrawingChrome() {
   const activeSnap = useValue('CAD snap target', () => editor.snaps.getIndicators().some(value => value.id === 'oms-cad-snap') ? cadSnapIndicator(editor).get() : null, [editor]);
   const construction = useValue('CAD construction status', () => cadConstruction(editor).get(), [editor]);
   const nodeEditing = useValue('CAD node editing mode', () => isCadNodeEditing(editor), [editor]);
+  const splineEditing = useValue('Shape tool B-spline controls', () => nodeEditing && !!editingBSpline(editor), [editor, nodeEditing]);
   const nodeCount = useValue('Selected CAD node count', () =>
     nodeEditing && editor.getOnlySelectedShape()?.type === 'cad-bezier' ? getSelectedCadNodes(editor).length : null,
     [editor, nodeEditing]);
@@ -1024,6 +1027,17 @@ export function DrawingChrome() {
         const removeNodes = !modifier && !event.shiftKey && ['Delete', 'Backspace'].includes(event.key);
         if (allNodes || removeNodes || arrow) {
           event.preventDefault(); event.stopPropagation();
+          const spline = editingBSpline(editor);
+          if (spline) {
+            if (allNodes && !event.repeat) selectBSplineControls(editor, [...spline.controls.keys()]);
+            else if (spline.indices.length && !editor.getInstanceState().isReadonly && (arrow || removeNodes && !event.repeat)) {
+              const step = canvasNudgeDistance(cad, event);
+              const applied = arrow ? placeBSplineControls(editor, { x: arrow[0] * step, y: -arrow[1] * step }, true)
+                : changeBSplineCount(editor, 'remove');
+              setNotice(applied ? '' : label('changedFailed'));
+            }
+            return;
+          }
           if (allNodes && !event.repeat) selectAllCadNodes(editor);
           else if (!editor.getInstanceState().isReadonly && (arrow || removeNodes && !event.repeat)) {
             const nodes = getSelectedCadNodes(editor);
@@ -1312,6 +1326,7 @@ export function DrawingChrome() {
       case 'importDxf': return cad('importDxf');
       case 'importVector': return cad('importVector');
       case 'export': return make(true, () => setExportOpen(true));
+      case 'exportCdr': case 'printSeparations': case 'printInks': return cad(id);
       case 'publishPdf': return cad('publishPdf');
       case 'exportDxf': return cad('exportDxf');
       case 'files': return cad('files');
@@ -1322,6 +1337,7 @@ export function DrawingChrome() {
       case 'repeat': return make(true, openRepeat);
       case 'selectNodes': return make(controls.canEditSelection && state.single?.type === 'cad-bezier' && canSelectPageArtwork(editor), () => {
         if (!canSelectPageArtwork(editor) || !selectAllCadNodes(editor)) return false;
+        leaveBSplineControls(editor);
         focusCad('nodes');
         editor.focus();
         return true;
@@ -1674,12 +1690,13 @@ export function DrawingChrome() {
         {nodeCount === null ? <>{controls.selected ? <ToolButton icon="text-curves" label={words.commands.convert} disabled={!controls.canEditSelection}
           onClick={() => commandRef.current('convert')} testId="drawing-property-node-convert">{words.commands.convert}</ToolButton>
           : <span className="drawing-unit">{nodeArrangeLabel('none')}</span>}</> : <>
-          <span className="drawing-unit" data-testid="drawing-node-selection-count">{nodeArrangeLabel('selection')} · {nodeCount}</span>
+          <CadBSplineProperties disabled={!controls.canEditSelection} onResult={ok => setNotice(ok ? '' : label('changedFailed'))}/>
+          {!splineEditing && <><span className="drawing-unit" data-testid="drawing-node-selection-count">{nodeArrangeLabel('selection')} · {nodeCount}</span>
           <CadSegmentControls disabled={!controls.canEditSelection} onResult={ok => setNotice(ok ? '' : label('changedFailed'))}/>
           <ToolButton icon="nodes" label={advancedLabel('nodeCoordinates')} onClick={() => focusCad('nodes')} testId="drawing-property-node-coordinates">{advancedLabel('nodeCoordinates')}</ToolButton>
           <ToolButton icon="arrange" label={nodeArrangeLabel('title')} onClick={() => focusCad('nodeArrange')} testId="drawing-property-node-arrange">{nodeArrangeLabel('title')}</ToolButton>
           <ToolButton label={advancedLabel('reduceNodes')} disabled={!controls.canEditSelection} onClick={() => focusCad('nodeReduce')} testId="drawing-property-node-reduce">{advancedLabel('reduceNodes')}</ToolButton>
-        </>}
+        </>}</>}
       </div> : <>
       {controls.tool !== 'select' && <>{settings && <CadAnchorControl value={cadAnchor} onChange={setCadAnchor} />}
       <div className="drawing-property-pair">{transformField('x')}{transformField('y')}</div>
@@ -1838,6 +1855,8 @@ export function DrawingChrome() {
           </fieldset>
           <div className="drawing-export-actions"><button type="button" disabled={busy || !exportPlans?.svg.ok} onClick={() => void exportDrawing('svg')}>{label('exportSvg')}</button>
           <button type="button" disabled={busy || !exportPlans?.png.ok} onClick={() => void exportDrawing('png')}>{label('exportPng')}</button></div>
+          <div className="drawing-export-actions">{(['exportCdr', 'printSeparations'] as const).map(id =>
+            <button key={id} type="button" onClick={() => { setExportOpen(false); commandRef.current(id); }}>{words.commands[id]}</button>)}</div>
           {exportError && <p role="alert">{exportError}</p>}
           {exportPlans && <p className="drawing-help" role="status">{exportPlans.svg.ok === false ? label(exportPlans.svg.error) : exportPlans.png.ok === false ? label(exportPlans.png.error) : `${label('exportOmitted')}: ${exportPlans.svg.value.omitted}`}</p>}
           <p>{label('exportHint')}</p>

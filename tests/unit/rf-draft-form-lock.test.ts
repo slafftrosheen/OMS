@@ -22,13 +22,14 @@ import { resolve } from 'node:path';
  *   and supplied catalog thickness options when a saved row lacks them.
  * - The unified attachment preview passes source files to the canvas, accepts
  *   Office/CAD formats, keys saved attachments and uses the shared FilePreview.
+ * - The new-order upload hint shows the separate 30 MiB CDR allowance.
  * The two order sheet components retain their original hashes.
  */
 const LOCKED: Record<string, string> = {
   'src/lib/profiles/components/Profile7stVisual.svelte': '781feb1c297673bd7414ea8c7e15fcc963ac951d806536dc2b42194be74afe3c',
   'src/lib/order/OrderProfileSheet.svelte': '2a23515638eceb6fcbef982b14989254d14f80196b79edbc24f233d9615def92',
   'src/lib/order/OrderNativeProfileForm.svelte': '93f274c23c8c645bceb6131a62588c16bdca2b21e2472d96cf4240e59cdb3531',
-  'src/routes/orders/new/+page.svelte': 'ef74ccb71ae4c6816d7b5ab94c3d50ca24c575bde64f34dd18e39c45f4e3bbbc',
+  'src/routes/orders/new/+page.svelte': '5e551cfd0fb00de04bcf776b9450119496c0fc5605e34405244765752e6500fb',
 };
 const read = (file: string) => readFileSync(resolve(process.cwd(), file), 'utf8');
 

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { describe, it } from 'vitest';
+import { buildNativeCdr } from '../../src/lib/components/canvas/cad-native-cdr';
+import { nodeAt } from '../../src/lib/components/canvas/cad-curves';
 import { readVectorDrawingFile } from '../../src/lib/components/canvas/cad-vector-import-client';
 
 const pdf = '%PDF-1.7\nfixture';
@@ -21,6 +23,24 @@ describe('drawing file preparation for vector review', () => {
       assert.equal(new TextDecoder().decode(result.bytes), pdf);
       await assert.rejects(readVectorDrawingFile(new File([eps], 'layout.pdf'), 1, true, signal()), /format/);
       await assert.rejects(readVectorDrawingFile(new File([pdf], 'layout.pdf'), 0, false, signal()), /page/);
+    } finally { globalThis.fetch = oldFetch; }
+  });
+
+  it('reopens an OMSDraw CDR as native editable curves at its authored size without a conversion request', async () => {
+    const oldFetch = globalThis.fetch;
+    globalThis.fetch = async () => assert.fail('native drawings must open locally');
+    try {
+      const binary = buildNativeCdr({ widthMm: 230, heightMm: 90, paths: [{
+        contours: [{ closed: false, nodes: [nodeAt({ x: 2, y: 3 }), nodeAt({ x: 60, y: 12 })] }],
+        fill: 'none', stroke: '#006688', strokeWidthMm: 1.25,
+      }] });
+      const file = new File([new Uint8Array(binary)], 'Panel.cdr');
+      const result = await readVectorDrawingFile(file, 1, true, signal());
+      assert.ok('nativeCdr' in result && result.nativeCdr);
+      assert.equal(result.widthMm, 230);
+      assert.equal(result.heightMm, 90);
+      assert.equal(result.document.paths[0].contours[0].nodes[1].x, 60);
+      await assert.rejects(readVectorDrawingFile(file, 2, true, signal()), /page/);
     } finally { globalThis.fetch = oldFetch; }
   });
 

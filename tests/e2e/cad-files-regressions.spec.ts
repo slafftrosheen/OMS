@@ -1,8 +1,44 @@
 import {test,expect} from '@playwright/test';
+import { makePressTestProfile, pressTestRecipe } from '../helpers/press-profile';
 import {readFileSync} from 'node:fs';
+import {jsPDF} from 'jspdf';
 const dxf=readFileSync('tests/fixtures/cad/production-reference.dxf');
 const fileId='22222222-2222-4222-8222-222222222222';
 for (const mode of ['idea', 'order']) {
+ test(`${mode} recovers original CDR bytes after editing an imported page`, async ({page}) => {
+  const file = Buffer.from([82,73,70,70,8,0,0,0,67,68,82,55,1,2,3,4]);
+  const pdf = new jsPDF(); pdf.rect(10,10,35,20,'S');
+  await page.route('**/api/canvas/convert-vector?*', route => route.fulfill({ contentType:'application/pdf',body:Buffer.from(pdf.output('arraybuffer')) }));
+  await page.setViewportSize({width:1440,height:950});
+  await page.goto(`/drawing-workspace.html?mode=${mode}`);
+  await page.getByTestId('drawing-tool-select').waitFor();
+  await page.getByTestId('drawing-cad-toggle').click();
+  await page.getByTestId('drawing-cad-apply').click();
+  await page.getByTestId('drawing-cad-task').selectOption('files');
+  const intake = page.getByTestId('vector-import');
+  await intake.locator('input[type=file]').setInputFiles({ name:'Cut original.cdr',mimeType:'application/vnd.corel-draw',buffer:file });
+  // The Idea fixture has no authenticated asset service. Exercise disk verification there.
+  if(mode==='idea') await intake.getByLabel('Keep the original CDR as a private attachment').uncheck();
+  await intake.getByRole('button',{name:'Prepare preview'}).click();
+  await intake.locator('.drawing-cad-warnings + label input').check();
+  await intake.getByTestId('vector-apply').click();
+  const sources = page.getByTestId('cdr-originals');
+  await sources.locator('summary').click();
+  await expect(sources.getByText('Imported objects match the import.')).toBeVisible();
+  await page.getByTestId('drawing-tool-select').click();
+  await page.evaluate(() => {
+    // Keep the imported path selected and restore the keyboard focus to the canvas.
+    document.querySelector<HTMLElement>('.tl-container')?.focus();
+  });
+  await page.keyboard.press('ArrowRight');
+  await expect(sources.getByText('Imported objects changed, moved, or were removed.')).toBeVisible();
+  const beforeDownload = page.waitForEvent('download');
+  if(mode==='idea') await sources.locator('input[type=file]').setInputFiles({ name:'Cut original.cdr',mimeType:'application/vnd.corel-draw',buffer:file });
+  else await sources.getByRole('button',{name:'Download verified original'}).click();
+  const download = await beforeDownload;
+  expect(download.suggestedFilename()).toBe('Cut original.cdr');
+  expect(readFileSync((await download.path())!)).toEqual(file);
+ });
  test(`${mode} locates a self-crossing cut in imported artwork before DXF export`, async ({page}) => {
   await page.setViewportSize({width:1440,height:950});
   await page.goto(`/drawing-workspace.html?mode=${mode}`);
@@ -14,7 +50,9 @@ for (const mode of ['idea', 'order']) {
   const intake=page.getByTestId('drawing-cad-import');
   await intake.locator('summary').click();
   const source=[0,'SECTION',2,'HEADER',9,'$INSUNITS',70,4,0,'ENDSEC',0,'SECTION',2,'ENTITIES',
-   0,'LWPOLYLINE',90,4,70,1,10,0,20,0,10,100,20,100,10,0,20,100,10,80,20,0,0,'ENDSEC',0,'EOF',''].join('\n');
+   0,'LWPOLYLINE',90,4,70,1,10,0,20,0,10,100,20,100,10,0,20,100,10,80,20,0,
+   0,'SPLINE',70,8,71,3,72,8,73,4,74,0,...[0,0,0,0,1,1,1,1].flatMap(k=>[40,k]),
+   ...[[209,0],[193,3],[193,-10],[209,9]].flatMap(([x,y])=>[10,x,20,y,30,0]),0,'ENDSEC',0,'EOF',''].join('\n');
   await intake.getByLabel('DXF file',{exact:true}).setInputFiles({name:'crossed-part.dxf',mimeType:'application/dxf',buffer:Buffer.from(source)});
   await intake.getByRole('button',{name:'Prepare preview',exact:true}).click();
   await intake.getByTestId('drawing-cad-apply-plan').click();
@@ -23,9 +61,10 @@ for (const mode of ['idea', 'order']) {
   await check.getByRole('button',{name:'Check drawing',exact:true}).click();
   await expect(check).toContainText('Self-crossing cut',{timeout:3000});
   await check.getByRole('combobox',{name:'Show',exact:true}).selectOption('crossing');
-  const finding=check.getByRole('listitem');
-  await expect(finding).toHaveCount(1);
-  await expect(finding).toContainText('Segment 1 × Segment 3');
+  const findings=check.getByRole('listitem');
+  await expect(findings).toHaveCount(2);
+  await expect(findings.filter({hasText:'Segment 1 × Segment 3'})).toHaveCount(1);
+  const finding=findings.filter({hasText:'Loop within segment'});
   const before=await page.evaluate(()=>(window as any).__drawingFixture.inspect().shapes);
   await finding.getByRole('button',{name:'Locate',exact:true}).click();
   await expect(page.getByTestId('drawing-preflight-highlight').locator('path')).toBeAttached();
@@ -200,7 +239,11 @@ test('new draft previews a DXF with geometry and retains its source file',async(
  await page.goto('/production-intake.html?new');
  await page.locator('#file-upload').setInputFiles({name:'laser-part.dxf',mimeType:'application/dxf',buffer:dxf});
  await expect(page.getByTestId('dxf-preview-svg')).toBeVisible({timeout:20000});
- await expect(page.getByTestId('dxf-preview-svg').locator('path')).toHaveCount(7);
+ const paths = page.getByTestId('dxf-preview-svg').locator('path');
+ await expect(paths).toHaveCount(4);
+ const contours = await paths.evaluateAll(items => items.reduce((total, item) =>
+   total + (item.getAttribute('d')?.match(/M/g)?.length ?? 0), 0));
+ expect(contours).toBe(7);
  await expect(page.locator('.file-list-name')).toHaveText('laser-part.dxf');
  expect(errors).toEqual([]);
 });
@@ -341,6 +384,82 @@ test('saves the reviewed DXF to CNC with provenance and reuses the review after 
 
   const pocket = page.getByTestId('production-pocket-cnc');
   await expect(pocket.getByRole('link', { name: 'Download Panel.dxf' })).toHaveAttribute('href', `/api/files/${fileId}/download`);
-  await pocket.getByText('Reviewed DXF', { exact: true }).click();
+  // The import zooms to the cut geometry. Bring the order frames back into view to open the CNC receipt.
+  await page.getByTestId('drawing-fit').click();
+  const provenance = pocket.getByText('Reviewed DXF', { exact: true });
+  await expect(provenance).toBeInViewport();
+  await provenance.click();
   await expect(pocket.getByText(uploads[1].review.revision.slice(0, 12), { exact: true })).toBeVisible();
+});
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} publishes and previews the named spot plate from the File menu`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&corel-editing=1`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.getByRole('button', { name: 'Load Corel editing example', exact: true }).click();
+    const p = await page.evaluate(() => (window as any).__drawingFixture.point('shape:corel-a', .05, .2));
+    await page.mouse.click(p.x, p.y);
+    const object = page.locator('[data-drawing-menu="object"]');
+    await object.locator(':scope > summary').click();
+    await object.locator('[data-drawing-submenu="appearance"] > summary').click();
+    await object.locator('[data-command="printInks"]').click();
+    const ink = page.getByTestId('drawing-print-inks');
+    await ink.getByLabel('Ink model').selectOption('spot');
+    await ink.getByLabel('Plate name').fill('Sign white');
+    await ink.getByLabel('Tint (%)').fill('80');
+    await ink.getByLabel('Overprint underlying inks').check();
+    await ink.getByRole('button', { name: 'Apply ink', exact: true }).click();
+    const file = page.locator('[data-drawing-menu="file"]');
+    await file.locator(':scope > summary').click();
+    await file.locator('[data-command="printSeparations"]').click();
+    const publish = page.getByTestId('vector-export');
+    await expect(publish.getByLabel('PDF colours')).toHaveValue('plates');
+    await publish.getByLabel('Scope', {exact:true}).selectOption('selected');
+    await publish.getByRole('button', {name:'Prepare preview',exact:true}).click();
+    const preview = publish.getByTestId('pdf-plate-preview');
+    await preview.getByLabel('Preview ink plate').selectOption({ label:'5 · Sign white' });
+    await expect(preview.getByRole('img', {name:'Sign white'})).toBeVisible();
+    const download = page.waitForEvent('download');
+    await publish.getByRole('button', {name:'Download',exact:true}).click();
+    const saved = await download;
+    expect(saved.suggestedFilename()).toBe('OMS-drawing-separations.pdf');
+    expect(readFileSync((await saved.path())!, 'ascii')).toMatch(/\/Count 5\b/);
+  });
+}
+
+test('press ICC upload converts artwork, embeds the profile and invalidates an old review', async ({ page }) => {
+  await page.setViewportSize({width:1440,height:950});
+  await page.goto('/drawing-workspace.html?mode=idea&corel-editing=1');
+  await page.getByRole('button', {name:'Load Corel editing example',exact:true}).click();
+  const point = await page.evaluate(() => (window as any).__drawingFixture.point('shape:corel-a', .05, .2));
+  await page.mouse.click(point.x, point.y);
+  const file = page.locator('[data-drawing-menu="file"]');
+  await file.locator(':scope > summary').click();
+  await file.locator('[data-command="printSeparations"]').click();
+  const publish = page.getByTestId('vector-export');
+  await publish.getByLabel('PDF colours').selectOption('press');
+  await publish.getByRole('combobox', {name:'Scope',exact:true}).selectOption('selected');
+  const profile = makePressTestProfile();
+  const chooser = publish.getByTestId('press-profile-file');
+  await chooser.setInputFiles({name:'bad.icc',mimeType:'application/vnd.iccprofile',buffer:Buffer.alloc(144)});
+  await expect(publish.getByRole('alert')).toContainText('CMYK');
+  const review = publish.getByRole('button', {name:'Prepare preview',exact:true});
+  await expect(review).toBeDisabled();
+  await chooser.setInputFiles({name:'OMS test press.icc',mimeType:'application/vnd.iccprofile',buffer:Buffer.from(profile)});
+  await expect(publish.getByText('OMS test press',{exact:true})).toBeVisible();
+  await review.click();
+  const download = publish.getByRole('button', {name:'Download',exact:true});
+  await expect(download).toBeEnabled();
+  const done = page.waitForEvent('download');
+  await download.click();
+  const text = readFileSync((await (await done).path())!, 'ascii');
+  const recipe = pressTestRecipe.map(v => Number((v / 255).toFixed(7))).join(' ');
+  expect(text).toContain(recipe + ' k');
+  expect(text).toContain(recipe + ' K');
+  expect(text).toContain('/OutputIntents');
+  expect(text).toContain('/DestOutputProfile');
+  expect(text).toContain(Buffer.from(profile).toString('hex') + '>');
+  await publish.getByRole('button', {name:'Remove profile'}).click();
+  await expect(download).toBeDisabled();
 });

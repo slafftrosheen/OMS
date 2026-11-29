@@ -3,9 +3,12 @@ import {
   transformAppearance,
   type VectorAppearance,
 } from "./cad-appearance";
+import { validPrintInk, type PrintInk } from './cad-print-ink';
 import type { CadContour } from "./cad-curves";
 /** Plain data only: never persist imported SVG, CSS, URLs or executable markup. */
 export interface VectorPaint extends VectorAppearance {
+  fillInk?: PrintInk;
+  strokeInk?: PrintInk;
   fill: string;
   stroke: string;
   strokeWidth: number;
@@ -58,6 +61,8 @@ export function validVectorPaint(value: unknown): value is VectorPaint {
   return (
     !!p &&
     validAppearance(p) &&
+    (p.fillInk === undefined || validPrintInk(p.fillInk)) &&
+    (p.strokeInk === undefined || validPrintInk(p.strokeInk)) &&
     [p.fill, p.stroke].every(
       (c) => typeof c === "string" && /^(none|#[0-9a-f]{6})$/i.test(c),
     ) &&

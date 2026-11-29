@@ -39,7 +39,7 @@ export function cadAppearanceGeometry(shape: TLShape) {
 export function cadShapePaint(shape: TLShape): VectorPaint {
   const paint = vectorPaint(shape.meta, (shape.props as any).color);
   if (shape.type === 'cad-arc' || shape.type === 'cad-path' && !(shape.props as any).closed) {
-    paint.fill = 'none'; delete paint.gradient; delete paint.raster;
+    paint.fill = 'none'; delete paint.fillInk; delete paint.gradient; delete paint.raster;
   }
   return paint;
 }

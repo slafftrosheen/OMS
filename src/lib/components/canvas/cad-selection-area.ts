@@ -73,6 +73,24 @@ function polygonArea(contours: CadContour[], evenOdd: boolean, tolerance: number
   return { area: Math.abs(doubleArea) / (2 * GRID * GRID), approximate, work };
 }
 
+/** Even-odd fill is a subset of nonzero fill for the same paths. Compare
+ * the two regions on the same bounded physical grid before writing a format
+ * with only even-odd fill. The emitted curves themselves stay unflattened. */
+export function compatibleEvenOddFill(contoursMm: CadContour[], budget: { remaining: number }): boolean {
+  try {
+    if (budget.remaining < 3) return false;
+    const evenOdd = polygonArea(contoursMm, true, .001, budget.remaining);
+    budget.remaining -= evenOdd.work;
+    if (budget.remaining < 3) return false;
+    const nonzero = polygonArea(contoursMm, false, .001, budget.remaining);
+    budget.remaining -= nonzero.work;
+    return Math.abs(evenOdd.area - nonzero.area) <= 1e-12;
+  } catch (error) {
+    if (error instanceof AreaLimit) budget.remaining = Math.max(0, budget.remaining - error.work);
+    return false;
+  }
+}
+
 function localArea(editor: Editor, shape: TLShape, tolerance: number, budget: number): ObjectArea | null {
   const p = shape.props as Record<string, any>;
   if (shape.type === 'line' || shape.type === 'cad-path' && !p.closed) return null;

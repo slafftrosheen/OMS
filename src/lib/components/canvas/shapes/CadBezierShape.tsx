@@ -1,3 +1,5 @@
+import { readBSpline, splineMetadata } from '../cad-bspline-controls';
+import { editingBSpline, movedBSplineControls } from '../cad-bspline-edit';
 import {snapCadHandle} from '../cad-snap';
 import React from "react";
 import { VectorArtwork } from "../VectorArtwork";
@@ -341,29 +343,50 @@ export class CadBezierShapeUtil extends ShapeUtil<CadBezierShape> {
   override toSvg(shape: CadBezierShape) {
     return this.path(shape);
   }
-  override onResize: TLOnResizeHandler<CadBezierShape> = (shape, info) => ({
-    props: {
-      contours: mapContours(shape.props.contours, (p) => ({
-        x: p.x * info.scaleX,
-        y: p.y * info.scaleY,
-      })),
-    },
-    meta: {
-      ...shape.meta,
-      omsVectorPaint: paintMetadata(
-        transformAppearance(vectorPaint(shape.meta, shape.props.color), [
-          info.scaleX,
-          0,
-          0,
-          info.scaleY,
-          0,
-          0,
-        ]),
-      ),
-    },
-  });
+  override onBeforeCreate = (shape: CadBezierShape) => this.checkSplineMetadata(shape);
+  override onBeforeUpdate = (previous: CadBezierShape, next: CadBezierShape) => {
+    if (previous.props.contours !== next.props.contours || previous.meta.omsBSpline !== next.meta.omsBSpline)
+      return this.checkSplineMetadata(next);
+  };
+  private checkSplineMetadata(shape: CadBezierShape) {
+    if (shape.meta.omsBSpline && !readBSpline(shape)) {
+      const meta = { ...shape.meta };
+      delete meta.omsBSpline;
+      return { ...shape, meta };
+    }
+  }
+  override onResize: TLOnResizeHandler<CadBezierShape> = (shape, info) => {
+    const controls = readBSpline(shape);
+    return {
+      props: { contours: mapContours(shape.props.contours, p => ({ x: p.x * info.scaleX, y: p.y * info.scaleY })) },
+      meta: {
+        ...shape.meta,
+        ...(controls ? { omsBSpline: splineMetadata(controls.map(p => ({ x: p.x * info.scaleX, y: p.y * info.scaleY }))) } : {}),
+        omsVectorPaint: paintMetadata(transformAppearance(vectorPaint(shape.meta, shape.props.color),
+          [info.scaleX, 0, 0, info.scaleY, 0, 0])),
+      },
+    };
+  };
   override getHandles(shape: CadBezierShape): TLHandle[] {
     if (!isCadNodeEditing(this.editor) || this.editor.getOnlySelectedShape()?.id !== shape.id) return [];
+    const spline = editingBSpline(this.editor);
+    if (spline) {
+      const points = spline.controls, indices: number[] = [];
+      if (points.length <= 160) indices.push(...points.keys());
+      else {
+        const viewport = this.editor.getViewportPageBounds(), transform = this.editor.getShapePageTransform(shape);
+        const step = Math.max(12 / this.editor.getZoomLevel(), Math.sqrt(viewport.w * viewport.h / 128)), cells = new Set<string>();
+        if (spline.active !== undefined) indices.push(spline.active);
+        for (let i = 0; i < points.length && indices.length < 160; i++) {
+          const p = transform.applyToPoint(points[i]), key = Math.floor(p.x / step) + ':' + Math.floor(p.y / step);
+          if (i !== spline.active && viewport.containsPoint(p, 10 / this.editor.getZoomLevel()) && !cells.has(key)) {
+            cells.add(key); indices.push(i);
+          }
+        }
+      }
+      const order = getIndices(indices.length);
+      return indices.map((i, n) => ({ id: 'bspline:' + i, index: order[n], type: 'vertex', ...points[i], canSnap: false }));
+    }
     const contours = shape.props.contours;
     const dense = contours.reduce((count, contour) => count + contour.nodes.length, 0) > 128;
     const active = dense ? getSelectedCadNode(this.editor) : null;
@@ -418,6 +441,12 @@ export class CadBezierShapeUtil extends ShapeUtil<CadBezierShape> {
     { handle },
   ) => {
     try { assertCadEditable(this.editor, [shape.id]); } catch { return; }
+    if (handle.id.startsWith('bspline:')) {
+      const spline = editingBSpline(this.editor), controls = readBSpline(shape);
+      if (!spline || spline.shape.id !== shape.id || !controls) return;
+      const point = this.editor.inputs.shiftKey ? handle : snapCadHandle(this.editor, shape, handle);
+      return movedBSplineControls(shape, controls, spline.indices, Number(handle.id.slice(8)), point) ?? undefined;
+    }
     const [ci, ni, kind] = handle.id.split(":"),
       list = structuredClone(shape.props.contours),
       node = list[Number(ci)]?.nodes[Number(ni)];

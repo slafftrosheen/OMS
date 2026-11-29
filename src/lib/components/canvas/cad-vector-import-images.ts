@@ -1,20 +1,15 @@
-import type { Editor } from '@tldraw/tldraw';
+import type { Editor, TLShapeId } from '@tldraw/tldraw';
 import { validRasterReference } from './cad-appearance';
-import { storeCanvasImage, type CanvasStoredImage } from './cad-asset-store';
+import { canvasFileDestination, storeCanvasImage, type CanvasStoredImage } from './cad-asset-store';
 import { applyCadPlan, cadRevision, type CadPlan } from './cad-plans';
 import type { VectorPaint } from './cad-paint';
-import { getOrderBridge } from './state-bridge';
 import { paintMetadata } from './cad-vector';
 
 type StagedImage = { file: File; url: string; stored?: CanvasStoredImage };
-const destination = (editor: Editor) => {
-  const bridge = getOrderBridge(editor);
-  return JSON.stringify([bridge?.toolkitBoardId, bridge?.orderId, !!bridge?.onStoreCanvasFile]);
-};
 
 /** One review owns the local file bytes, preview URLs and any completed uploads. */
 export function createVectorImportImages(editor: Editor) {
-  const target = destination(editor), images = new Map<string, StagedImage>();
+  const target = canvasFileDestination(editor), images = new Map<string, StagedImage>();
   let disposed = false, applying = false;
   function referencedImages(plan: CadPlan) {
     const referenced = new Map<string, StagedImage>();
@@ -47,16 +42,16 @@ export function createVectorImportImages(editor: Editor) {
       disposed = true;
       for (const [id, image] of images) discard(id, image);
     },
-    async apply(plan: CadPlan, signal: AbortSignal): Promise<boolean> {
+    async apply(plan: CadPlan, signal: AbortSignal, onCreated?: (ids: TLShapeId[]) => void): Promise<boolean> {
       const check = () => {
         if (disposed || signal.aborted) throw new Error('cancelled');
         if (editor.getInstanceState().isReadonly) throw new Error('readonly');
-        if (destination(editor) !== target || cadRevision(editor) !== plan.revision) throw new Error('stale');
+        if (canvasFileDestination(editor) !== target || cadRevision(editor) !== plan.revision) throw new Error('stale');
       };
       check();
       if (applying) throw new Error('busy');
       const referenced = referencedImages(plan);
-      if (!referenced.size) return applyCadPlan(editor, plan);
+      if (!referenced.size) return applyCadPlan(editor, plan, onCreated);
       applying = true;
       try {
         for (const image of referenced.values()) {
@@ -81,7 +76,7 @@ export function createVectorImportImages(editor: Editor) {
             ...paint, raster: { ...raster, fileId: stored.id, png: stored.url },
           }) } };
         });
-        return applyCadPlan(editor, { ...plan, shapes });
+        return applyCadPlan(editor, { ...plan, shapes }, onCreated);
       } finally { applying = false; }
     },
   };

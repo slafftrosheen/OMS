@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 
 const scene = (page: Page) => page.evaluate(() => (window as any).__drawingFixture.inspect());
@@ -15,6 +16,89 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} edits a curve and downloads a native CDR, then restores its sheet on import`, async ({page}) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    await expect.poll(async () => (await scene(page)).selected).toEqual(['shape:corel-a']);
+    await page.keyboard.press('ArrowRight');
+    await page.getByTestId('drawing-export').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Export CorelDRAW (CDR)…' }).click();
+    const panel = page.getByTestId('native-cdr-export');
+    await expect(panel).toHaveAttribute('open', '');
+    await panel.getByRole('button', { name: 'Prepare preview' }).click();
+    const save = panel.getByRole('button', { name: 'Download edited CDR' });
+    await expect(save).toBeEnabled();
+    const download = page.waitForEvent('download');
+    await save.click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('OMS-drawing.cdr');
+    const data = await readFile((await file.path())!);
+    expect(data.subarray(0, 4).toString()).toBe('RIFF');
+    expect(data.subarray(8, 12).toString()).toBe('CDR6');
+    expect(data.readUInt32LE(4) + 8).toBe(data.length);
+    await page.getByTestId('drawing-undo').click();
+    await expect(save).toBeDisabled();
+
+    const beforeImport = await scene(page);
+    const existing = beforeImport.shapes.map((shape: { id: string }) => shape.id);
+    const config = data.indexOf('mcfg') + 8;
+    expect(config).toBeGreaterThan(8);
+    const sheet = { widthMm: data.readInt32LE(config + 28) / 10000, heightMm: data.readInt32LE(config + 32) / 10000 };
+    let serverConversions = 0;
+    await page.route('**/api/canvas/convert-vector?*', route => {
+      serverConversions++;
+      return route.abort();
+    });
+    const intake = page.getByTestId('vector-import');
+    await intake.locator('input[type=file]').setInputFiles({
+      name: file.suggestedFilename(), mimeType: 'application/vnd.corel-draw', buffer: data,
+    });
+    await intake.getByLabel('Keep the original CDR as a private attachment').uncheck();
+    await intake.getByRole('checkbox', {name:'Use source sheet size and original positions'}).check();
+    await intake.getByRole('button', {name:'Prepare preview',exact:true}).click();
+    await intake.getByTestId('vector-apply').click();
+    const reimported = () => scene(page).then(state => state.shapes.filter(
+      (shape: { id: string; type: string }) => !existing.includes(shape.id) && shape.type === 'cad-bezier'));
+    await expect.poll(async () => (await reimported()).length).toBe(1);
+    const contours = (await reimported())[0].props.contours;
+    expect(contours).toHaveLength(2);
+    const min = (axis: 'x' | 'y') => Math.min(...contours.flatMap((c: {nodes: {x: number; y: number}[]}) => c.nodes.map(p => p[axis])));
+    const pxPerMm = 96 / 25.4;
+    expect(min('x')).toBeCloseTo((sheet.widthMm * pxPerMm - 160) / 2, 2);
+    expect(min('y')).toBeCloseTo((sheet.heightMm * pxPerMm - 100) / 2, 2);
+    expect((await scene(page)).page.meta.omsPageSize).toEqual(sheet);
+    expect(serverConversions).toBe(0);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await reimported()).length).toBe(0);
+    expect((await scene(page)).page.meta.omsPageSize).toEqual(beforeImport.page.meta.omsPageSize);
+  });
+
+  test(`${mode} assigns independent process and spot print inks to a sign outline`, async ({page}) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const objectMenu = page.locator('[data-drawing-menu="object"]');
+    await objectMenu.locator(':scope > summary').click();
+    await objectMenu.locator('[data-drawing-submenu="appearance"] > summary').click();
+    await objectMenu.locator('[data-command="printInks"]').click();
+    const panel = page.getByTestId('drawing-print-inks');
+    await expect(panel.getByLabel('Apply ink to')).toHaveValue('fill');
+    for (const [label, value] of [['Cyan (%)','15.5'],['Magenta (%)','10'],['Yellow (%)','0'],['Black (%)','25']]) {
+      await panel.getByRole('spinbutton', {name: label, exact: true}).fill(value);
+    }
+    await panel.getByRole('button', {name:'Apply ink',exact:true}).click();
+    const paint = async () => (await artwork(page)).find((shape: any) => shape.id === 'shape:corel-a').meta.omsVectorPaint;
+    await expect.poll(async () => (await paint()).fillInk).toEqual({kind:'process', c:15.5, m:10, y:0, k:25});
+    await panel.getByLabel('Apply ink to').selectOption('stroke');
+    await panel.getByLabel('Ink model').selectOption('spot');
+    await panel.getByLabel('Plate name').fill('White underbase');
+    await panel.getByLabel('Tint (%)').fill('72.5');
+    await panel.getByRole('button', {name:'Apply ink',exact:true}).click();
+    await expect.poll(async () => (await paint()).strokeInk).toMatchObject({kind:'spot', name:'White underbase', tint:72.5});
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    expect((await paint()).strokeInk.name).toBe('White underbase');
+    expect((await paint()).fillInk.c).toBe(15.5);
+  });
+
   test(`${mode} fits existing lettering to a circle from the Text menu`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}&text=1`);

@@ -1,3 +1,4 @@
+import { readBSpline, splineMetadata } from './cad-bspline-controls';
 import { Box, computed, createShapeId, getIndexBetween, type Editor, type Signal, type TLLineShape, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
 import { canRotateDrawingShape } from './drawing-radial';
@@ -289,6 +290,8 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
     }
     if (shape.type === 'cad-path' && !validCadPoints((props as any).points, (props as any).closed))
       throw new CadOperationError('bounds');
+    const spline = readBSpline(shape);
+    if (spline) meta.omsBSpline = splineMetadata(spline.map(localPoint));
     const paint = meta.omsVectorPaint;
     // A gradient's own matrix receives exactly the same local affine map as
     // its curve. Solid paint, physical stroke width and dashes are retained.

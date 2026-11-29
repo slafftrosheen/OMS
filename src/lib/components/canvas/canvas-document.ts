@@ -1,6 +1,6 @@
 import type { Editor, TLShapeId } from '@tldraw/tldraw';
 
-type Draft = { id: TLShapeId; props: Record<string, unknown> | null } | null;
+type Draft = { id: TLShapeId; props: Record<string, unknown> | null; meta?: Record<string, unknown> } | null;
 const drafts = new WeakMap<Editor, () => Draft>();
 
 /** A tool describes committed geometry without completing the user's gesture.
@@ -29,7 +29,7 @@ export function captureCanvasDocument(editor: Editor) {
   if (!draft || !document.store[draft.id]) return { document };
   const store = { ...document.store }, shape = store[draft.id];
   if (shape.typeName !== 'shape') return { document };
-  if (draft.props) store[draft.id] = { ...shape, props: { ...shape.props, ...draft.props } } as typeof shape;
+  if (draft.props) store[draft.id] = { ...shape, ...(draft.meta ? { meta: { ...shape.meta, ...draft.meta } } : {}), props: { ...shape.props, ...draft.props } } as typeof shape;
   else {
     delete store[draft.id];
     for (const [id, record] of Object.entries(store)) {

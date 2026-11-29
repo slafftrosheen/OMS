@@ -24,8 +24,35 @@ for (const mode of ['idea', 'order']) {
     };
     await expect.poll(selectedNodes).toBe(3);
     await page.keyboard.press('F10');
+    const controls = page.getByTestId('drawing-edit-bspline');
+    await controls.click();
+    const polygon = page.getByTestId('drawing-bspline-controls');
+    await expect(polygon).toBeVisible();
+    const saved = async () => {
+      const { shapes, selected } = await scene();
+      return shapes.find((s: any) => selected.includes(s.id))?.meta.omsBSpline?.controls;
+    };
+    const before = await saved();
+    expect(before).toHaveLength(5);
+    const toScreen = (point: number[]) => page.evaluate(p => (window as any).__drawingFixture.pagePoint({ x:p[0], y:p[1] }), point);
+    const second = await toScreen(before[1]);
+    await page.mouse.move(second.x, second.y); await page.mouse.down();
+    await page.mouse.move(second.x + 14, second.y + 21, { steps: 8 }); await page.mouse.up();
+    await expect.poll(async () => (await saved())[1]).not.toEqual(before[1]);
+    await expect(page.getByRole('spinbutton', { name: 'Control point number' })).toHaveValue('2');
+    const coordinate = page.getByRole('spinbutton', { name: 'Control X (mm)' });
+    await coordinate.fill('125'); await coordinate.press('Enter');
+    await expect(coordinate).toHaveValue('125');
+    await page.getByRole('button', { name: 'Insert control between neighbours' }).click();
+    await expect.poll(saved).toHaveLength(6);
+    await page.keyboard.press('Control+z');
+    await expect.poll(saved).toHaveLength(5);
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    await expect.poll(saved).toHaveLength(5);
+    await controls.click();
     await page.getByTestId('drawing-cad-nodes').getByRole('button', { name: 'Split next segment', exact: true }).click();
     await expect.poll(selectedNodes).toBe(4);
+    expect(await saved()).toBeUndefined();
   });
 
   test(`${mode} draws an editable three-point curve from a dragged baseline and a curvature pick`, async ({ page }) => {

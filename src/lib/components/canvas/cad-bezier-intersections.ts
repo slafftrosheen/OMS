@@ -27,7 +27,7 @@ function scalarAt(d: number[], t: number): number {
  * tessellation-dependent crossings and closed-form cubic cancellation. Work
  * is bounded by two derivative roots and 64 bisections per monotone span.
  * Collinear overlaps have no isolated intersection and produce no targets. */
-export function lineCubicIntersections(a: CadPoint, b: CadPoint, points: CadPoint[]): CadPoint[] {
+export function lineCubicContacts(a: CadPoint, b: CadPoint, points: CadPoint[]): Array<{ t: number; u: number; point: CadPoint }> {
   if (points.length !== 4 || ![a, b, ...points].every(validCadPoint)) return [];
   const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
   if (length === 0 || !Number.isFinite(length)) return [];
@@ -56,11 +56,16 @@ export function lineCubicIntersections(a: CadPoint, b: CadPoint, points: CadPoin
     }
     add((lo + hi) / 2);
   }
-  const result: CadPoint[] = [];
+  const result: Array<{ t: number; u: number; point: CadPoint }> = [];
   for (const t of roots.sort((a, b) => a - b)) {
     const point = cubicAt(points, t), along = (point.x - a.x) * ux + (point.y - a.y) * uy;
     if (along < -epsilon || along > length + epsilon || Math.abs(signedDistance(point)) > epsilon * 2) continue;
-    if (validCadPoint(point) && !result.some(p => Math.hypot(p.x - point.x, p.y - point.y) <= epsilon)) result.push(point);
+    if (validCadPoint(point) && !result.some(hit => Math.hypot(hit.point.x - point.x, hit.point.y - point.y) <= epsilon))
+      result.push({ t, u: Math.min(1, Math.max(0, along / length)), point });
   }
   return result;
+}
+
+export function lineCubicIntersections(a: CadPoint, b: CadPoint, points: CadPoint[]): CadPoint[] {
+  return lineCubicContacts(a, b, points).map(hit => hit.point);
 }

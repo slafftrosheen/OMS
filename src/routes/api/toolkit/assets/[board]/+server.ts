@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { requireToolkitManager } from '$lib/server/toolkit/access';
 import { isUuid, validatedToolkitFile, signatureMatches, MAX_TOOLKIT_ASSET_BYTES, TOOLKIT_ASSET_BUCKET, toolkitUploadReadiness } from '$lib/server/toolkit/assets';
 
+import { CDR_SOURCE_MIME, CDR_SOURCE_MAX_BYTES } from '$lib/files/cdr-source-limits';
+
 const noStore = { 'Cache-Control': 'private, no-store' };
 /** Called before uploading so the browser can report a startup limit mismatch
  * instead of attempting an upload that the adapter will abruptly disconnect. */
@@ -31,8 +33,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     // Read/list checks do not prove writes. The R11 smoke test performs a
     // real authenticated upload, verified download and library lookup.
     storageWriteVerified: false,
-    formats: ['PNG','JPEG','WebP','GIF','PDF','MP4','WebM','MP3','WAV','Ogg','M4A'],
+    formats: ['PNG','JPEG','WebP','GIF','PDF','CDR','MP4','WebM','MP3','WAV','Ogg','M4A'],
     maximumFileBytes: MAX_TOOLKIT_ASSET_BYTES,
+    maximumCdrBytes: CDR_SOURCE_MAX_BYTES,
     ...(!capacity.ready ? { error: 'The OMS server upload limit is below 26 MB. Set BODY_SIZE_LIMIT=32M in the systemd service environment, restart OMS, and check the proxy client_max_body_size.' } : {})
   }, { status: capacity.ready ? 200 : 503, headers: noStore });
 };
@@ -43,7 +46,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
   const capacity = toolkitUploadReadiness(process.env.BODY_SIZE_LIMIT);
   if (!capacity.ready) throw error(503, 'Upload not configured: set BODY_SIZE_LIMIT=32M and restart OMS');
   const declaredSize = Number(request.headers.get('content-length') ?? 0);
-  if (declaredSize && declaredSize > MAX_TOOLKIT_ASSET_BYTES + 1024 * 1024) {
+  if (declaredSize && declaredSize > CDR_SOURCE_MAX_BYTES + 1024 * 1024) {
     throw error(413, 'File exceeds upload limit');
   }
   const { data: board, error: lookupError } = await locals.supabase
@@ -54,13 +57,14 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
   try { form = await request.formData(); }
   catch { throw error(413, 'Could not read upload. Check file size and reverse-proxy body limit.'); }
   const entry = form.get('file');
-  if (!(entry instanceof File)) throw error(400, 'Choose an image, PDF, video or audio file');
+  if (!(entry instanceof File)) throw error(400, 'Choose an image, PDF, CDR, video or audio file');
   const file = entry;
-  const { mime, name } = validatedToolkitFile(file); 
+  const { mime, name } = validatedToolkitFile(file);
   // Reject before loading into memory. SvelteKit already enforces a global
-  // request limit, and this route enforces the tighter 25 MiB per-file cap.
+  // request limit, and this route enforces its format-specific per-file cap.
   const buffer = Buffer.from(await file.arrayBuffer());
-  if (!signatureMatches(mime, buffer.subarray(0, 16))) throw error(415, 'File contents do not match the declared format');
+  const valid = mime === CDR_SOURCE_MIME ? signatureMatches(mime, buffer) : signatureMatches(mime, buffer.subarray(0, 16));
+  if (!valid) throw error(415, 'File contents do not match the declared format');
   const id = randomUUID();
   const path = `${params.board}/${id}`;
   const { error: uploadError } = await locals.supabase.storage

@@ -37,12 +37,15 @@ test('generated exports return the original attachment and commit the file and l
       GRANT SELECT, INSERT ON files, order_files TO authenticated;
     `);
     await db.exec(await readFile(migration, 'utf8'));
+    const cdrMigration = await readFile(new URL('../../supabase/migrations/20261130000002_canvas_cdr_exports.sql', import.meta.url), 'utf8');
+    await db.exec(cdrMigration);
+    await db.exec(cdrMigration);
     await db.exec(`SET ROLE authenticated; SET request.jwt.claim.sub = '${actor}';`);
     const path = (attempt, orderId = order) => `orders/${orderId}/${actor}/${attempt}-panel.eps`;
     const register = async ({ orderId = order, fileId = file, storageKey = path(file), fingerprint = digest,
-      pocket = 'laser', mime = 'application/postscript' } = {}) => (await db.query(
+      pocket = 'laser', mime = 'application/postscript', name = 'panel.eps', bytes = 2048 } = {}) => (await db.query(
       'SELECT public.register_canvas_export($1,$2,$3,$4,$5,$6,$7,$8,$9) AS file',
-      [orderId, fileId, pocket, 'panel.eps', 'panel.eps', storageKey, 2048, mime, fingerprint]
+      [orderId, fileId, pocket, name, name, storageKey, bytes, mime, fingerprint]
     )).rows[0].file;
     const saved = await register();
     assert.equal(saved.id, file);
@@ -57,6 +60,16 @@ test('generated exports return the original attachment and commit the file and l
     await assert.rejects(register({ orderId: otherOrder, fileId: retry, storageKey: path(retry, otherOrder) }), { code: '42501' });
     assert.deepEqual((await db.query('SELECT id FROM files')).rows, [{ id: file }]);
     assert.deepEqual((await db.query('SELECT file_id FROM order_files')).rows, [{ file_id: file }]);
+    const cdr = { fileId: retry, name: 'panel.cdr', mime: 'application/vnd.corel-draw',
+      storageKey: path(retry).replace('panel.eps', 'panel.cdr'), bytes: 31457280 };
+    const native = await register(cdr);
+    assert.equal(native.mimetype, cdr.mime);
+    assert.equal(native.size, cdr.bytes);
+    assert.deepEqual(await register(cdr), native);
+    await assert.rejects(register({ ...cdr, bytes: 31457281 }), { code: '22023' });
+    await assert.rejects(register({ ...cdr, name: 'panel.pdf' }), { code: '22023' });
+    await assert.rejects(register({ bytes: 26214401 }), { code: '22023' });
+
 
     await db.exec(`SET request.jwt.claim.sub = '${colleague}';`);
     await assert.rejects(register({ storageKey: path(retry).replace(actor, colleague) }), { code: '42501' });

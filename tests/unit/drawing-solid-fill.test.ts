@@ -4,6 +4,10 @@ import type {Editor,TLShape} from '@tldraw/tldraw';
 import {applyDrawingSolidFill,drawingSolidFillSource,applyDrawingSelectionFill,readPropertyPaintSelection} from '../../src/lib/components/canvas/drawing-solid-fill';
 import {VECTOR_DEFAULT_PAINT} from '../../src/lib/components/canvas/cad-paint';
 
+import { applyDrawingPrintInk, documentSpotInks } from '../../src/lib/components/canvas/drawing-print-ink';
+import { validPrintInk, getPrintInk, inkPreviewHex, rgbToProcessCMYK } from '../../src/lib/components/canvas/cad-print-ink';
+import { cadPalettePatch } from '../../src/lib/components/canvas/drawing-palette';
+import { paintMetadata, vectorPaint } from '../../src/lib/components/canvas/cad-vector';
 const node=(x:number,y:number)=>({x,y,inX:0,inY:0,outX:0,outY:0,mode:'corner'});
 const contour={closed:true,nodes:[node(0,0),node(80,0),node(80,40),node(0,40)]};
 const gradient={type:'linear',matrix:[1,0,0,1,0,0],start:[0,0],end:[80,0],r0:0,r1:1,stops:[{offset:0,color:'#123456'},{offset:1,color:'#abcdef'}]};
@@ -145,5 +149,73 @@ describe('Properties paint selection',()=>{
   f.refuse(f.second.id);
   assert.equal(applyDrawingSelectionFill(f.editor,[f.first,f.second],'none'),false);
   assert.deepEqual([...f.records],before);
+ });
+});
+
+describe('process and spot inks in the shared CAD paint task', () => {
+ const process = { kind: 'process', c: 20.25, m: 44, y: 0, k: 12.5 } as const;
+ const spot = { kind:'spot', name:'Balta — White', tint:35.5, alternate:{c:0,m:0,y:0,k:0} } as const;
+ const envWithPages = () => {
+  const env=setup();
+  Object.assign(env.editor,{getPages:()=>[{id:'page:test'},{id:'page:other'}],getPageShapeIds:(page:{id:string})=>
+   new Set([...env.records.values()].filter(shape=>shape.parentId===page.id).map(s=>s.id))});
+  return env;
+ };
+ it('preserves the exact process recipe and spot tint through JSON and view changes', () => {
+  const env=envWithPages();
+  const current=()=>env.editor.getOnlySelectedShape()!;
+  const paint=()=>vectorPaint(current().meta);
+  assert.equal(applyDrawingPrintInk(env.editor,[current()],'fill',process),'applied');
+  assert.deepEqual(getPrintInk(paint(),'fill'),process);
+  assert.equal(paint().gradient,undefined);
+  assert.equal(current().meta.omsMaterialTexture,null);
+  const before=current();
+  assert.equal(applyDrawingPrintInk(env.editor,[current()],'stroke',spot),'applied');
+  assert.deepEqual(getPrintInk(JSON.parse(JSON.stringify(paint())),'stroke'),spot);
+  assert.deepEqual(getPrintInk(paint(),'fill'),process);
+  assert.equal(paint().fill,inkPreviewHex(process));
+  assert.equal(paint().stroke,inkPreviewHex(spot));
+  assert.equal(current().rotation,before.rotation);
+  assert.equal(paint().strokeWidth,3);
+  env.undo();assert.deepEqual(current(),before);
+ });
+ it('rejects invalid ink names and recipes, stale selections, open fills, and locked artwork', () => {
+  const env=envWithPages(),shape=env.editor.getOnlySelectedShape()!;
+  for(const name of ['Black','none','All','Untrimmed ','','Bad\nPlate','Bad\u202ePlate']) assert.equal(validPrintInk({...spot,name}),false);
+  for(const value of [101,-1,NaN,Infinity,'1']) assert.equal(validPrintInk({...process,c:value}),false);
+  assert.equal(applyDrawingPrintInk(env.editor,[structuredClone(shape)],'stroke',spot),'unavailable');
+  env.records.set(shape.id,{...shape,isLocked:true});
+  assert.equal(applyDrawingPrintInk(env.editor,[env.editor.getOnlySelectedShape()!],'fill',process),'unavailable');
+  const open=setup(artwork('cad-path',{closed:false,points:[{x:0,y:0},{x:50,y:50}]}));
+  assert.equal(applyDrawingPrintInk(open.editor,[open.editor.getOnlySelectedShape()!],'fill',process),'unavailable');
+ });
+ it('resolves spot alternatives across sheets, allows different tints and rejects conflicting alternatives atomically',()=>{
+  const env=envWithPages(),shape=env.editor.getOnlySelectedShape()!;
+  const remote={...structuredClone(shape),id:'shape:other' as TLShape['id'],parentId:'page:other' as TLShape['parentId'],meta:{omsVectorPaint:paintMetadata({
+   ...VECTOR_DEFAULT_PAINT,stroke:inkPreviewHex(spot),strokeInk:spot
+  })}} as TLShape;
+  env.records.set(remote.id,remote);
+  assert.deepEqual(documentSpotInks(env.editor).definitions.get(spot.name),spot.alternate);
+  assert.equal(applyDrawingPrintInk(env.editor,[shape],'stroke',{...spot,alternate:{...spot.alternate,k:40}}),'conflict');
+  assert.equal(env.marks.size,0);
+  assert.equal(applyDrawingPrintInk(env.editor,[shape],'stroke',{...spot,tint:80}),'applied');
+ });
+ it('removes only the replaced ink even if the RGB palette swatch has the same screen colour',()=>{
+  const env=envWithPages(), current=()=>env.editor.getOnlySelectedShape()!;
+  assert.equal(applyDrawingPrintInk(env.editor,[current()],'fill',spot),'applied');
+  assert.equal(applyDrawingPrintInk(env.editor,[current()],'stroke',process),'applied');
+  const next=cadPalettePatch(current(),inkPreviewHex(spot),'fill')!;
+  const paint=vectorPaint(next.meta);
+  assert.equal(getPrintInk(paint,'fill'),undefined);
+  assert.deepEqual(getPrintInk(paint,'stroke'),process);
+  assert.equal(applyDrawingPrintInk(env.editor,[current()],'stroke',null),'applied');
+  assert.equal(vectorPaint(current().meta).stroke,inkPreviewHex(process));
+  assert.equal(getPrintInk(vectorPaint(current().meta),'stroke'),undefined);
+ });
+ it('round-trips unassigned RGB channels through the device fallback without changing process channel precision',()=>{
+  for(const hex of ['#000000','#ffffff','#ff0000','#00ffff','#f4a035','#123456'])
+   assert.equal(inkPreviewHex({kind:'process',...rgbToProcessCMYK(hex)}),hex);
+  assert.equal(inkPreviewHex({...spot,alternate:{c:100,m:0,y:0,k:0},tint:50}),'#80ffff');
+  assert.equal(inkPreviewHex({...spot,tint:0}),'#ffffff');
  });
 });

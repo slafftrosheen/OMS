@@ -3,8 +3,11 @@ import { getOrderBridge } from "./state-bridge";
 import { base } from "$app/paths";
 import { announceOrderFilesChanged } from "$lib/order/order-files-client";
 export type CanvasStoredImage = { id: string; url: string };
-/** Reuses the existing private, authenticated file contracts. No new bucket,
- * public URL, or database migration is required. */
+export const canvasFileDestination = (editor: Editor) => {
+  const bridge = getOrderBridge(editor);
+  return JSON.stringify([bridge?.toolkitBoardId, bridge?.orderId, !!bridge?.onStoreCanvasFile]);
+};
+/** Stores a private source or raster in the host canvas's current board or order. */
 export async function storeCanvasImage(
   editor: Editor,
   file: File,

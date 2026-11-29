@@ -46,6 +46,15 @@ export async function readVectorDrawingFile(
   if (expected && expected !== kind) throw new Error('format');
   const sourcePage = kind === 'eps' ? 1 : pageNumber;
   if (!Number.isInteger(sourcePage) || sourcePage < 1 || sourcePage > 5000) throw new Error('page');
+  if (kind === 'cdr') {
+    const { readNativeCdrFile } = await import('./cad-native-cdr-reader');
+    const direct = await readNativeCdrFile(body);
+    check();
+    if (direct) {
+      if (sourcePage !== 1) throw new Error('page');
+      return { ...direct, kind: 'cdr' as const, nativeCdr: true as const, sourcePage };
+    }
+  }
   let selectedPage = sourcePage, bytes: ArrayBuffer;
   if (kind === 'eps' || kind === 'cdr' || outline) {
     let response: Response;

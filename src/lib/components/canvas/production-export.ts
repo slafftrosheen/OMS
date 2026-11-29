@@ -2,7 +2,7 @@ import type { Editor } from '@tldraw/tldraw';
 import type { CanvasDxfRelease } from '$lib/order/canvas-dxf-release';
 import { base } from '$app/paths';
 import { frameFilePocket, type ProductionFilePocket } from '$lib/order/file-pockets';
-import { MAX_ORDER_FILE_BYTES } from '$lib/order/file-limits';
+import { orderFileLimit } from '$lib/order/file-limits';
 import { announceOrderFilesChanged } from '$lib/order/order-files-client';
 import { createUuid } from '$lib/utils/id';
 import { getOrderBridge } from './state-bridge';
@@ -52,7 +52,7 @@ export async function saveProductionExport(
   if (!matchesProductionExportTarget(current, target)) throw new Error('changed');
   if (pending.has(editor)) throw new ProductionExportError('exportBusy');
   if (!file.size) throw new ProductionExportError('exportEmptyFile');
-  if (file.size > MAX_ORDER_FILE_BYTES) throw new ProductionExportError('exportAttachmentLimit');
+  if (file.size > orderFileLimit(file.name)) throw new ProductionExportError('exportAttachmentLimit');
   const { orderId, queued } = target;
   const key = JSON.stringify([orderId, pocket, queued, release?.reviewId]);
   let files = attempts.get(editor);

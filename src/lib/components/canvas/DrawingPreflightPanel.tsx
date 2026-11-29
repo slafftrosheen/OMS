@@ -19,7 +19,7 @@ export function DrawingPreflightPanel({settings,focusSequence,onOpenDxf,active}:
   if(!active||stale)clearPreflightHighlight(editor);
   return ()=>clearPreflightHighlight(editor);
  },[active,editor,filter,report,stale]);
- const issueKinds:PreflightKind[]=['open','zero','short','crossing','duplicate','shared','clipped','invalid','text','unsupported'];
+ const issueKinds:PreflightKind[]=['open','zero','short','crossing','contact','duplicate','shared','clipped','invalid','text','unsupported'];
  const display=(mm:number)=>(mm/unitMm(settings?.unit??'mm')).toLocaleString(undefined,{maximumFractionDigits:6})+' '+(settings?.unit??'mm');
  return <section ref={root} data-testid="drawing-preflight">
   <p className="drawing-help">{t('help')}</p>
@@ -47,7 +47,7 @@ export function DrawingPreflightPanel({settings,focusSequence,onOpenDxf,active}:
    {!report.issueCount?<p className="drawing-help" role="status">{t('none')}</p>:<>
     <label className="drawing-cad-field"><span>{t('filter')}</span><select value={filter} onChange={event=>setFilter(event.target.value as typeof filter)}><option value="all">{t('everything')}</option>{issueKinds.map(kind=><option key={kind} value={kind}>{t(kind)}</option>)}</select></label>
     <ul className="drawing-cad-omissions">{report.issues.map((issue,index)=>filter!=='all'&&issue.kind!==filter?null:<li key={index}>
-     <strong>{issue.name}</strong><span>{t(issue.kind)}{issue.contour!==undefined?' · '+t('contour')+' '+(issue.contour+1):''}{issue.segment!==undefined?' · '+t('segment')+' '+(issue.segment+1):''}{issue.otherSegment!==undefined?' × '+t('segment')+' '+(issue.otherSegment+1):''}</span>
+     <strong>{issue.name}</strong><span>{t(issue.kind)}{issue.contour!==undefined?' · '+t('contour')+' '+(issue.contour+1):''}{issue.segment!==undefined?' · '+t('segment')+' '+(issue.segment+1):''}{issue.otherSegment===undefined?'':issue.otherSegment===issue.segment?' · '+t('withinSegment'):' × '+t('segment')+' '+(issue.otherSegment+1)}</span>
      {issue.otherName&&<span>{t(issue.kind==='shared'?'overlapsWith':'duplicateOf')} · {issue.otherName}{issue.otherContour!==undefined?' · '+t('contour')+' '+(issue.otherContour+1):''}</span>}
      {issue.lengthMm!==undefined&&<span>{t(issue.kind==='shared'?'sharedLength':'upper')} · {display(issue.lengthMm)}</span>}
      {issue.coveringContours!==undefined&&issue.coveringContours>2&&<span>{t('coveringContours')} · {issue.coveringContours}</span>}

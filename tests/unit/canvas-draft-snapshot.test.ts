@@ -7,6 +7,7 @@ import { captureOrderCanvasSnapshot } from '../../src/lib/components/canvas/capt
 import { CadPolylineTool } from '../../src/lib/components/canvas/CadPolylineTool';
 import { CadBezierTool } from '../../src/lib/components/canvas/CadBezierTool';
 import { CadBSplineTool, openDrawingBSpline } from '../../src/lib/components/canvas/CadBSplineTool';
+import { readBSpline } from '../../src/lib/components/canvas/cad-bspline-controls';
 import { cubicPoints } from '../../src/lib/components/canvas/cad-curves';
 import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
 import { DEFAULT_CAD_SETTINGS } from '../../src/lib/components/canvas/cad-settings';
@@ -37,6 +38,16 @@ function setup(Tool: any) {
 }
 
 describe('CAD drafts at the persistence boundary', () => {
+  it('persists only confirmed original B-spline controls in mid-gesture JSON and the finished drawing', () => {
+    const f = setup(CadBSplineTool), confirmed = [[0,0],[16,72],[35,-24],[88,30],[100,0]];
+    for (const [x,y] of confirmed) f.click(x,y);
+    f.move(101,-51);
+    const mid = f.saved()[0];
+    assert.deepEqual(mid.meta.omsBSpline.controls, confirmed);
+    assert.deepEqual(readBSpline(mid), confirmed.map(([x,y]) => ({x,y})));
+    f.tool.onKeyDown({ key:'Enter' });
+    assert.deepEqual(readBSpline(f.saved()[0]), readBSpline(mid));
+  });
   it('authors exact clamped B-splines and reduces two or three controls to a line or quadratic', () => {
     const controls = [{x:0,y:0},{x:6,y:12},{x:12,y:12},{x:18,y:0},{x:24,y:6}];
     const nodes = openDrawingBSpline(controls)!.nodes;

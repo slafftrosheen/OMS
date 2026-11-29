@@ -4,8 +4,8 @@ import {createShapeId} from '@tldraw/tldraw';
 import {capturePreflightDxfScope,clearPreflightHighlight,inspectDrawingPreflight,locatePreflightIssue,preflightContourKey,readPreflightHighlight} from '../../src/lib/components/canvas/drawing-preflight';
 import {buildCadDxf} from '../../src/lib/components/canvas/cad-dxf';
 import {measureCadSelection} from '../../src/lib/components/canvas/cad-measurements';
-import {visitStraightSelfCrossings} from '../../src/lib/components/canvas/preflight-crossings';
-import {contourSegments,nodeAt} from '../../src/lib/components/canvas/cad-curves';
+import {visitSelfCrossings} from '../../src/lib/components/canvas/preflight-crossings';
+import {contourSegments,nodeAt,splitCubic} from '../../src/lib/components/canvas/cad-curves';
 import {DEFAULT_CAD_SETTINGS,cadMmPerPixel} from '../../src/lib/components/canvas/cad-settings';
 import {VECTOR_DEFAULT_PAINT} from '../../src/lib/components/canvas/cad-paint';
 const settings={...DEFAULT_CAD_SETTINGS},mm=cadMmPerPixel(settings);
@@ -65,7 +65,7 @@ describe('production drawing check',()=>{
   bow.x=7;
   assert.equal(readPreflightHighlight(f.editor),null);
  });
- it('checks straight spans within each open or closed contour and ignores endpoint touches and curved chords',()=>{
+ it('checks each individual contour, including curved spans, and ignores ordinary endpoint touches',()=>{
   const crossing=[{x:0,y:0},{x:60,y:30},{x:0,y:30},{x:60,y:0}];
   const nodes=crossing.map(nodeAt);
   const bent=structuredClone(nodes);bent[0].outX=-50;bent[0].outY=30;
@@ -74,13 +74,76 @@ describe('production drawing check',()=>{
     {closed:false,nodes:[{x:0,y:0},{x:10,y:0},{x:10,y:10},{x:5,y:0}].map(nodeAt)},
   ],color:'black'});
   const report=inspect(fixture([shape,path('simple')]));
-  assert.deepEqual(report.issues.filter(i=>i.kind==='crossing').map(i=>i.contour),[0]);
+  assert.deepEqual(report.issues.filter(i=>i.kind==='crossing').map(i=>i.contour),[0,1]);
   assert.equal(report.crossingsIncomplete,false);
+ });
+ it('locates all three interior intersections of an original cubic with a finite straight segment',()=>{
+  const nodes=[{...nodeAt({x:0,y:-8}),outX:100/3,outY:22},
+   {...nodeAt({x:100,y:8}),inX:-100/3,inY:-22},nodeAt({x:120,y:0}),nodeAt({x:-20,y:0})];
+  const curve=make('cad-bezier','sign',{contours:[{closed:false,nodes}],color:'black'}),f=fixture([curve]);
+  const report=inspectDrawingPreflight(f.editor,{...settings,unit:'cm',scale:20,originX:123,originY:321},'all');
+  const hits=report.issues.filter(i=>i.kind==='crossing'&&i.segment===0&&i.otherSegment===2);
+  assert.equal(hits.length,3);
+  hits.forEach((hit,i)=>{
+   assert.ok(Math.abs(hit.crossingPoint!.x-[20,50,80][i])<1e-8);
+   assert.ok(Math.abs(hit.crossingPoint!.y)<1e-8);
+  });
+ });
+ it('distinguishes two original Bézier crossings, one interior tangency and a near miss',()=>{
+  const check=(base:number)=>{
+   const start={...nodeAt({x:0,y:0}),outX:100/3,outY:80/3};
+   const end={...nodeAt({x:100,y:0}),inX:-100/3,inY:80/3};
+   const start2={...nodeAt({x:0,y:base}),outX:100/3,outY:40/3};
+   const end2={...nodeAt({x:100,y:base}),inX:-100/3,inY:40/3};
+   const report=inspect(fixture([make('cad-bezier','curves',{contours:[{closed:false,nodes:[start,end,start2,end2]}],color:'black'})]));
+   assert.equal(report.crossingsIncomplete,false);
+   return report.issues.filter(issue=>issue.segment===0&&issue.otherSegment===2);
+  };
+  const crossings=check(6);assert.deepEqual(crossings.map(v=>v.kind),['crossing','crossing']);
+  crossings.forEach((item,i)=>assert.ok(Math.abs(item.crossingPoint!.x-50*(1+(i?1:-1)*Math.sqrt(.4)))<1e-6));
+  const grazes=check(10);assert.deepEqual(grazes.map(v=>v.kind),['contact']);
+  assert.ok(Math.abs(grazes[0].crossingPoint!.x-50)<1e-5);
+  assert.equal(check(10.001).length,0);
+ });
+ it('marks an interior loop in a single cubic and excludes an ordinary closed seam or cusp',()=>{
+  // P(t) = 48 * (t-1/4)(t-3/4) * (1,t) visits the origin twice.
+  const first={...nodeAt({x:9,y:0}),outX:-16,outY:3},last={...nodeAt({x:9,y:9}),inX:-16,inY:-19};
+  const shape=make('cad-bezier','loop',{contours:[{closed:false,nodes:[first,last]}],color:'black'});
+  shape.x=120;shape.y=50;shape.rotation=.7;
+  const f=fixture([shape]),report=inspect(f),loops=report.issues.filter(v=>v.kind==='crossing');
+  assert.equal(loops.length,1);assert.deepEqual([loops[0].segment,loops[0].otherSegment],[0,0]);
+  assert.equal(locatePreflightIssue(f.editor,report,report.issues.indexOf(loops[0])),true);
+  const marker=readPreflightHighlight(f.editor)!.from;
+  assert.ok(Math.hypot(marker.x-120,marker.y-50)<1e-8);
+  // Semicubical parabola with a cusp at t=1/2; the parameter pair coalesces.
+  const cusp=[{x:3,y:-1},{x:-1,y:1},{x:-1,y:-1},{x:3,y:1}];
+  const seam=[{x:0,y:0},{x:30,y:80},{x:-32,y:60},{x:0,y:0}];
+  for(const segment of [cusp,seam]) assert.ok(visitSelfCrossings([segment],{remaining:100},()=>assert.fail('spurious loop')));
+ });
+ it('continues reporting after an adjacent curved segment shares an endpoint and crosses again',()=>{
+  const line=[{x:0,y:0},{x:0,y:0},{x:3,y:0},{x:3,y:0}];
+  const points=[{x:3,y:0},{x:2,y:4},{x:1,y:-4},{x:0,y:0}];
+  const hits:any[]=[];
+  visitSelfCrossings([line,points],{remaining:1000},(a,b,p,kind)=>hits.push({a,b,p,kind}));
+  assert.equal(hits.length,1);assert.equal(hits[0].kind,'crossing');
+  assert.ok(Math.abs(hits[0].p.x-1.5)<1e-10);
+ });
+ it('keeps a true crossing when either or both branches are split exactly at the contact',()=>{
+  const [a,b]=splitCubic([{x:0,y:0},{x:3,y:1},{x:7,y:9},{x:10,y:10}]);
+  const descending=[{x:0,y:10},{x:4,y:7},{x:6,y:3},{x:10,y:0}];
+  const [c,d]=splitCubic(descending);
+  const bridge=[b[3],b[3],c[0],c[0]];
+  for (const segments of [[a,b,bridge,c,d],[a,b,bridge,descending]]) {
+   const hits:any[]=[];
+   assert.ok(visitSelfCrossings(segments,{remaining:20000},(first,second,p,kind)=>hits.push({first,second,p,kind})));
+   assert.equal(hits.length,1);assert.equal(hits[0].kind,'crossing');
+   assert.ok(Math.hypot(hits[0].p.x-5,hits[0].p.y-5)<1e-8);
+  }
  });
  it('bounds crossing checks on dense paths without treating a partial scan as complete',()=>{
   const nodes=Array.from({length:31},(_,i)=>nodeAt({x:i%2?100:0,y:(i*13)%31}));
   const segments=[...contourSegments({nodes,closed:false})],budget={remaining:4};
-  assert.equal(visitStraightSelfCrossings(segments,budget,()=>{}),false);
+  assert.equal(visitSelfCrossings(segments,budget,()=>{}),false);
   assert.equal(budget.remaining,0);
   const dense=path('dense',Array.from({length:1500},(_,i)=>({x:i%2?100:0,y:(i*631)%1499})),false);
   const report=inspect(fixture([dense,path('plate')]));

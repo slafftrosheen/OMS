@@ -9,6 +9,9 @@ import { prepareEllipseSegment, type EllipseSegmentKind } from './cad-ellipse-se
 import {ProductionSaveButton} from './ProductionSaveButton';
 import { createVectorImportImages } from "./cad-vector-import-images";
 import { prepareVectorExportWithAssets } from "./cad-vector-export-client";
+import { PdfPlatePreview } from './PdfPlatePreview';
+import { MAX_PRESS_PROFILE_BYTES, readPressProfile, type PressProfile } from './cad-press-profile';
+import type { PdfColourOutput } from './cad-pdf-inks';
 import { VectorArtwork } from "./VectorArtwork";
 import React, { useEffect, useRef, useState } from "react";
 import { useEditor, useValue } from "@tldraw/tldraw";
@@ -23,11 +26,13 @@ import {
   prepareVectorImport,
   vectorPaint,
 } from "./cad-vector";
-import { MAX_PDF_BLEED_MM, type prepareVectorExport } from "./cad-vector-export";
+import { MAX_PDF_BLEED_MM } from "./cad-vector-export";
 import { drawingPageBounds } from "./drawing-pages";
 import { prepareCorners } from "./cad-corners";
 import { prepareNodeCorner, applyNodeCorner, type CadNodeCornerPlan } from './cad-node-corners';
 import { getSelectedCadNode, setCadNodeEditing } from './cad-node-selection';
+import { getOrderBridge } from './state-bridge';
+import { prepareCdrOriginal, recordCdrImport } from './cad-cdr-source';
 import { useVectorText, vectorError } from "./cad-vector-copy";
 import { MaterialTexturePanel } from './MaterialTexturePanel';
 import { GradientFillPanel } from './GradientFillPanel';
@@ -190,6 +195,10 @@ function Preview({
       </div>
       {review.originalContours && <p className="drawing-help">{t('cornerCompare')}</p>}
       <dl className="drawing-cad-values">
+        {plan.sourceSheet && <>
+          <dt>{t('cdrSheetDimensions')}</dt>
+          <dd>{Number(plan.sourceSheet.widthMm.toFixed(3))} × {Number(plan.sourceSheet.heightMm.toFixed(3))} mm</dd>
+        </>}
         <dt>{t("paths")}</dt>
         <dd>{plan.contours.length}</dd>
         <dt>{t("nodes")}</dt>
@@ -241,7 +250,7 @@ async function loadVectorDrawing(file: File, page: number, outline: boolean, sig
   options: import('./cad-pdf-page').PdfImportOptions, session?: VectorPdfSession) {
   if (session && !outline) return { ...await session.review(page, signal, options), sourcePage: page, kind: 'pdf' as const };
   const source = await readVectorDrawingFile(file, page, outline, signal);
-  if (source.kind === 'svg') return { ...source, preview: undefined };
+  if ('document' in source && source.document) return { ...source, preview: undefined };
   const { readVectorPdf } = await import('./cad-pdf-client');
   return { ...await readVectorPdf(source.bytes, source.selectedPage, signal, options),
     sourcePage: source.sourcePage, kind: source.kind };
@@ -259,7 +268,11 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
     [outline, setOutline] = useState(false),
     [mode,setMode]=useState<"auto"|"editable"|"appearance">("auto"),
     [dpi,setDpi]=useState(300),
-    [review, setReview] = useState<Review & { images: VectorImportImages }>();
+    [review, setReview] = useState<Review & { images: VectorImportImages; cdr?: ReturnType<typeof prepareCdrOriginal> }>();
+  const [attachOriginal, setAttachOriginal] = useState(true);
+  const [useSourceSheet, setUseSourceSheet] = useState(false);
+  const bridge = getOrderBridge(editor);
+  const canAttachOriginal = !!(bridge?.toolkitBoardId || bridge?.orderId || bridge?.onStoreCanvasFile);
   const [dropPoint, setDropPoint] = useState<{ x: number; y: number }>();
   const [group, setGroup] = useState(true);
   const section = useRef<HTMLDetailsElement>(null);
@@ -283,6 +296,8 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
   useEffect(() => () => stagedImages.current?.dispose(), []);
   function chooseFile(next?: File, point?: { x: number; y: number }) {
     setFile(next);
+    setAttachOriginal(true);
+    setUseSourceSheet(false);
     setDropPoint(point);
     setPage('1');
     setOutline(false);
@@ -307,7 +322,7 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
     file?.size,
     file?.lastModified,
     page,
-    outline, mode, dpi, group, dropPoint,
+    outline, mode, dpi, group, dropPoint, useSourceSheet,
     settings,
   ]);
   return (
@@ -356,7 +371,15 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
           <input type="checkbox" checked={group} onChange={event=>setGroup(event.target.checked)} />
           {t("groupImport")}
         </label>
-        {dropPoint && <p className="drawing-help">{t('dropPlacement')}</p>}
+        {kind === 'cdr' && <label className="drawing-vector-check">
+          <input type="checkbox" checked={useSourceSheet} onChange={event => setUseSourceSheet(event.target.checked)} />
+          {t('cdrSourceSheet')}
+        </label>}
+        {kind === 'cdr' && (canAttachOriginal ? <label className="drawing-vector-check">
+          <input type="checkbox" checked={attachOriginal} onChange={event => setAttachOriginal(event.target.checked)} />
+          {t('cdrKeepOriginal')}
+        </label> : <p className="drawing-help">{t('cdrLocalOnly')}</p>)}
+        {dropPoint && !useSourceSheet && <p className="drawing-help">{t('dropPlacement')}</p>}
         <button
           type="button"
           disabled={!file || !validPage || waitingForPdf}
@@ -383,7 +406,7 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
                     : result.document.warnings.includes('pdf-text') ? 'pdf-text' : 'empty');
                   return;
                 }
-                if (result.kind === 'cdr') result.document.warnings.push('cdr-review');
+                if (result.kind === 'cdr' && !('nativeCdr' in result && result.nativeCdr)) result.document.warnings.push('cdr-review');
                 const plan = prepareVectorImport(
                   editor,
                   settings,
@@ -393,10 +416,11 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
                   result.kind === 'svg' ? file.name : `${file.name} · ${result.sourcePage}`,
                   [],
                   [],
-                  { center: true, group, compactForSave: true },
+                  { center: true, group, compactForSave: true, useSourceSheet: result.kind === 'cdr' && useSourceSheet },
                 );
                 images.retain(plan);
-                setReview({ plan, key, original: result.preview, images });
+                setReview({ plan, key, original: result.preview, images,
+                  cdr: result.kind === 'cdr' ? prepareCdrOriginal(editor, file, result.sourcePage) : undefined });
                 ready = true;
               } finally {
                 if (!ready) {
@@ -418,7 +442,12 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
           inputKey={key}
           revision={revision}
           disabled={disabled || work.busy || !settings}
-          onApply={() => work.run(signal => review.images.apply(review.plan, signal))}
+          onApply={() => work.run(async signal => {
+            if (!review.cdr) return review.images.apply(review.plan, signal);
+            if (editor.getInstanceState().isReadonly || cadRevision(editor) !== review.plan.revision) throw new Error('stale');
+            const original = await review.cdr(canAttachOriginal && attachOriginal, signal);
+            return review.images.apply(review.plan, signal, ids => recordCdrImport(editor, original, ids));
+          })}
           onApplied={() => {
             clearReview();
             setCadNodeEditing(editor, false);
@@ -435,12 +464,27 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
     </details>
   );
 }
-export function VectorExport({ settings, revision, focusSequence }: Props) {
+export function VectorExport({ settings, revision, focusSequence, separations = false }: Props & { separations?: boolean }) {
   const editor = useEditor(),
     t = useVectorText(), work=useWork();
   const section = useRef<HTMLDetailsElement>(null);
   const consumedFocus = useRef<number>();
   const hasSheet = useValue("PDF page size", () => !!drawingPageBounds(editor), [editor]);
+  const [output, setOutput] = useState<PdfColourOutput>("document");
+  const generation = useRef(0);
+  const [profileState, setProfileState] = useState<{version: number; profile?: PressProfile; loading?: boolean; error?: boolean}>({version: 0});
+  async function selectProfile(file?: File) {
+    const version = ++generation.current;
+    setProfileState({version, loading: !!file});
+    if (!file) return;
+    try {
+      if (file.size > MAX_PRESS_PROFILE_BYTES) throw new Error('press-profile-invalid');
+      const profile = readPressProfile(new Uint8Array(await file.arrayBuffer()), file.name);
+      if (generation.current === version) setProfileState({version, profile});
+    } catch {
+      if (generation.current === version) setProfileState({version, error: true});
+    }
+  }
   const [format, setFormat] = useState<"pdf" | "eps">("pdf"),
     [scope, setScope] = useState<"selected" | "all" | "page">("selected"),
     [bleed, setBleed] = useState("0"),
@@ -449,18 +493,22 @@ export function VectorExport({ settings, revision, focusSequence }: Props) {
     if (focusSequence === undefined || focusSequence === consumedFocus.current || !section.current) return;
     consumedFocus.current = focusSequence;
     setFormat("pdf");
+    setOutput(separations ? "plates" : "document");
     setScope(drawingPageBounds(editor) ? "page" : "all");
     section.current.open = true;
     section.current.querySelector("summary")?.focus();
     section.current.scrollIntoView?.({ block: "nearest" });
-  }, [editor, focusSequence]);
+  }, [editor, focusSequence, separations]);
   const [review, setReview] = useState<{
-    result: ReturnType<typeof prepareVectorExport>;
+    result: Awaited<ReturnType<typeof prepareVectorExportWithAssets>>;
     key: string;
   }>();
   const bleedMm = bleed.trim() ? Number(bleed) : NaN;
   const validBleed = Number.isFinite(bleedMm) && bleedMm >= 0 && bleedMm <= MAX_PDF_BLEED_MM;
-  const key = JSON.stringify([settings, format, scope, scope === "page" ? bleed : null]),
+  const pdfOutput = format === "pdf" ? output : "document";
+  const pressMode = pdfOutput !== "document";
+  const profileBlocked = pressMode && (profileState.loading || profileState.error);
+  const key = JSON.stringify([settings, format, pdfOutput, pressMode ? profileState.version : null, scope, scope === "page" ? bleed : null]),
     stale =
       !!review && (review.key !== key || review.result.revision !== revision);
   const canExport = !!review && !work.busy && !stale && !!review.result.text &&
@@ -487,8 +535,31 @@ export function VectorExport({ settings, revision, focusSequence }: Props) {
             <option value="eps">EPS</option>
           </select>
         </Field>
+        {format === 'pdf' && <Field label={t('pdfColourOutput')}>
+          <select value={output} onChange={event => setOutput(event.target.value as PdfColourOutput)}>
+            <option value="document">{t('pdfDocumentColours')}</option>
+            <option value="press">{t('pdfPressColours')}</option>
+            <option value="plates">{t('pdfPlates')}</option>
+          </select>
+        </Field>}
+        {pressMode && <>
+          <Field label={t('pressProfile')}>
+            <input data-testid="press-profile-file" type="file" accept=".icc,.icm" disabled={work.busy} onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void selectProfile(file);
+            }}/>
+          </Field>
+          {(profileState.profile || profileBlocked) && <div>
+            {profileState.profile && <span>{profileState.profile.name} </span>}
+            <button type="button" disabled={work.busy} onClick={() => void selectProfile()}>{t('pressProfileClear')}</button>
+          </div>}
+          {profileState.error && <p role="alert">{t('press-profile-invalid')}</p>}
+          <p className="drawing-help">{t(profileState.profile ? 'pressProfileHelp' : 'pdfPressHelp')}</p>
+        </>}
         <Field label={t("scope")}>
           <select
+            aria-label={t("scope")}
             value={scope}
             onChange={(e) => setScope(e.target.value as typeof scope)}
           >
@@ -505,11 +576,11 @@ export function VectorExport({ settings, revision, focusSequence }: Props) {
         {scope === "page" && hasSheet && <p className="drawing-help">{t(validBleed ? "pdfBleedHelp" : "bleed-range")}</p>}
         <button
           type="button"
-          disabled={!settings || work.busy || scope === "page" && (!hasSheet || !validBleed)}
+          disabled={!settings || work.busy || !!profileBlocked || scope === "page" && (!hasSheet || !validBleed)}
           onClick={()=>void work.run(async signal=>{
             setAck(false);setReview(undefined);
             if(!settings)return;
-            const result=await prepareVectorExportWithAssets(editor,settings,scope === "page" ? { pageBleedMm: bleedMm } : scope,format,signal);
+            const result=await prepareVectorExportWithAssets(editor,settings,scope === "page" ? { pageBleedMm: bleedMm } : scope,format,signal,pdfOutput,pressMode ? profileState.profile : undefined);
             setReview({result,key});
           })}
 
@@ -524,6 +595,8 @@ export function VectorExport({ settings, revision, focusSequence }: Props) {
           </p>
           {review.result.sheet && <p>{t("pdfTrimSize")} {review.result.sheet.widthMm} × {review.result.sheet.heightMm} mm
             {" · "}{t("pdfBleedMm")} {review.result.sheet.bleedMm}</p>}
+          {!stale && review.result.plates.length > 0 &&
+            <PdfPlatePreview text={review.result.text} plates={review.result.plates}/>}
           {!review.result.paths.length && <p role="status">{t("pdfNoArtwork")}</p>}
           {!!review.result.omitted.length && (
             <>
@@ -551,7 +624,7 @@ export function VectorExport({ settings, revision, focusSequence }: Props) {
                 const url = URL.createObjectURL(createFile());
                 const link = document.createElement('a');
                 link.href = url;
-                link.download = `OMS-drawing.${format}`;
+                link.download = pdfOutput === 'plates' ? 'OMS-drawing-separations.pdf' : `OMS-drawing.${format}`;
                 link.click();
                 setTimeout(() => URL.revokeObjectURL(url), 30_000);
               } catch { work.setMessage('stale'); }

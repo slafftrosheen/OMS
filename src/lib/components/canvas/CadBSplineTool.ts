@@ -2,21 +2,11 @@ import { DefaultColorStyle, StateNode, createShapeId, type TLEventHandlers, type
 import { registerCanvasDraft } from './canvas-document';
 import { cadConstruction } from './cad-construction';
 import { CAD_CURVE_NODE_LIMIT, validContours, type CadContour } from './cad-curves';
-import { splineContours } from './cad-nurbs';
+import { openDrawingBSpline, splineMetadata } from './cad-bspline-controls';
+export { openDrawingBSpline } from './cad-bspline-controls';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { clearCadSnap, snapCadPoint } from './cad-snap';
 import { tryNewCadOutlineMeta } from './drawing-outline-defaults';
-
-/** Open uniform cubic with repeated end knots. Two or three controls give
- * the corresponding line or quadratic. DXF import uses this same exact evaluator. */
-export function openDrawingBSpline(controls: CadPoint[]): CadContour | null {
-  if (controls.length < 2 || controls.length > CAD_CURVE_NODE_LIMIT || !controls.every(validCadPoint)) return null;
-  const degree = Math.min(3, controls.length - 1), end = controls.length - degree;
-  const knots = Array.from({ length: controls.length + degree + 1 }, (_, i) => Math.max(0, Math.min(end, i - degree)));
-  const contour = splineContours(controls, undefined, knots, degree, false, 1).contours[0];
-  for (let i = 1; i < contour.nodes.length - 1; i++) contour.nodes[i].mode = 'smooth';
-  return validContours([contour]) ? contour : null;
-}
 
 export class CadBSplineTool extends StateNode {
   static override id = 'cad-bspline';
@@ -30,7 +20,8 @@ export class CadBSplineTool extends StateNode {
 
   override onEnter = () => {
     this.clearDraft = registerCanvasDraft(this.editor, () => this.shapeId
-      ? { id: this.shapeId, props: this.authored ? { contours: [this.authored] } : null } : null);
+      ? { id: this.shapeId, props: this.authored ? { contours: [this.authored] } : null,
+          meta: this.authored ? { omsBSpline: splineMetadata(this.controls) } : undefined } : null);
     this.editor.selectNone();
     this.editor.setCursor({ type: 'cross', rotation: 0 });
     this.publish(null);
@@ -129,7 +120,9 @@ export class CadBSplineTool extends StateNode {
     const id = this.shapeId, mark = this.mark;
     if (!id || !this.authored || !this.available()) { this.cancel(select); return; }
     this.display(this.authored);
-    if (!this.editor.getShape(id)) { this.cancel(select); return; }
+    const shape = this.editor.getShape(id);
+    if (!shape) { this.cancel(select); return; }
+    this.editor.updateShape({ id, type: 'cad-bezier', meta: { ...shape.meta, omsBSpline: splineMetadata(this.controls) } });
     this.reset();
     if (select) this.editor.setCurrentTool('select');
     this.editor.setSelectedShapes([id]);

@@ -1,3 +1,4 @@
+import { openDrawingBSpline, readBSpline, splineMetadata } from './cad-bspline-controls';
 import type { Editor, TLLineShape, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { transformAppearance, type VectorMatrix } from './cad-appearance';
 import { CAD_PLAN_GEOMETRY_LIMITS, curvePathData, mapContours, type CadContour } from './cad-curves';
@@ -108,7 +109,11 @@ export function prepareMirrorCopy(editor: Editor, axis: MirrorCopyAxis): MirrorC
     contours.push(...reflected);
     const paint = transformAppearance(convertedCurvePaint(editor, source), appearanceMatrix);
     const rule = source.type === 'cad-bezier' ? (source as CadBezierShape).props.fillRule ?? 'evenodd' : 'evenodd';
-    return { ...sourceCurveResult(editor, source, mapContours(reflected, toResult), rule, paint, 'local'), x: position.x, y: position.y };
+    const spline = readBSpline(source)?.map(local);
+    const splineContour = spline && openDrawingBSpline(spline);
+    const result = sourceCurveResult(editor, source, splineContour ? [splineContour] : mapContours(reflected, toResult), rule, paint, 'local');
+    if (spline && splineContour) result.meta = { ...result.meta, omsBSpline: splineMetadata(spline) };
+    return { ...result, x: position.x, y: position.y };
   });
   const drawing = makeCadPlan(editor, settings, contours, { sourceIds: ids, shapes, name: 'Mirrored curve' });
   return { drawing, start, end, outline: curvePathData(contours) };

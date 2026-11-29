@@ -2,6 +2,7 @@
   import {prepareCreationCanvas,creationCanvasFilePockets,updateCreationCanvasPockets} from '$lib/order/creation-canvas';
   import FilePreview from '$lib/files/FilePreview.svelte';
   import { filePreviewKind } from '$lib/files/file-preview';
+  import { CDR_SOURCE_MAX_BYTES } from '$lib/files/cdr-source-limits';
   import { ORDER_FILE_ACCEPT, ORDER_FILE_FORMATS, MAX_ORDER_FILE_BYTES, orderFileProblem, typedOrderFile } from '$lib/order/file-limits';
   import {filePreviewCopy} from '$lib/order/file-preview-copy';
   import {PRODUCTION_FILE_POCKETS,type ProductionFilePocket} from '$lib/order/file-pockets';
@@ -380,12 +381,12 @@
     const target=document.getElementById(id);
     target?.scrollIntoView({block:'start'});target?.focus({preventScroll:true});
   }
-  async function storeCanvasFile(file:File,pocket:ProductionFilePocket='visuals',release?:CanvasDxfRelease){
+  async function storeCanvasFile(file:File,pocket?:ProductionFilePocket,release?:CanvasDxfRelease){
     if(saving)throw new Error('asset-upload');
     const existing = release && uploadedFiles.find(entry => entry.release?.reviewId === release.reviewId &&
       entry.pocket === pocket && entry.file.name === file.name);
     if (existing) return { id: existing.uploadId, url: existing.url };
-    const entries=await addFiles([file],pocket,{ release, generatedExport: true }),entry=entries[0];if(!entry)throw new Error('asset-upload');
+    const entries=await addFiles([file],pocket ?? 'visuals',{ release, generatedExport: !!pocket }),entry=entries[0];if(!entry)throw new Error('asset-upload');
     return {id:entry.uploadId,url:entry.url};
   }
   async function addCanvasFiles(files:File[],position:{x:number;y:number},targetPocket?:ProductionFilePocket){
@@ -1055,7 +1056,7 @@
             disabled={saving||preparingFiles||!!removingFileId||!!successMessage} onclick={()=>fileUploadInput?.click()}>
             <Icon name="upload" size="lg" />
             <span class="upload-text">{$t('orders.new.files.drag_drop')}</span>
-            <span class="upload-hint">{ORDER_FILE_FORMATS} · {MAX_ORDER_FILE_BYTES / 1024 ** 2} MiB</span>
+            <span class="upload-hint">{ORDER_FILE_FORMATS} · {MAX_ORDER_FILE_BYTES / 1024 ** 2} MiB · CDR {CDR_SOURCE_MAX_BYTES / 1024 ** 2} MiB</span>
           </button>
         </div>
         {#if preparingFiles}<p class="help-text" role="status">{$t('orders.new.files.preparing')}</p>{/if}

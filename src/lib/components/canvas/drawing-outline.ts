@@ -67,6 +67,7 @@ function proposed(editor:Editor,patch:OutlinePatch){
   if(!Object.keys(patch).length||Object.keys(patch).some(key=>!OUTLINE_FIELDS.includes(key as OutlineField)))throw new CadOperationError('invalid');
   const updates=source.map(({shape,paint})=>{
     const next={...paint,...patch};
+    if (Object.hasOwn(patch, 'stroke')) delete next.strokeInk;
     if(!validVectorPaint(next))throw new CadOperationError('invalid');
     return {id:shape.id,type:shape.type,meta:{...shape.meta,omsVectorPaint:paintMetadata(next)}};
   });

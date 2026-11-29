@@ -1,23 +1,31 @@
 import { error } from '@sveltejs/kit';
 import { TOOLKIT_MEDIA_MAX_BYTES, TOOLKIT_MEDIA_MIMES, toolkitFileMime } from '$lib/components/canvas/toolkit-media-types';
 
+import { CDR_SOURCE_MIME, CDR_SOURCE_MAX_BYTES, isCdrName } from '$lib/files/cdr-source-limits';
+import { isCdrArchive, isRiffCdr } from '$lib/components/canvas/cad-cdr-file';
+
 export const TOOLKIT_ASSET_BUCKET = 'toolkit-assets';
 export const MAX_TOOLKIT_ASSET_BYTES = TOOLKIT_MEDIA_MAX_BYTES;
-export const TOOLKIT_MIMES = TOOLKIT_MEDIA_MIMES;
+export const TOOLKIT_MIMES = new Set([...TOOLKIT_MEDIA_MIMES, CDR_SOURCE_MIME]);
+export const toolkitAssetLimit = (mime: string) => mime === CDR_SOURCE_MIME ? CDR_SOURCE_MAX_BYTES : MAX_TOOLKIT_ASSET_BYTES;
 
 export function validatedToolkitFile(file: File): { mime: string; name: string } {
   if (!(file instanceof File)) throw error(400, 'A file is required');
   // Some Windows/browser File objects arrive with no MIME type.
   // Resolve only known extensions, then verify the actual magic bytes below.
-  const mime = toolkitFileMime(file);
-  if (!TOOLKIT_MIMES.has(mime)) throw error(415, 'Supported formats: PNG, JPG, WebP, GIF, PDF, MP4, WebM, MP3, WAV, Ogg and M4A');
-  if (file.size < 1 || file.size > MAX_TOOLKIT_ASSET_BYTES) throw error(413, 'File must be 1 byte to 25 MB');
+  const cdr = isCdrName(file.name);
+  const mime = cdr && ['', 'application/octet-stream', 'application/coreldraw', 'application/x-coreldraw', 'image/x-coreldraw', CDR_SOURCE_MIME].includes(file.type.toLowerCase())
+    ? CDR_SOURCE_MIME : toolkitFileMime(file);
+  if ((mime === CDR_SOURCE_MIME) !== cdr) throw error(415, 'Invalid CorelDRAW source type');
+  if (!TOOLKIT_MIMES.has(mime)) throw error(415, 'Supported formats: PNG, JPG, WebP, GIF, PDF, CDR, MP4, WebM, MP3, WAV, Ogg and M4A');
+  if (file.size < 1 || file.size > toolkitAssetLimit(mime)) throw error(413, 'Maximum file size is 30 MiB for CDR and 25 MiB for other formats');
   const name = file.name.replace(/[\\/\r\n\0<>]/g, '_').slice(0, 180).trim();
   if (!name) throw error(400, 'File name required');
   return { mime, name };
 }
 export function signatureMatches(mime: string, header: Uint8Array): boolean {
   const ascii = (offset: number, count: number) => String.fromCharCode(...header.slice(offset, offset + count));
+  if (mime === CDR_SOURCE_MIME) return isRiffCdr(header) || isCdrArchive(header);
   if (mime === 'application/pdf') return ascii(0, 5) === '%PDF-';
   if (mime === 'image/png') return header.length >= 8 && [137,80,78,71,13,10,26,10].every((x,i) => header[i] === x);
   if (mime === 'image/jpeg') return header.length >= 3 && header[0] === 255 && header[1] === 216 && header[2] === 255;

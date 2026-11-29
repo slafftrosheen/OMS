@@ -34,21 +34,27 @@ function applySolidFill(editor: Editor, sources: DrawingPaintSource[], fill: str
     assertCadEditable(editor, sources.map(({shape}) => shape.id));
     const updates = sources.map(({shape,paint}) => {
       const next = { ...paint, fill };
+      delete next.fillInk;
       delete next.gradient;
       delete next.raster;
       return { shape, meta: { ...shape.meta, omsMaterialTexture: null, omsVectorPaint: paintMetadata(next) } };
     });
-    const oldSize = sources.reduce((n, {shape}) => n + JSON.stringify(shape.meta).length, 0);
-    const current = editor.store ? JSON.stringify(editor.store.getStoreSnapshot()).length : oldSize;
-    const nextSize = current - oldSize + updates.reduce((n, {meta}) => n + JSON.stringify(meta).length, 0);
-    if (nextSize > 1_900_000 && nextSize >= current) return false;
-    return drawingTransaction(editor, () => {
-      for (const {shape,meta} of updates) editor.updateShape({ id: shape.id, type: shape.type, meta });
-      for (const {shape,meta} of updates) {
-        if (JSON.stringify(editor.getShape(shape.id)) !== JSON.stringify({...shape, meta})) throw new Error('fill-failed');
-      }
-    });
+    return writeDrawingPaintBatch(editor, updates);
   } catch { return false; }
+}
+
+/** Validate capacity and atomically commit the selected immutable records. */
+export function writeDrawingPaintBatch(editor: Editor, updates: { shape: TLShape; meta: TLShape['meta'] }[]): boolean {
+  const oldSize = updates.reduce((n, {shape}) => n + JSON.stringify(shape.meta).length, 0);
+  const current = editor.store ? JSON.stringify(editor.store.getStoreSnapshot()).length : oldSize;
+  const nextSize = current - oldSize + updates.reduce((n, {meta}) => n + JSON.stringify(meta).length, 0);
+  if (nextSize > 1_900_000 && nextSize >= current) return false;
+  return drawingTransaction(editor, () => {
+    for (const {shape,meta} of updates) editor.updateShape({ id: shape.id, type: shape.type, meta });
+    for (const {shape,meta} of updates) {
+      if (JSON.stringify(editor.getShape(shape.id)) !== JSON.stringify({...shape, meta})) throw new Error('fill-failed');
+    }
+  });
 }
 
 /** The full fill editor exposes a staged plan for one source. */

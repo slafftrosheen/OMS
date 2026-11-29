@@ -68,8 +68,8 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
     const drawingFocus = focusRequest.section === 'rectangle' || focusRequest.section === 'ellipse' || focusRequest.section === 'polygon' || focusRequest.section === 'lettering' || focusRequest.section === 'fitTextPath' || focusRequest.section === 'convert' && sourceIsText;
     if (!settings && drawingFocus) { setTask('document'); return; }
     consumedFocus.current = focusRequest.sequence;
-    const fileFocus = ['files', 'publishPdf', 'importDxf', 'exportDxf', 'importVector'].includes(focusRequest.section);
-    setTask(['paint', 'gradientFill', 'outline', 'outlineColor', 'outlineObject'].includes(focusRequest.section) ? 'paint' : focusRequest.section === 'preflight' ? 'preflight' : focusRequest.section === 'trace' ? 'trace' : fileFocus ? 'files' : (focusRequest.section === 'document' || focusRequest.section === 'pageSetup') ? 'document' : drawingFocus ? 'draw' : 'edit');
+    const fileFocus = ['files', 'publishPdf', 'printSeparations', 'exportCdr', 'importDxf', 'exportDxf', 'importVector'].includes(focusRequest.section);
+    setTask(['paint', 'printInks', 'gradientFill', 'outline', 'outlineColor', 'outlineObject'].includes(focusRequest.section) ? 'paint' : focusRequest.section === 'preflight' ? 'preflight' : focusRequest.section === 'trace' ? 'trace' : fileFocus ? 'files' : (focusRequest.section === 'document' || focusRequest.section === 'pageSetup') ? 'document' : drawingFocus ? 'draw' : 'edit');
   }, [focusRequest, sourceIsText, settings]);
   const controls = useValue('cad panel permissions', () => captureToolkitControls(editor), [editor]);
   const selected = useValue('cad selected measurement', () => settings ? getCadSelection(editor, settings, 'bottom-left') : null, [editor, settings]);

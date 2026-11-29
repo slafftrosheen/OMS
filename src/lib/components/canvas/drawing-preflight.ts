@@ -3,7 +3,7 @@ import { atom, Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tl
 import { contourSegments, mapContours, nodeAt, type CadContour } from './cad-curves';
 import { shapeCadContours } from './cad-editing';
 import { cadShapeDxfGeometry, type DxfCapturedScope, type DxfEntity } from './cad-dxf';
-import { visitStraightSelfCrossings } from './preflight-crossings';
+import { visitSelfCrossings } from './preflight-crossings';
 import { visitDxfCommonLines } from './cad-dxf-common-lines';
 import { drawingObjectName } from './drawing-operations';
 import { cadMmPerPixel, cadPointToCanvas, validateCadSettings, type CadPoint, type CadSettings } from './cad-settings';
@@ -11,7 +11,7 @@ import { cadMmPerPixel, cadPointToCanvas, validateCadSettings, type CadPoint, ty
 export const PREFLIGHT_MAX_SHAPES = 1000;
 export const PREFLIGHT_MAX_SEGMENTS = 12000;
 export const PREFLIGHT_MAX_ISSUES = 500;
-export type PreflightKind = 'open' | 'zero' | 'short' | 'crossing' | 'duplicate' | 'shared' | 'clipped' | 'invalid' | 'text' | 'unsupported';
+export type PreflightKind = 'open' | 'zero' | 'short' | 'crossing' | 'contact' | 'duplicate' | 'shared' | 'clipped' | 'invalid' | 'text' | 'unsupported';
 type SharedSegment = { from: CadPoint; to: CadPoint };
 export type PreflightIssue = {
   kind: PreflightKind; id: TLShapeId; name: string; contour?: number; segment?: number; otherId?: TLShapeId;
@@ -143,11 +143,12 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
       result.segments+=segments.length;if(result.segments>PREFLIGHT_MAX_SEGMENTS)throw new Error('limit');
       if(contour.closed)result.closed++;else{result.open++;issue({kind:'open',id,name,contour:ci});}
       if(!geometry.reason)duplicate(preflightContourKey(contour),shape,ci);
-      if (!result.crossingsIncomplete) {
-        result.crossingsIncomplete = !visitStraightSelfCrossings(segments, crossingBudget, (segment, otherSegment, location) => {
-          issue({ kind: 'crossing', id, name, contour: ci, segment, otherSegment, crossingPoint: cadPointToCanvas(location, modelSpace) });
-        });
-      }
+      if (crossingBudget.remaining > 0) {
+        const complete = visitSelfCrossings(segments, crossingBudget, (segment, otherSegment, location, kind) => {
+          issue({ kind, id, name, contour: ci, segment, otherSegment, crossingPoint: cadPointToCanvas(location, modelSpace) });
+        }, contour.closed);
+        if (!complete) result.crossingsIncomplete = true;
+      } else result.crossingsIncomplete = true;
       for(let si=0;si<segments.length;si++){
         const p=segments[si],upper=distance(p[0],p[1])+distance(p[1],p[2])+distance(p[2],p[3]);
         if(upper===0)issue({kind:'zero',id,name,contour:ci,segment:si,lengthMm:0});

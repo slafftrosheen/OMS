@@ -1,11 +1,11 @@
 import { Box, getIndexBetween, PageRecordType, type Editor, type TLPageId } from '@tldraw/tldraw';
 import { hasCanvasDraft } from './canvas-document';
-import { CAD_MAX_COORDINATE, CAD_META_KEY, DEFAULT_CAD_SETTINGS, cadMmPerPixel, readCadSettings } from './cad-settings';
+import { CAD_MAX_COORDINATE, CAD_META_KEY, DEFAULT_CAD_SETTINGS, cadMmPerPixel, readCadSettings, type CadSettings } from './cad-settings';
 import { drawingTransaction } from './drawing-commands';
 import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
 
 export type DrawingPageSize = { widthMm: number; heightMm: number };
-const PAGE_SIZE_KEY = 'omsPageSize';
+export const DRAWING_PAGE_SIZE_KEY = 'omsPageSize';
 export const DRAWING_PAGE_NAME_LIMIT = 80;
 export const DRAWING_PAGE_PRESETS = {
   A4: { widthMm: 210, heightMm: 297 },
@@ -21,15 +21,16 @@ export const DRAWING_STOCK_PRESETS = {
   '1500 × 3000 mm': { widthMm: 1500, heightMm: 3000 },
 };
 
-function parsePageSize(value: unknown): DrawingPageSize | null {
+export function validatedDrawingPageSize(value: unknown, settings?: CadSettings): DrawingPageSize | null {
   if (!value || typeof value !== 'object') return null;
   const { widthMm, heightMm } = value as DrawingPageSize;
   if (![widthMm, heightMm].every(n => Number.isFinite(n) && n >= 1 && n <= 100_000)) return null;
+  if (settings && Math.max(widthMm, heightMm) / cadMmPerPixel(settings) > CAD_MAX_COORDINATE) return null;
   return { widthMm, heightMm };
 }
 
 export function readDrawingPageSize(editor: Editor) {
-  return parsePageSize(editor.getCurrentPage().meta[PAGE_SIZE_KEY]);
+  return validatedDrawingPageSize(editor.getCurrentPage().meta[DRAWING_PAGE_SIZE_KEY]);
 }
 
 export function drawingPageBounds(editor: Editor): Box | null {
@@ -62,16 +63,14 @@ export function fitDrawingPage(editor: Editor): boolean {
 
 export function saveDrawingPage(editor: Editor, name: string, size: DrawingPageSize | null): boolean {
   if (editor.getInstanceState().isReadonly || !canNavigate(editor)) return false;
-  const value = size === null ? null : parsePageSize(size);
-  if (!name.trim() || name.trim().length > DRAWING_PAGE_NAME_LIMIT || size !== null && !value) return false;
   const page = editor.getCurrentPage(), settings = readCadSettings(editor) ?? DEFAULT_CAD_SETTINGS;
+  const value = size === null ? null : validatedDrawingPageSize(size, settings);
+  if (!name.trim() || name.trim().length > DRAWING_PAGE_NAME_LIMIT || size !== null && !value) return false;
   const meta = { ...page.meta };
   if (value) {
-    const factor = cadMmPerPixel(settings);
-    if (Math.max(value.widthMm, value.heightMm) / factor > CAD_MAX_COORDINATE) return false;
     meta[CAD_META_KEY] = { ...settings };
-    meta[PAGE_SIZE_KEY] = { ...value };
-  } else delete meta[PAGE_SIZE_KEY];
+    meta[DRAWING_PAGE_SIZE_KEY] = { ...value };
+  } else delete meta[DRAWING_PAGE_SIZE_KEY];
   const updatedName = name.trim();
   if (updatedName === page.name && JSON.stringify(meta) === JSON.stringify(page.meta)) return true;
   return drawingTransaction(editor, () => editor.updatePage({ id: page.id, name: updatedName, meta }));
@@ -95,7 +94,7 @@ export function addDrawingPage(editor: Editor, name: string, placement?: 'before
     ? activeSettings : DEFAULT_CAD_SETTINGS;
   const meta = {
     [CAD_META_KEY]: { ...settings, originX: 0, originY: 0 },
-    [PAGE_SIZE_KEY]: { ...size }
+    [DRAWING_PAGE_SIZE_KEY]: { ...size }
   };
   const id = PageRecordType.createId();
   return drawingTransaction(editor, () => {

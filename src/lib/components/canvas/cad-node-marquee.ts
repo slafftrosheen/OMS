@@ -1,5 +1,6 @@
 import { react, type Editor } from '@tldraw/tldraw';
 import { getSelectedCadNodes, isCadNodeEditing, setCadNodeEditing, setSelectedCadNodes } from './cad-node-selection';
+import { editingBSpline, selectBSplineControls } from './cad-bspline-edit';
 import { claimDrawingPointerGesture, suppressDrawingKeyRelease } from './drawing-pointer-gesture';
 import { drawingMarquee, marqueeBetween, marqueeObjects, type DrawingMarquee } from './drawing-marquee';
 import type { CadBezierShape } from './shapes/CadBezierShape';
@@ -8,12 +9,22 @@ function applyMarquee(editor: Editor, shape: CadBezierShape, rect: DrawingMarque
   if (rect.mode === 'crossing') {
     const ids = marqueeObjects(editor, rect, true);
     if (!ids.length) {
-      if (!add) setSelectedCadNodes(editor, []);
+      if (!add) { if (editingBSpline(editor)) selectBSplineControls(editor, []); else setSelectedCadNodes(editor, []); }
       return;
     }
     setSelectedCadNodes(editor, []);
     setCadNodeEditing(editor, false);
     editor.run(() => editor.setSelectedShapes(add ? [...new Set([...editor.getSelectedShapeIds(), ...ids])] : ids), { history: 'ignore' });
+    return;
+  }
+  const spline = editingBSpline(editor);
+  if (spline) {
+    const selected = add ? [...spline.indices] : [], transform = editor.getShapePageTransform(shape);
+    spline.controls.forEach((p, i) => {
+      const point = transform.applyToPoint(p);
+      if (point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h) selected.push(i);
+    });
+    selectBSplineControls(editor, selected);
     return;
   }
   const selected = add ? [...getSelectedCadNodes(editor)] : [];

@@ -20,3 +20,10 @@ declare module 'imagetracerjs' {
   };
   export default tracer;
 }
+
+declare module 'lcms-wasm' {
+  export function instantiate(options: {
+    instantiateWasm(imports: WebAssembly.Imports, receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void): WebAssembly.Exports;
+  }): Promise<unknown>;
+  export const TYPE_RGB_8: number, TYPE_CMYK_8: number, INTENT_RELATIVE_COLORIMETRIC: number, cmsFLAGS_BLACKPOINTCOMPENSATION: number;
+}

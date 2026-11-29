@@ -4,7 +4,7 @@ import { validCadPoint, type CadPoint } from './cad-settings';
 
 export const MAX_CUBIC_CUBIC_SNAP_PAIRS = 64;
 export const MAX_CUBIC_CUBIC_SNAP_STEPS = 8192;
-export interface CubicIntersectionBudget { remaining: number }
+export interface CubicIntersectionBudget { remaining: number; incomplete?: boolean }
 const ROUNDING = 64 * Number.EPSILON;
 const distance = (a: CadPoint, b: CadPoint) => Math.hypot(a.x - b.x, a.y - b.y);
 const cross = (a: CadPoint, b: CadPoint) => a.x * b.y - a.y * b.x;
@@ -84,13 +84,13 @@ function refine(a: CadPoint[], b: CadPoint[], startT: number, startU: number, co
  * original curves. Contact refinement uses a common coordinate and parallel
  * tangents, avoiding position drift from a nearly singular crossing Jacobian.
  * Coincident spans and exhausted/ill-conditioned pairs supply no targets. */
-export function cubicCubicIntersections(first: CadPoint[], second: CadPoint[], budget: CubicIntersectionBudget = { remaining: MAX_CUBIC_CUBIC_SNAP_STEPS }): CadPoint[] {
+export function cubicCubicContacts(first: CadPoint[], second: CadPoint[], budget: CubicIntersectionBudget = { remaining: MAX_CUBIC_CUBIC_SNAP_STEPS }): Array<{ t: number; u: number; point: CadPoint }> {
   if (first.length !== 4 || second.length !== 4 || ![...first, ...second].every(validCadPoint)) return [];
   const all = [...first, ...second], minX = Math.min(...all.map(p => p.x)), minY = Math.min(...all.map(p => p.y));
   const scale = Math.max(Math.max(...all.map(p => p.x)) - minX, Math.max(...all.map(p => p.y)) - minY);
   if (scale === 0 || !Number.isFinite(scale)) return [];
   const epsilon = Math.max(1e-12, ROUNDING * Math.max(scale, ...all.flatMap(p => [Math.abs(p.x), Math.abs(p.y)])) / scale);
-  if (epsilon > 1e-6) return [];
+  if (epsilon > 1e-6) { budget.incomplete = true; return []; }
   const local = (p: CadPoint) => ({ x: (p.x - minX) / scale, y: (p.y - minY) / scale });
   const a = first.map(local), b = second.map(local);
   if ([a, b].some(p => p.every(q => distance(q, p[0]) <= epsilon))) return [];
@@ -110,7 +110,7 @@ export function cubicCubicIntersections(first: CadPoint[], second: CadPoint[], b
   const parameterTolerance = Math.max(1e-8, Math.sqrt(epsilon));
   let remaining = 4096;
   while (pending.length) {
-    if (--remaining < 0 || --budget.remaining < 0) return [];
+    if (--remaining < 0 || --budget.remaining < 0) { budget.incomplete = true; return []; }
     const span = pending.pop()!;
     if (!hullsOverlap(span.a, span.b, epsilon)) continue;
     if (Math.max(span.t1 - span.t0, span.u1 - span.u0) <= parameterTolerance) {
@@ -122,7 +122,7 @@ export function cubicCubicIntersections(first: CadPoint[], second: CadPoint[], b
         if (contact.residual <= epsilon * 4) root = contact;
       }
       if (root.residual <= epsilon * 4 && !candidates.some(q => distance(q.point, root.point) <= epsilon * 16)) candidates.push(root);
-      if (candidates.length > 9) return [];
+      if (candidates.length > 9) { budget.incomplete = true; return []; }
       continue;
     }
     if (span.t1 - span.t0 >= span.u1 - span.u0) {
@@ -133,5 +133,9 @@ export function cubicCubicIntersections(first: CadPoint[], second: CadPoint[], b
       pending.push({ ...span, b: right, u0: mid }, { ...span, b: left, u1: mid });
     }
   }
-  return candidates.sort((p, q) => p.t - q.t).map(root => cubicAt(first, root.t)).filter(validCadPoint);
+  return candidates.sort((p, q) => p.t - q.t).map(({ t, u }) => ({ t, u, point: cubicAt(first, t) })).filter(hit => validCadPoint(hit.point));
+}
+
+export function cubicCubicIntersections(first: CadPoint[], second: CadPoint[], budget?: CubicIntersectionBudget): CadPoint[] {
+  return cubicCubicContacts(first, second, budget).map(hit => hit.point);
 }

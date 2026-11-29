@@ -61,6 +61,7 @@
     "ical-generator": "^10.0.0",
     "imagetracerjs": "1.2.6",
     "jspdf": "^3.0.3",
+    "lcms-wasm": "1.0.3",
     "lucide-svelte": "^0.462.0",
     "makerjs": "^0.19.2",
     "nodemailer": "^8.0.6",

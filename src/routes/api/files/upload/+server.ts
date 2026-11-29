@@ -1,6 +1,7 @@
 import { error as kitError, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { uploadOrderFile, rethrowUploadError, uploadSuccessStatus } from '$lib/server/files/upload';
+import { CDR_SOURCE_MAX_BYTES } from '$lib/files/cdr-source-limits';
 import { ORDER_FILE_BUCKET, MAX_ORDER_FILE_BYTES } from '$lib/server/files/order-storage';
 import { toolkitUploadReadiness } from '$lib/server/toolkit/assets';
 
@@ -36,7 +37,8 @@ export const GET: RequestHandler = async ({ locals }) => {
       ready: capacity.ready,
       configuredLimitBytes: capacity.configuredLimitBytes,
       expectedSetting: capacity.expectedSetting,
-      maxFileBytes: MAX_ORDER_FILE_BYTES
+      maxFileBytes: MAX_ORDER_FILE_BYTES,
+      maxCdrBytes: CDR_SOURCE_MAX_BYTES
     },
     storageBucket: { name: ORDER_FILE_BUCKET, readable: bucket.ok, statusCode: bucket.code || null },
     database: { filesReadable: files.ok, filesCode: files.code || null,

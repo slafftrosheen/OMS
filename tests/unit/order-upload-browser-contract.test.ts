@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { buildNativeCdr } from '../../src/lib/components/canvas/cad-native-cdr';
+import { nodeAt } from '../../src/lib/components/canvas/cad-curves';
 import { uploadOrderFile } from '../../src/lib/server/files/upload';
 const orderId='11111111-1111-4111-8111-111111111111';
 function request(type:string,contents='%PDF-1.4\nTEST ONLY\n') {
@@ -42,9 +44,9 @@ describe('browser multipart upload contract',()=>{
 describe('generated Canvas exports', () => {
  const requestId = '11111111-2222-4333-8444-555555555555';
 
- function generated(contents = '%PDF-1.7\nPanel\n', pocket = 'visuals') {
+ function generated(contents: BlobPart = '%PDF-1.7\nPanel\n', pocket = 'visuals', name = 'Panel.pdf', mime = 'application/pdf') {
   const form = new FormData();
-  form.set('file', new File([contents], 'Panel.pdf', { type: 'application/pdf' }));
+  form.set('file', new File([contents], name, { type: mime }));
   form.set('order_id', orderId);
   form.set('file_type', pocket);
   form.set('canvas_export_request_id', requestId);
@@ -99,6 +101,27 @@ describe('generated Canvas exports', () => {
    expect(registrations()).toBe(1);
    expect(uploaded).toHaveLength(1);
    expect(removed).toEqual([]);
+  } finally { if (previous === undefined) delete process.env.BODY_SIZE_LIMIT; else process.env.BODY_SIZE_LIMIT = previous; }
+ });
+
+ it('saves native CDR bytes to a production pocket and recovers the same attachment on retry', async () => {
+  const previous = process.env.BODY_SIZE_LIMIT;
+  process.env.BODY_SIZE_LIMIT = '32M';
+  try {
+   const { actor, uploaded, registrations } = exportLocals();
+   const mime = 'application/vnd.corel-draw';
+   const bytes = buildNativeCdr({ widthMm: 100, heightMm: 50, paths: [{
+    contours: [{ closed: false, nodes: [nodeAt({ x: 0, y: 0 }), nodeAt({ x: 30, y: 20 })] }],
+    fill: 'none', stroke: '#ffffff', strokeWidthMm: 0.3,
+   }] });
+   const send = (data: BlobPart) => uploadOrderFile(generated(data, 'cnc', 'Panel.cdr', mime), actor);
+   await expect(send('%PDF-1.7')).rejects.toMatchObject({ status: 415 });
+   expect(uploaded).toEqual([]);
+   const saved = await send(new Uint8Array(bytes));
+   expect(saved.file).toMatchObject({ originalName: 'Panel.cdr', file_type: 'cnc', mimeType: mime, size: bytes.length });
+   expect(await send(new Uint8Array(bytes))).toEqual(saved);
+   expect(registrations()).toBe(1);
+   expect(uploaded).toHaveLength(1);
   } finally { if (previous === undefined) delete process.env.BODY_SIZE_LIMIT; else process.env.BODY_SIZE_LIMIT = previous; }
  });
 
