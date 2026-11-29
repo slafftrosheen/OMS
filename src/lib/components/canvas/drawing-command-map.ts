@@ -166,7 +166,7 @@ export const drawingCommands = {
 } as const satisfies Record<string, DrawingCommandSpec>;
 
 export type DrawingCommandId = keyof typeof drawingCommands;
-export const drawingSubmenuIds = ['exportFormats', 'order', 'transformations', 'alignDistribute', 'shapingTools', 'nodeTools', 'shapeProperties', 'snapTo', 'options', 'dockers'] as const;
+export const drawingSubmenuIds = ['zoomViews', 'selection', 'exportFormats', 'order', 'transformations', 'alignDistribute', 'shapingTools', 'nodeTools', 'shapeProperties', 'snapTo', 'options', 'dockers'] as const;
 export type DrawingSubmenuId = typeof drawingSubmenuIds[number];
 /** Embedded blocks keep live forms inside a menu (export settings, tool directory). */
 export type DrawingMenuEmbed = 'exportSettings' | 'saveToOrder' | 'toolDirectory';
@@ -174,8 +174,8 @@ export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId;
 
 export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly DrawingMenuEntry[] }> = [
   { id: 'file', items: ['import', 'importDxf', 'importVector', '-', 'export', { embed: 'exportSettings' }, 'exportDxf', 'publishPdf', { embed: 'saveToOrder' }, '-', 'files', 'preflight'] },
-  { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', 'select-all', 'selectNext', 'selectPrevious', 'selectSame', 'findReplace', '-', 'copyProperties'] },
-  { id: 'view', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset', '-', 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
+  { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectNext', 'selectPrevious', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
+  { id: 'view', items: [{ sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
   { id: 'layout', items: ['pageSetup', 'document', 'previousPage', 'nextPage', '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
   { id: 'object', items: [
     'group', 'ungroup', 'combine', 'breakApart', 'lock', 'productionLayers', '-',
@@ -295,7 +295,8 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
   ] },
   { id: 'productionTools', groups: [
     { id: 'eyedropper', tools: ['eyedropper'] },
-    { id: 'paint', tools: ['paint', 'outline'] },
+    { id: 'outline', tools: ['outline'] },
+    { id: 'paint', tools: ['paint'] },
     { id: 'clipart', tools: ['clipart'] },
   ] },
 ];

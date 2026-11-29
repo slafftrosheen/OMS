@@ -47,3 +47,19 @@
   .drawing-corel-flyout.drawing-tool-flyout button { min-height: 44px; }
   .drawing-corel-tools .drawing-tool-expand { width: 22px; height: 22px; padding: 0 3px 3px 0; }
 }
+
+/* The desktop flyout sits beside its originating tool like a small toolbar. */
+@media (pointer: fine) and (min-width: 700px) {
+  @container (min-width: 520px) {
+    .drawing-corel-flyout.drawing-tool-flyout { min-width: 0; padding: 3px; }
+    .drawing-corel-flyout .drawing-flyout-tools { display: flex; }
+    .drawing-corel-flyout .drawing-flyout-tools button {
+      position: relative; justify-content: center; width: 36px; min-height: 32px; padding: 4px;
+    }
+    .drawing-corel-flyout .drawing-flyout-tools button span,
+    .drawing-corel-flyout .drawing-flyout-tools button kbd {
+      position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+    }
+    .drawing-corel-flyout .drawing-flyout-tools button:hover { background: var(--brand-soft); }
+  }
+}

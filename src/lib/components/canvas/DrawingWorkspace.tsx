@@ -697,7 +697,8 @@ export function DrawingChrome() {
     const toolboxBounds = context?.hosts.tools?.getBoundingClientRect();
     if (!rootBounds || !toolboxBounds) return;
     const maxHeight = Math.max(0, toolboxBounds.height - 8);
-    const flyoutHeight = Math.min(maxHeight, group.tools.length * (window.matchMedia('(pointer: coarse)').matches ? 44 : 29) + 34);
+    const iconStrip = window.matchMedia('(pointer: fine) and (min-width: 700px)').matches && rootBounds.width >= 520;
+    const flyoutHeight = Math.min(maxHeight, iconStrip ? 66 : group.tools.length * 44 + 34);
     const top = Math.max(toolboxBounds.top + 4, Math.min(trigger.getBoundingClientRect().top, toolboxBounds.bottom - flyoutHeight - 4));
     flyoutTrigger.current = trigger;
     setFlyoutPosition({ left: toolboxBounds.right - rootBounds.left, top: top - rootBounds.top, maxHeight: Math.max(0, toolboxBounds.bottom - top - 4) });
@@ -875,8 +876,11 @@ export function DrawingChrome() {
       return;
     }
     if (!event.target.matches('button,summary')) return;
-    const choices = Array.from(menu.querySelectorAll<HTMLElement>('.drawing-menu-popover button:not(:disabled),.drawing-menu-popover summary'))
-      .filter(choice => choice.getClientRects().length > 0 && !choice.closest('fieldset:disabled'));
+    const level = event.target.closest('.drawing-submenu-popover, .drawing-menu-popover');
+    if (!level) return;
+    const choices = Array.from(level.querySelectorAll<HTMLElement>('button:not(:disabled), summary'))
+      .filter(choice => choice.closest('.drawing-submenu-popover, .drawing-menu-popover') === level &&
+        choice.getClientRects().length > 0 && !choice.closest('fieldset:disabled'));
     const index = choices.indexOf(event.target);
     if (index < 0 || !choices.length) return;
     event.preventDefault(); event.stopPropagation();
@@ -923,7 +927,15 @@ export function DrawingChrome() {
         return;
       }
       if(event.key==='Escape' && toolGroup!==null){event.preventDefault();event.stopPropagation();setToolGroup(null);flyoutTrigger.current?.focus();return;}
-      if (event.key === 'Escape' && openMenu) { event.preventDefault(); event.stopPropagation(); closeMenus(true); return; }
+      if (event.key === 'Escape' && openMenu) {
+        event.preventDefault(); event.stopPropagation();
+        const submenu = event.target instanceof Element ? event.target.closest<HTMLDetailsElement>('details.drawing-submenu[open]') : null;
+        if (submenu) {
+          submenu.open = false;
+          submenu.querySelector<HTMLElement>(':scope > summary')?.focus();
+        } else closeMenus(true);
+        return;
+      }
       const snapPanelShortcut = event.altKey && event.target instanceof Element &&
         !!event.target.closest('[data-testid="drawing-snap-options"] input[type="checkbox"]');
       if (!(event.target instanceof Element) || !snapPanelShortcut && isTypingTarget(editor, event.target) || event.isComposing ||

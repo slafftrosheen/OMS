@@ -74,7 +74,7 @@ export function DrawingMenuBar({ resolve, embeds, openMenu, summary, onKeyDown, 
         </summary>
         <div className="drawing-submenu-popover" role="group" aria-label={words.submenus[entry.sub]}
           onKeyDown={event => {
-            if (event.key !== 'ArrowLeft') return;
+            if (event.key !== 'ArrowLeft' && event.key !== 'Escape') return;
             event.preventDefault(); event.stopPropagation();
             const details = event.currentTarget.parentElement as HTMLDetailsElement;
             details.open = false; details.querySelector<HTMLElement>(':scope > summary')?.focus();

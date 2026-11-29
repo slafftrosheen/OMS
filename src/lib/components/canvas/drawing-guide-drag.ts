@@ -92,8 +92,8 @@ export function beginDrawingGuideDrag(
     const p = editor.screenToPage({ x: point.clientX, y: point.clientY });
     const common = { guideId: source.guideId, outside: !guidePointerInsideViewport(editor, point) };
     const snap = (geometry: DrawingGuideGeometry, valid = true): DrawingGuideDragPreview => {
-      const result = moved && valid && !common.outside && !source.mode
-        ? snapDrawingGuideToObjects(editor, geometry, p, editor.user.getIsSnapMode() !== !!point.ctrlKey && !qHeld && !isCadSnapSuppressed(editor)) : null;
+      const result = moved && valid && !common.outside && source.mode !== 'pivot' && !(source.mode === 'rotate' && point.shiftKey)
+        ? snapDrawingGuideToObjects(editor, geometry, p, editor.user.getIsSnapMode() !== !!point.ctrlKey && !qHeld && !isCadSnapSuppressed(editor), source.mode === 'rotate') : null;
       return { ...common, ...(result?.geometry ?? geometry), valid, ...(result ? { snap: result.snap } : {}) };
     };
     if (angled) {

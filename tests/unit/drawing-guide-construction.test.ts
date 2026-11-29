@@ -180,6 +180,30 @@ describe('Moving guidelines onto geometric object targets', () => {
     near(projected.x, result.snap.point.x); near(projected.y, result.snap.point.y);
   });
 
+  it('aligns a nearly parallel guide to a reversed diagonal segment along its length', () => {
+    const f = fixture();
+    f.editor.createShape({ id: 'shape:slope', type: 'cad-path', props: {
+      points: [{ x: 200, y: 0 }, { x: 0, y: 200 }], closed: false,
+    } });
+    const geometry: DrawingGuideGeometry = { axis: 'angle', pivot: { x: 52, y: 150 }, angle: 43 };
+    const result = snapDrawingGuideToObjects(f.editor, geometry, geometry.pivot, true);
+    assert.ok(result && result.geometry.axis === 'angle');
+    near(result.geometry.angle, 45);
+    for (const point of [{ x: 200, y: 0 }, { x: 0, y: 200 }]) {
+      const projected = projectToDrawingGuide(result.geometry, point);
+      near(projected.x, point.x); near(projected.y, point.y);
+    }
+  });
+
+  it('rotates through the snapped endpoint while keeping the chosen pivot fixed', () => {
+    const f = target();
+    const geometry: DrawingGuideGeometry = { axis: 'angle', pivot: { x: 100, y: 100 }, angle: 0 };
+    const result = snapDrawingGuideToObjects(f.editor, geometry, { x: 162, y: 42 }, true, true);
+    assert.ok(result && result.geometry.axis === 'angle');
+    assert.deepEqual(result.geometry.pivot, geometry.pivot);
+    near(result.geometry.angle, Math.atan2(55, 60) * 180 / Math.PI);
+  });
+
   it('honors explicit bypass, target options and zoom without snapping back to the old guide', () => {
     const f = target();
     f.editor.updatePage({ meta: { omsGuides: { version: 1, visible: true, locked: false, guides: [

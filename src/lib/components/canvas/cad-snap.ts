@@ -15,10 +15,11 @@ import { MAX_CUBIC_CUBIC_SNAP_PAIRS, MAX_CUBIC_CUBIC_SNAP_STEPS } from './cad-cu
 export { lineSnapIntersection } from './cad-intersections';
 
 export type CadSnapKind = 'endpoints' | 'midpoints' | 'centers' | 'quadrants' | 'intersections' | 'perpendicular' | 'tangent' | 'guidelines' | 'page' | 'nearest' | 'grid';
-export interface CadSnapResult { point: CadPoint; kind: CadSnapKind }
+export interface CadSnapResult { point: CadPoint; kind: CadSnapKind; edgeAngle?: number }
 /** Gesture-local filters never change the page's saved snap preferences. */
 export interface CadSnapQuery {
   settings?: Partial<CadSnapSettings>;
+  includeEdgeAngle?: boolean;
   excludeIds?: ReadonlySet<TLShapeId>;
   onlyIds?: ReadonlySet<TLShapeId>;
   shapes?: readonly TLShape[];
@@ -80,13 +81,15 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
   const constructionAnchor = anchor && validCadPoint(anchor) ? anchor : null;
   if (!Number.isFinite(tolerance) || tolerance <= 0) return null;
   let best: CadSnapResult | null = null, bestDistance = tolerance;
-  const nearestEdges: Array<() => CadPoint> = [], intersections: SnapIntersectionSource[] = [];
+  const nearestEdges: Array<{ project: () => CadPoint; angle?: number }> = [], intersections: SnapIntersectionSource[] = [];
   let constructionCubics = 0;
-  const offer = (candidate: CadPoint, kind: CadSnapKind) => {
+  const offer = (candidate: CadPoint, kind: CadSnapKind, edgeAngle?: number) => {
     if (!validCadPoint(candidate)) return;
     const delta = distance(point, candidate);
-    if (delta <= bestDistance && (!best || delta < bestDistance || kind === 'endpoints' && best.kind !== 'endpoints')) {
-      best = { point: { x: candidate.x, y: candidate.y }, kind }; bestDistance = delta;
+    const edgeAtSamePoint = edgeAngle !== undefined && best && best.kind !== 'endpoints' &&
+      best.point.x === candidate.x && best.point.y === candidate.y;
+    if (delta <= bestDistance && (!best || delta < bestDistance || edgeAtSamePoint || kind === 'endpoints' && best.kind !== 'endpoints')) {
+      best = { point: { x: candidate.x, y: candidate.y }, kind, ...(edgeAngle === undefined ? {} : { edgeAngle }) }; bestDistance = delta;
     }
   };
   const shapes = !settings.objects ? [] : query.shapes ?? (query.onlyIds
@@ -110,13 +113,15 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
     const segment = (aa: CadPoint, bb: CadPoint) => {
       if (point.x < Math.min(aa.x, bb.x) - tolerance || point.x > Math.max(aa.x, bb.x) + tolerance ||
           point.y < Math.min(aa.y, bb.y) - tolerance || point.y > Math.max(aa.y, bb.y) + tolerance) return;
-      if (settings.midpoints) offer(middle(aa, bb), 'midpoints');
+      const angle = query.includeEdgeAngle && settings.nearest && distance(aa, bb) > 0
+        ? Math.atan2(aa.y - bb.y, bb.x - aa.x) * 180 / Math.PI : undefined;
+      if (settings.midpoints) offer(middle(aa, bb), 'midpoints', angle);
       if (settings.perpendicular && constructionAnchor) {
         const foot = perpendicularSegmentPoint(constructionAnchor, aa, bb);
         if (foot) offer(foot, 'perpendicular');
       }
       if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) intersections.push({ kind: 'line', a: aa, b: bb });
-      if (settings.nearest) nearestEdges.push(() => nearestLinePoint(point, aa, bb));
+      if (settings.nearest) nearestEdges.push({ project: () => nearestLinePoint(point, aa, bb), angle });
     };
     const path = (points: CadPoint[], closed: boolean) => {
       if (settings.endpoints) points.forEach(q => offerLocal(q, 'endpoints'));
@@ -142,7 +147,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
           if (settings.perpendicular) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'perpendicular')) offer(candidate, 'perpendicular');
           if (settings.tangent) for (const candidate of cubicConstructionPoints(constructionAnchor, points, 'tangent')) offer(candidate, 'tangent');
         }
-        if (settings.nearest) nearestEdges.push(() => nearestCubicPoint(point, points));
+        if (settings.nearest) nearestEdges.push({ project: () => nearestCubicPoint(point, points) });
       }
     } else if (shape.type === 'line') {
       if (p.spline === 'line') {
@@ -181,13 +186,13 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         const localAnchor = matrix.clone().invert().applyToPoint(constructionAnchor);
         for (const tangent of ellipseTangentPoints(localAnchor, { x: cx, y: cy }, rx, ry, start, end)) offerLocal(tangent, 'tangent');
       }
-      if (settings.nearest) nearestEdges.push(() => {
+      if (settings.nearest) nearestEdges.push({ project: () => {
         let nearest = world(at(start)), value = start;
         for (let i = 1; i <= 48; i++) { const angle = start + (end - start) * i / 48, q = world(at(angle)); if (distance(point, q) < distance(point, nearest)) { nearest = q; value = angle; } }
         let lo = Math.max(start, value - (end - start) / 48), hi = Math.min(end, value + (end - start) / 48);
         for (let i = 0; i < 40; i++) { const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3; if (distance(point, world(at(a))) < distance(point, world(at(b)))) hi = b; else lo = a; }
         const q = world(at((lo + hi) / 2)); return distance(point, q) < distance(point, nearest) ? q : nearest;
-      });
+      } });
     } else if (shape.type === 'geo' && ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star'].includes(p.geo)) {
       const geometry = editor.getShapeGeometry(shape) as any;
       path((geometry.children?.[0] ?? geometry).vertices, true);
@@ -217,7 +222,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
     const page = drawingPageBounds(editor), snap = page && nearestDrawingPageSnap(page, point, tolerance);
     if (snap) return { point: snap.point, kind: 'page' };
   }
-  for (const project of nearestEdges) offer(project(), 'nearest');
+  for (const edge of nearestEdges) offer(edge.project(), 'nearest', edge.angle);
   if (best) return best;
   if (settings.grid) offer({ x: Math.round(point.x / settings.gridSpacing) * settings.gridSpacing, y: Math.round(point.y / settings.gridSpacing) * settings.gridSpacing }, 'grid');
   return best;

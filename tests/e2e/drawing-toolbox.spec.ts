@@ -1,6 +1,26 @@
 import { expect, test } from '@playwright/test';
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} exposes outline and fill on the rail and navigates the Zoom submenu one level at a time`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await expect(page.getByTestId('drawing-tool-outline')).toBeVisible();
+    await expect(page.getByTestId('drawing-paint')).toBeVisible();
+    const view = page.locator('[data-drawing-menu="view"]');
+    await view.locator('> summary').click();
+    const zoom = view.locator('[data-drawing-submenu="zoomViews"]');
+    await zoom.locator('> summary').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(zoom.locator('[data-command="zoom-in"]')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(zoom.locator('[data-command="zoom-reset"]')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(zoom.locator('> summary')).toBeFocused();
+    await expect(zoom).not.toHaveAttribute('open', '');
+    await page.keyboard.press('Escape');
+    await expect(view).not.toHaveAttribute('open', '');
+  });
+
   test(`${mode} toolbox switches flyouts on hover and supports one-handed keyboard selection`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}`);

@@ -123,15 +123,19 @@ export function DrawingToolbox(props: Props) {
         if (event.key === 'Escape' || event.key === 'ArrowLeft') {
           event.preventDefault(); event.stopPropagation(); returnFocus(); return;
         }
-        arrowFocus(event, Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')));
+        const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+        if (event.key === 'ArrowRight' && choices.length) {
+          event.preventDefault(); event.stopPropagation();
+          choices[(choices.indexOf(event.target as HTMLButtonElement) + 1) % choices.length].focus();
+        } else arrowFocus(event, choices);
       }}>
       <h3>{props.groupLabel(opened)}</h3>
-      {opened.tools.map(tool => <button type="button" key={tool} role="menuitemradio" aria-checked={props.active(tool)}
+      <div className="drawing-flyout-tools">{opened.tools.map(tool => <button type="button" key={tool} role="menuitemradio" aria-checked={props.active(tool)}
         disabled={!props.enabled(tool)} title={props.buttonLabel(tool)} tabIndex={-1} onClick={() => props.choose(tool)}
         data-testid={`drawing-flyout-${tool}`}>
         <DrawingIcon name={tool} /><span>{props.toolLabel(tool)}</span>
         {props.shortcuts[tool] && <kbd>{props.shortcuts[tool]}</kbd>}
-      </button>)}
+      </button>)}</div>
     </div>, props.root, 'tool-flyout')}
   </>;
 }

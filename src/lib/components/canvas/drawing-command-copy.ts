@@ -20,7 +20,7 @@ type UiKey = 'exportSettings' | 'toolDirectory' | 'quickAccessTitle' | 'quickAcc
 
 const en: Words = {
   menus: { file: 'File', edit: 'Edit', view: 'View', layout: 'Layout', object: 'Object', effects: 'Effects', bitmaps: 'Bitmaps', text: 'Text', tools: 'Tools', window: 'Window', help: 'Help' },
-  submenus: { exportFormats: 'Export', snapTo: 'Snap to', order: 'Order', transformations: 'Transformations', alignDistribute: 'Align and distribute', shapingTools: 'Shaping', nodeTools: 'Nodes', shapeProperties: 'Shape properties', options: 'Options', dockers: 'Dockers' },
+  submenus: { zoomViews: 'Zoom', selection: 'Select', exportFormats: 'Export', snapTo: 'Snap to', order: 'Order', transformations: 'Transformations', alignDistribute: 'Align and distribute', shapingTools: 'Shaping', nodeTools: 'Nodes', shapeProperties: 'Shape properties', options: 'Options', dockers: 'Dockers' },
   commands: {
     import: 'Import…', importDxf: 'Import DXF…', importVector: 'Import PDF, SVG, EPS or CDR…', export: 'Export…', exportDxf: 'Review and export DXF', publishPdf: 'Export PDF or EPS…', files: 'Order files', preflight: 'Preflight check',
     undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste', duplicate: 'Duplicate', repeat: 'Step and repeat…', delete: 'Delete', 'select-all': 'Select all', selectSame: 'Select similar…', findReplace: 'Find and replace…', copyProperties: 'Copy properties from…',
@@ -38,7 +38,7 @@ const en: Words = {
   },
   tools: { select: 'Pick', 'free-transform': 'Free transform', knife: 'Knife', zoom: 'Zoom', highlight: 'Highlighter', star: 'Star', triangle: 'Triangle', diamond: 'Diamond', frame: 'Frame', 'fx-contour': 'Contour', 'fx-repeat': 'Step and repeat', 'fx-radial': 'Radial repeat', 'fx-shaping': 'Shaping', eyedropper: 'Attributes eyedropper', outline: 'Outline pen', pentagon: 'Polygon' },
   sections: { selectTools: 'Select and edit', drawTools: 'Draw and construct', annotateTools: 'Text and dimensions', effectTools: 'Interactive effects', productionTools: 'Production and finishes' },
-  groups: { select: 'Pick tools', nodes: 'Shape', cut: 'Knife and eraser', hand: 'Zoom and pan', curves: 'Curves', artistic: 'Artistic media', rectangle: 'Rectangle', ellipse: 'Circles and ellipses', shapes: 'Polygons and stars', text: 'Text', dimension: 'Dimensions', annotations: 'Connectors', effects: 'Interactive effects', eyedropper: 'Eyedropper', paint: 'Fill and outline', clipart: 'Production clipart' },
+  groups: { select: 'Pick tools', nodes: 'Shape', cut: 'Knife and eraser', hand: 'Zoom and pan', curves: 'Curves', artistic: 'Artistic media', rectangle: 'Rectangle', ellipse: 'Circles and ellipses', shapes: 'Polygons and stars', text: 'Text', dimension: 'Dimensions', annotations: 'Connectors', effects: 'Interactive effects', eyedropper: 'Eyedropper', outline: 'Outline', paint: 'Fill', clipart: 'Production clipart' },
   ui: {
     repeated: 'Repeated', pageFrame: 'Page frame added', nothingToRepeat: 'Nothing to repeat yet',
     exportSettings: 'Export settings', toolDirectory: 'All tools', quickAccessTitle: 'Quick access', quickAccessPlaceholder: 'Type a command or tool…', quickAccessEmpty: 'Nothing matches. Try another word.',
@@ -53,7 +53,7 @@ const en: Words = {
 
 const lv: Words = {
   menus: { file: 'Fails', edit: 'Rediģēt', view: 'Skats', layout: 'Izkārtojums', object: 'Objekts', effects: 'Efekti', bitmaps: 'Rastrs', text: 'Teksts', tools: 'Rīki', window: 'Logs', help: 'Palīdzība' },
-  submenus: { exportFormats: 'Eksports', snapTo: 'Piesaistīt pie', order: 'Secība', transformations: 'Transformācijas', alignDistribute: 'Līdzināt un izkliedēt', shapingTools: 'Formēšana', nodeTools: 'Mezgli', shapeProperties: 'Formas īpašības', options: 'Iestatījumi', dockers: 'Paneļi' },
+  submenus: { zoomViews: 'Tālummaiņa', selection: 'Atlasīt', exportFormats: 'Eksports', snapTo: 'Piesaistīt pie', order: 'Secība', transformations: 'Transformācijas', alignDistribute: 'Līdzināt un izkliedēt', shapingTools: 'Formēšana', nodeTools: 'Mezgli', shapeProperties: 'Formas īpašības', options: 'Iestatījumi', dockers: 'Paneļi' },
   commands: {
     import: 'Importēt…', importDxf: 'Importēt DXF…', importVector: 'Importēt PDF, SVG, EPS vai CDR…', export: 'Eksportēt…', exportDxf: 'Pārbaudīt un eksportēt DXF', publishPdf: 'Eksportēt PDF vai EPS…', files: 'Pasūtījuma faili', preflight: 'Pirmsdrukas pārbaude',
     undo: 'Atsaukt', redo: 'Atcelt atsaukšanu', cut: 'Izgriezt', copy: 'Kopēt', paste: 'Ielīmēt', duplicate: 'Dublēt', repeat: 'Solis un atkārtot…', delete: 'Dzēst', 'select-all': 'Atlasīt visu', selectSame: 'Atlasīt līdzīgos…', findReplace: 'Atrast un aizstāt…', copyProperties: 'Kopēt īpašības no…',
@@ -71,7 +71,7 @@ const lv: Words = {
   },
   tools: { select: 'Atlase', 'free-transform': 'Brīvā transformācija', knife: 'Nazis', zoom: 'Tālummaiņa', highlight: 'Marķieris', star: 'Zvaigzne', triangle: 'Trijstūris', diamond: 'Rombs', frame: 'Rāmis', 'fx-contour': 'Kontūra', 'fx-repeat': 'Solis un atkārtot', 'fx-radial': 'Radiāls atkārtojums', 'fx-shaping': 'Formēšana', eyedropper: 'Īpašību pipete', outline: 'Kontūras pildspalva', pentagon: 'Daudzstūris' },
   sections: { selectTools: 'Atlase un rediģēšana', drawTools: 'Zīmēšana un konstruēšana', annotateTools: 'Teksts un izmēri', effectTools: 'Interaktīvie efekti', productionTools: 'Ražošana un apdare' },
-  groups: { select: 'Atlases rīki', nodes: 'Forma', cut: 'Nazis un dzēšgumija', hand: 'Tālummaiņa un pārvietošana', curves: 'Līknes', artistic: 'Mākslinieciskie rīki', rectangle: 'Taisnstūris', ellipse: 'Riņķi un elipses', shapes: 'Daudzstūri un zvaigznes', text: 'Teksts', dimension: 'Izmēri', annotations: 'Savienotāji', effects: 'Interaktīvie efekti', eyedropper: 'Pipete', paint: 'Aizpildījums un kontūra', clipart: 'Ražošanas sagataves' },
+  groups: { select: 'Atlases rīki', nodes: 'Forma', cut: 'Nazis un dzēšgumija', hand: 'Tālummaiņa un pārvietošana', curves: 'Līknes', artistic: 'Mākslinieciskie rīki', rectangle: 'Taisnstūris', ellipse: 'Riņķi un elipses', shapes: 'Daudzstūri un zvaigznes', text: 'Teksts', dimension: 'Izmēri', annotations: 'Savienotāji', effects: 'Interaktīvie efekti', eyedropper: 'Pipete', outline: 'Kontūra', paint: 'Aizpildījums', clipart: 'Ražošanas sagataves' },
   ui: {
     repeated: 'Atkārtots', pageFrame: 'Lapas rāmis pievienots', nothingToRepeat: 'Vēl nav ko atkārtot',
     exportSettings: 'Eksporta iestatījumi', toolDirectory: 'Visi rīki', quickAccessTitle: 'Ātrā piekļuve', quickAccessPlaceholder: 'Ierakstiet komandu vai rīku…', quickAccessEmpty: 'Nekas neatbilst. Mēģiniet citu vārdu.',
@@ -86,7 +86,7 @@ const lv: Words = {
 
 const ru: Words = {
   menus: { file: 'Файл', edit: 'Правка', view: 'Вид', layout: 'Макет', object: 'Объект', effects: 'Эффекты', bitmaps: 'Растр', text: 'Текст', tools: 'Инструменты', window: 'Окно', help: 'Справка' },
-  submenus: { exportFormats: 'Экспорт', snapTo: 'Привязать к', order: 'Порядок', transformations: 'Преобразования', alignDistribute: 'Выровнять и распределить', shapingTools: 'Формирование', nodeTools: 'Узлы', shapeProperties: 'Свойства фигуры', options: 'Параметры', dockers: 'Докеры' },
+  submenus: { zoomViews: 'Масштаб', selection: 'Выделение', exportFormats: 'Экспорт', snapTo: 'Привязать к', order: 'Порядок', transformations: 'Преобразования', alignDistribute: 'Выровнять и распределить', shapingTools: 'Формирование', nodeTools: 'Узлы', shapeProperties: 'Свойства фигуры', options: 'Параметры', dockers: 'Докеры' },
   commands: {
     import: 'Импорт…', importDxf: 'Импорт DXF…', importVector: 'Импорт PDF, SVG, EPS или CDR…', export: 'Экспорт…', exportDxf: 'Проверить и экспортировать DXF', publishPdf: 'Экспорт PDF или EPS…', files: 'Файлы заказа', preflight: 'Предпечатная проверка',
     undo: 'Отменить', redo: 'Повторить', cut: 'Вырезать', copy: 'Копировать', paste: 'Вставить', duplicate: 'Дублировать', repeat: 'Шаг и повтор…', delete: 'Удалить', 'select-all': 'Выделить всё', selectSame: 'Выделить похожие…', findReplace: 'Найти и заменить…', copyProperties: 'Копировать свойства от…',
@@ -104,7 +104,7 @@ const ru: Words = {
   },
   tools: { select: 'Выбор', 'free-transform': 'Свободное преобразование', knife: 'Нож', zoom: 'Масштаб', highlight: 'Маркер', star: 'Звезда', triangle: 'Треугольник', diamond: 'Ромб', frame: 'Рамка', 'fx-contour': 'Контур', 'fx-repeat': 'Шаг и повтор', 'fx-radial': 'Радиальный повтор', 'fx-shaping': 'Формирование', eyedropper: 'Пипетка свойств', outline: 'Перо абриса', pentagon: 'Многоугольник' },
   sections: { selectTools: 'Выбор и правка', drawTools: 'Рисование и построение', annotateTools: 'Текст и размеры', effectTools: 'Интерактивные эффекты', productionTools: 'Производство и отделка' },
-  groups: { select: 'Инструменты выбора', nodes: 'Форма', cut: 'Нож и ластик', hand: 'Масштаб и панорама', curves: 'Кривые', artistic: 'Художественные средства', rectangle: 'Прямоугольник', ellipse: 'Окружности и эллипсы', shapes: 'Многоугольники и звёзды', text: 'Текст', dimension: 'Размеры', annotations: 'Соединители', effects: 'Интерактивные эффекты', eyedropper: 'Пипетка', paint: 'Заливка и абрис', clipart: 'Производственные шаблоны' },
+  groups: { select: 'Инструменты выбора', nodes: 'Форма', cut: 'Нож и ластик', hand: 'Масштаб и панорама', curves: 'Кривые', artistic: 'Художественные средства', rectangle: 'Прямоугольник', ellipse: 'Окружности и эллипсы', shapes: 'Многоугольники и звёзды', text: 'Текст', dimension: 'Размеры', annotations: 'Соединители', effects: 'Интерактивные эффекты', eyedropper: 'Пипетка', outline: 'Абрис', paint: 'Заливка', clipart: 'Производственные шаблоны' },
   ui: {
     repeated: 'Повторено', pageFrame: 'Рамка страницы добавлена', nothingToRepeat: 'Пока нечего повторить',
     exportSettings: 'Параметры экспорта', toolDirectory: 'Все инструменты', quickAccessTitle: 'Быстрый доступ', quickAccessPlaceholder: 'Введите команду или инструмент…', quickAccessEmpty: 'Ничего не найдено. Попробуйте другое слово.',
