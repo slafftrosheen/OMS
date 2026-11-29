@@ -95,6 +95,28 @@ export function cadShapeIsClipped(editor: Editor, shape: TLShape): boolean {
   return [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x, y: b.y + b.h }, { x: b.x + b.w, y: b.y + b.h }]
     .some(p => !pointInPolygon(matrix.applyToPoint(p), mask));
 }
+const clippingByProps = new WeakMap<TLShape['props'], { paint: unknown; clipped: boolean }>();
+
+/** A page-sized rectangular clip often accompanies a PDF/EPS import.
+ * Its centerline is intact only when every clip contains the artwork. */
+export function cadShapeHasCuttingClip(shape: TLShape): boolean {
+  const paint = shape.meta.omsVectorPaint;
+  if (!(paint as { clips?: unknown[] })?.clips?.length) return false;
+  if (shape.type !== 'cad-bezier') return true;
+  // Paint clips and Bézier coordinates are in the same local space. Translation,
+  // rotation and camera changes retain the immutable props and paint records.
+  const cached = clippingByProps.get(shape.props);
+  if (cached && cached.paint === paint) return cached.clipped;
+  const contours = (shape.props as { contours?: CadContour[] }).contours;
+  let clipped = true;
+  if (contours && validVectorPaint(paint) && validContours(contours)) {
+    const bounds = curveBounds(contours);
+    clipped = !paint.clips!.every(clip => rectangularClipContainsBounds(clip, bounds));
+  }
+  clippingByProps.set(shape.props, { paint, clipped });
+  return clipped;
+}
+
 /** Decorative material fills retain their CAD cutting geometry; PDF/image
  * rasters do not acquire a cutting contour merely by being on the canvas. */
 export function cadShapeHasNonCuttingRaster(shape: TLShape): boolean {
@@ -112,15 +134,7 @@ export function cadShapeDxfGeometry(editor: Editor, shape: TLShape, settings: Ca
     return { x: finite((world.x - settings.originX) * factor), y: finite((settings.originY - world.y) * factor) };
   };
   if (cadShapeIsClipped(editor, shape)) return { reason: 'clipped' };
-  const paint = shape.meta.omsVectorPaint;
-  if ((paint as any)?.clips?.length) {
-    // EPS/PDF page clips may cut only the painted stroke at the page edge.
-    // A DXF cutting path can keep the centerline when it stays inside the clip.
-    if (shape.type !== 'cad-bezier' || !validVectorPaint(paint) || !validContours(p.contours))
-      return { reason: 'clipped' };
-    const bounds = curveBounds(p.contours);
-    if (!paint.clips?.every(clip => rectangularClipContainsBounds(clip, bounds))) return { reason: 'clipped' };
-  }
+  if (cadShapeHasCuttingClip(shape)) return { reason: 'clipped' };
   if (cadShapeHasNonCuttingRaster(shape)) return { reason: 'unsupported' };
   if (shape.type === 'cad-bezier') {
     if (!validContours(p.contours)) return { reason: 'invalid' };
@@ -162,7 +176,7 @@ export function cadShapeDxfGeometry(editor: Editor, shape: TLShape, settings: Ca
   if (shape.type === 'geo' || shape.type === 'cad-ellipse') {
     if (shape.type === 'geo' && String(p.text ?? '').trim()) return { reason: 'text' };
     const w = positive(shape.type === 'geo' ? Math.max(1, Number(p.w)) : Number(p.w));
-    const h = positive(shape.type === 'geo' ? Math.max(1, Number(p.h)) + Number(p.growY ?? 0) : Number(p.h));
+    const h = positive(shape.type === 'geo' ? Math.max(1, Number(p.h) + Number(p.growY ?? 0)) : Number(p.h));
     if (shape.type === 'cad-ellipse' || p.geo === 'ellipse') {
       const center = convert({ x: w / 2, y: h / 2 });
       if (Math.abs(w - h) <= 1e-9) return { entity: { type: 'circle', center, radius: positive(w / 2 * factor) } };

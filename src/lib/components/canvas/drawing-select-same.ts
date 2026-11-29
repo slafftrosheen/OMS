@@ -22,7 +22,7 @@ function signature(value: unknown): string { return JSON.stringify(canonical(val
 
 /** Production cards, embedded forms, frames and their contents are excluded.
  * Group children are ordinary artwork and may be selected individually. */
-function artwork(editor: Editor, shape: TLShape): boolean {
+export function isPageSelectionArtwork(editor: Editor, shape: TLShape): boolean {
   if (!native.has(shape.type) && !cad.has(shape.type) && shape.type !== 'image') return false;
   const seen = new Set<string>([shape.id]);
   let parentId = shape.parentId;
@@ -99,7 +99,7 @@ function referenceFor(editor: Editor, fields: SelectSameFields, referenceId?: TL
       return { ok: false, error: 'fieldsRequired' };
     const selected = editor.getSelectedShapeIds();
     const source = referenceId ? editor.getShape(referenceId) : selected.length === 1 ? editor.getShape(selected[0]) : undefined;
-    if (!source || !artwork(editor, source)) return { ok: false, error: 'sourceRequired' };
+    if (!source || !isPageSelectionArtwork(editor, source)) return { ok: false, error: 'sourceRequired' };
     // Do not finish a live drawing gesture merely to change selection.
     if (!editor.getInstanceState().isReadonly && !editor.isIn('select.idle')) return { ok: false, error: 'pickRequired' };
     const values = attributes(source), chosen = keys.filter(key => fields[key]);
@@ -119,7 +119,7 @@ export function prepareSelectSame(editor: Editor, fields: SelectSameFields, refe
     const inspected = referenceFor(editor, fields, referenceId);
     if (inspected.ok === false) return { ok: false, error: inspected.error };
     const { source, values: reference, chosen } = inspected.value;
-    const candidates = editor.getCurrentPageShapesSorted().filter(shape => artwork(editor, shape));
+    const candidates = editor.getCurrentPageShapesSorted().filter(shape => isPageSelectionArtwork(editor, shape));
     const ids = candidates.filter(shape => {
       const values = attributes(shape);
       return chosen.every(key => values[key] !== null && values[key] === reference[key]);

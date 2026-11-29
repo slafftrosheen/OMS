@@ -10,6 +10,7 @@ import {nodeAt} from '../../src/lib/components/canvas/cad-curves';
 import {transformDrawingSelection} from '../../src/lib/components/canvas/drawing-commands';
 import {transformCadSelection} from '../../src/lib/components/canvas/cad-geometry';
 import {buildCadDxf} from '../../src/lib/components/canvas/cad-dxf';
+import {VECTOR_DEFAULT_PAINT} from '../../src/lib/components/canvas/cad-paint';
 import {DEFAULT_CAD_SETTINGS,canvasLengthToUnit} from '../../src/lib/components/canvas/cad-settings';
 
 const close=(a:number,b:number,tolerance=1e-8)=>assert.ok(Math.abs(a-b)<=tolerance,`${a} != ${b}`);
@@ -98,8 +99,83 @@ describe('geometry measurements',()=>{
    {closed:true,nodes:[[0,0],[4,0],[4,4],[0,4]].map(([x,y])=>nodeAt({x,y}))},
    {closed:true,nodes:[[1,1],[3,1],[3,3],[1,3]].map(([x,y])=>nodeAt({x,y}))}
   ]}});f.editor.setSelectedShapes(['shape:group','shape:curve']);
-  const m=measureCadSelection(f.editor,null);close(m.length,24);assert.equal(m.closed,2);assert.equal(m.measured,1);assert.equal(m.omitted,0);
+  const m=measureCadSelection(f.editor,null);close(m.length,24);close(m.perimeter,24);close(m.openLength,0);assert.equal(m.closed,2);assert.equal(m.measured,1);assert.equal(m.omitted,0);
  });
+ it('separates actual closed boundaries from open cuts within one compound and mixed selections',()=>{
+  const f=fixture();
+  f.editor.createShape({id:'shape:compound',type:'cad-bezier',props:{contours:[
+   {closed:true,nodes:[[0,0],[6,0],[6,8]].map(([x,y])=>nodeAt({x,y}))},
+   {closed:false,nodes:[{...nodeAt({x:10,y:0}),outX:2,outY:3},nodeAt({x:14,y:0})]}
+  ]}});
+  f.editor.createShape({id:'shape:open',type:'cad-path',props:{closed:false,points:[{x:0,y:0},{x:0,y:9}]}});
+  f.editor.setSelectedShapes(['shape:compound','shape:open']);
+  const measured=measureCadSelection(f.editor,DEFAULT_CAD_SETTINGS);
+  close(measured.perimeter,24);
+  assert.ok(measured.openLength>13 && measured.openLength<16);
+  close(measured.length,measured.perimeter+measured.openLength);
+  assert.equal(measured.open,2);assert.equal(measured.closed,1);assert.equal(measured.measured,2);
+  assert.equal(measured.perimeterApproximate,false);assert.equal(measured.openLengthApproximate,true);
+ });
+
+ it('measures the native cubic spline from its actual handles and reuses a translated shape’s local length',()=>{
+  const f=fixture(),id='shape:spline';
+  f.editor.createShape({id,type:'line',props:{spline:'cubic',points:{}}});
+  f.editor.setSelectedShapes([id]);
+  let queries=0;
+  const a={x:0,y:0},b={x:0,y:8},c={x:8,y:8},d={x:8,y:0};
+  f.editor.getShapeGeometry=()=>{queries++;return {segments:[{a,b,c,d}]};};
+  const before=measureCadSelection(f.editor,null);
+  close(before.openLength,16,.001);close(before.perimeter,0);
+  assert.equal(before.openLengthApproximate,true);
+  const shape=f.shapes.get(id);
+  f.shapes.set(id,{...shape,x:500,rotation:.7});
+  close(measureCadSelection(f.editor,null).length,before.length);
+  assert.equal(queries,1);
+  f.editor.updateShape({id,props:{spline:'line',points:{first:{x:0,y:0,index:'a1'},second:{x:5,y:12,index:'a2'}}}});
+  const edited=measureCadSelection(f.editor,null);
+  close(edited.openLength,13);assert.equal(edited.approximate,false);
+  assert.ok(edited.bearing!>0);
+ });
+
+ it('keeps line bearings in [0,360) across the cardinal directions',()=>{
+  const f=fixture(),id='shape:edge';
+  f.editor.createShape({id,type:'cad-path',props:{closed:false,points:[{x:0,y:0},{x:20,y:0}]}});
+  f.editor.setSelectedShapes([id]);
+  for (const [x,y,bearing] of [[20,0,0],[0,-20,90],[-20,0,180],[0,20,270]]) {
+   f.editor.updateShape({id,props:{points:[{x:0,y:0},{x,y}]}});
+   close(measureCadSelection(f.editor,null).bearing!,bearing);
+  }
+ });
+
+ it('measures the final native ellipse height after growth and minimum size are applied',()=>{
+  const f=fixture(),id='shape:small';
+  f.editor.createShape({id,type:'geo',props:{geo:'ellipse',w:.5,h:.5,growY:.5}});
+  f.editor.setSelectedShapes([id]);
+  const result=measureCadSelection(f.editor,null);
+  close(result.perimeter,Math.PI);
+  close(result.radius!,.5);
+  assert.ok(buildCadDxf(f.editor,'selected',DEFAULT_CAD_SETTINGS).text.split(/\r?\n/).includes('CIRCLE'));
+ });
+
+ it('includes artwork inside a page-sized imported clip and omits a partly cropped path',()=>{
+  const f=fixture(),id='shape:import';
+  const rectangle=(size:number)=>({closed:true,nodes:[[0,0],[size,0],[size,size],[0,size]].map(([x,y])=>nodeAt({x,y}))});
+  const paint=(size:number)=>({...VECTOR_DEFAULT_PAINT,clips:[{fillRule:'nonzero',contours:[rectangle(size)]}]});
+  let geometryReads=0;
+  const nodes=rectangle(40).nodes;
+  const curve={closed:true,get nodes(){geometryReads++;return nodes;}};
+  f.editor.createShape({id,type:'cad-bezier',props:{contours:[curve]},meta:{omsVectorPaint:paint(50)}});
+  f.editor.setSelectedShapes([id]);
+  close(measureCadSelection(f.editor,null).perimeter,160);
+  const original=f.shapes.get(id),firstReads=geometryReads;
+  f.shapes.set(id,{...original,x:100});
+  close(measureCadSelection(f.editor,null).perimeter,160);
+  assert.equal(geometryReads,firstReads);
+  f.shapes.set(id,{...original,meta:{omsVectorPaint:paint(30)}});
+  const cropped=measureCadSelection(f.editor,null);
+  assert.equal(cropped.omitted,1);assert.equal(cropped.closed,0);
+ });
+
  it('integrates an eccentric ellipse without converting stored geometry and discloses skipped objects',()=>{
   const f=fixture();f.editor.createShape({id:'shape:ellipse',type:'cad-ellipse',props:{w:20,h:10}});f.editor.createShape({id:'shape:note',type:'text',props:{text:'annotation'}});
   f.editor.setSelectedShapes(['shape:ellipse','shape:note']);const before=JSON.stringify([...f.shapes.values()]);f.state.isReadonly=true;

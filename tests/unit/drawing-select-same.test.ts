@@ -4,6 +4,8 @@ import type { TLShapeId } from '@tldraw/tldraw';
 import { prepareSelectSame, applySelectSame, selectSameRevision, type SelectSameFields } from '../../src/lib/components/canvas/drawing-select-same';
 import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
 
+import { drawingCurveClosure, selectPageCurves } from '../../src/lib/components/canvas/drawing-contour-selection';
+
 const fields = (values: Partial<SelectSameFields>): SelectSameFields => ({ type: false, fill: false, outline: false, opacity: false, ...values });
 function shape(id: string, type = 'geo', props: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): any {
   return { id, type, parentId: 'page:a', x: 0, y: 0, rotation: 0, opacity: 1, meta: {}, isLocked: false,
@@ -150,5 +152,32 @@ describe('Select Same artwork', () => {
     const p = plan(c.editor, fields({ type: true })); c.setSelection(['old']); c.reject();
     assert.deepEqual(applySelectSame(c.editor, p, 'replace'), { ok: false, error: 'failed' });
     assert.deepEqual(c.selection(), ['old']);
+  });
+});
+
+describe('page contour selection', () => {
+  it('uses authored closure for compound contours, lines and arcs independently of fill', () => {
+    const curve = (closed: boolean[]) => shape('b', 'cad-bezier', { contours: closed.map(closed => ({ closed })) });
+    assert.equal(drawingCurveClosure(curve([true, false])), 'open');
+    assert.equal(drawingCurveClosure(curve([true, true])), 'closed');
+    assert.equal(drawingCurveClosure(curve([])), null);
+    assert.equal(drawingCurveClosure(shape('line', 'cad-path', { closed: false, points: [{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 0, y: 0 }], fill: 'solid' })), 'open');
+    assert.equal(drawingCurveClosure(shape('arc', 'cad-arc', { radius: 20, startAngle: 10, endAngle: 230 })), 'open');
+    assert.equal(drawingCurveClosure(shape('label', 'geo', { geo: 'rectangle', text: 'Panel' })), null);
+  });
+
+  it('inspects current-page group children and skips protected, clipped and locked artwork', () => {
+    const c = canvas([shape('source'), shape('group', 'group'), shape('nested', 'geo', { geo: 'ellipse' }, { parentId: 'group' }),
+      shape('lock', 'group', {}, { isLocked: true }), shape('locked-curve', 'line', {}, { parentId: 'lock' }),
+      shape('foreign', 'geo', {}, { parentId: 'page:b' }), shape('frame', 'frame'), shape('framed', 'geo', {}, { parentId: 'frame' }),
+      shape('clipped', 'cad-ellipse', {}, { meta: { omsVectorPaint: { clips: [{}] } } }), shape('form', 'order-details')]);
+    const editor = { ...c.editor, inputs: { isPointing: false, isDragging: false }, getEditingShapeId: () => null,
+      isShapeOrAncestorLocked: (s: any) => s.isLocked || c.records.get(s.parentId)?.isLocked };
+    assert.equal(selectPageCurves(editor, 'closed'), 2);
+    assert.deepEqual(c.selection(), ['source', 'nested']);
+    assert.equal(selectPageCurves(editor, 'open'), 0);
+    assert.deepEqual(c.selection(), ['source', 'nested']);
+    c.busy();
+    assert.equal(selectPageCurves(editor, 'closed'), null);
   });
 });

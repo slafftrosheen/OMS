@@ -6,7 +6,7 @@ import { fixture } from '../helpers/cad-editor';
 import { nodeAt, cubicAt, cubicPoints, type CadContour } from '../../src/lib/components/canvas/cad-curves';
 import { DEFAULT_CAD_SETTINGS as settings } from '../../src/lib/components/canvas/cad-settings';
 import { editSelectedCadSegments, deleteCadCurveNodes, getCadCurveSelection, nudgeCadCurveNodes, setCadStraightSegment, splitCadCurveSegment } from '../../src/lib/components/canvas/cad-editing';
-import { getSelectedCadNode, getSelectedCadNodes, selectAllCadNodes, selectCadNode, setSelectedCadNodes, inspectCadNodeEvent, installCadNodeSelection, setCadNodeEditing, isCadNodeEditing } from '../../src/lib/components/canvas/cad-node-selection';
+import { getSelectedCadNode, getSelectedCadNodes, selectedCadSegments, selectedCadSegmentLength, selectAllCadNodes, selectCadNode, setSelectedCadNodes, inspectCadNodeEvent, installCadNodeSelection, setCadNodeEditing, isCadNodeEditing } from '../../src/lib/components/canvas/cad-node-selection';
 import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
@@ -245,6 +245,48 @@ describe('canvas node inspection and handle targets', () => {
   });
 });
 
+
+describe('selected Bézier edge lengths', () => {
+  function read(editor: ReturnType<typeof setup>['editor']) {
+    const contours = editor.getOnlySelectedShape()!.props.contours;
+    return selectedCadSegmentLength(contours, selectedCadSegments(contours, getSelectedCadNodes(editor)), .0001);
+  }
+  it('adds only selected edges across contours, including the closing edge exactly once', () => {
+    const f = setup([
+      { closed: true, nodes: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 40 }].map(nodeAt) },
+      { closed: false, nodes: [{ x: 10, y: 0 }, { x: 22, y: 5 }, { x: 22, y: 21 }].map(nodeAt) },
+    ]);
+    const nodes = [{ contourIndex: 0, nodeIndex: 0 }, { contourIndex: 0, nodeIndex: 2 },
+      { contourIndex: 1, nodeIndex: 0 }, { contourIndex: 1, nodeIndex: 1 }];
+    setSelectedCadNodes(f.editor, [...nodes, nodes[1]]);
+    assert.deepEqual(read(f.editor), { length: 63, approximate: false });
+    selectAllCadNodes(f.editor);
+    assert.deepEqual(read(f.editor), { length: 149, approximate: false });
+    selectCadNode(f.editor, 1, 2);
+    assert.equal(read(f.editor), null);
+  });
+  it('measures a cubic along its arc, preserves its length after subdivision and remeasures after undo', () => {
+    const f = setup([{ closed: false, nodes: [
+      { ...nodeAt({ x: 0, y: 0 }), outY: 60 }, { ...nodeAt({ x: 60, y: 0 }), inY: 60 },
+    ] }]);
+    const before = read(f.editor)!;
+    assert.ok(before.approximate);
+    assert.ok(Math.abs(before.length - 120) <= .0001);
+    assert.ok(editSelectedCadSegments(f.editor, 'split'));
+    assert.ok(Math.abs(read(f.editor)!.length - 60) <= .0001);
+    selectAllCadNodes(f.editor);
+    assert.ok(Math.abs(read(f.editor)!.length - 120) <= .0001);
+    f.editor.bailToMark(f.marks[0].id);
+    selectAllCadNodes(f.editor);
+    assert.ok(Math.abs(read(f.editor)!.length - before.length) <= .0001);
+  });
+  it('counts the return travel of a curved segment with coincident endpoints', () => {
+    const f = setup([{ closed: false, nodes: [
+      { ...nodeAt({ x: 0, y: 0 }), outX: 100 }, { ...nodeAt({ x: 0, y: 0 }), inX: 100 }
+    ] }]);
+    assert.ok(Math.abs(read(f.editor)!.length - 150) <= .0001);
+  });
+});
 
 describe('Shape property bar segment edits', () => {
   it('subdivides a closed seam and a selected open span exactly in one undo step', () => {

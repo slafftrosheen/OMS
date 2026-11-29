@@ -1,27 +1,42 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
 import { CAD_CURVE_NODE_LIMIT } from './cad-curves';
 import { editSelectedCadSegments } from './cad-editing';
-import { getSelectedCadNodes, selectedCadSegments } from './cad-node-selection';
+import { getSelectedCadNodes, selectedCadSegments, selectedCadSegmentLength } from './cad-node-selection';
+import { cadMmPerPixel, canvasLengthToUnit, readCadSettings } from './cad-settings';
 import { DrawingIcon } from './drawing-icons';
 import { useNodeArrangeText } from './node-arrange-copy';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 
 export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; onResult: (ok: boolean) => void }) {
   const editor = useEditor(), t = useNodeArrangeText();
-  const state = useValue('Selected Bézier segments', () => {
+  const selection = useValue('Selected Bézier nodes', () => {
     const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
     if (shape?.type !== 'cad-bezier') return null;
-    const segments = selectedCadSegments(shape.props.contours, getSelectedCadNodes(editor));
+    return { contours: shape.props.contours, nodes: getSelectedCadNodes(editor) };
+  }, [editor]);
+  const settings = useValue('Segment length units', () => readCadSettings(editor), [editor]);
+  const tolerance = settings ? .001 / cadMmPerPixel(settings) : .001;
+  const contours = selection?.contours, selectedNodes = selection?.nodes;
+  const state = useMemo(() => {
+    if (!contours || !selectedNodes) return null;
+    const segments = selectedCadSegments(contours, selectedNodes);
     const curves = segments.filter(s => s.curved).length;
     const lines = segments.filter(s => !s.curved && !s.coincident).length;
-    const nodes = shape.props.contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
+    const nodes = contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
     return { count: segments.length, line: curves > 0, curve: lines > 0,
-      split: lines + curves > 0 && nodes + lines + curves <= CAD_CURVE_NODE_LIMIT };
-  }, [editor]);
+      split: lines + curves > 0 && nodes + lines + curves <= CAD_CURVE_NODE_LIMIT,
+      measurement: selectedCadSegmentLength(contours, segments, tolerance) };
+  }, [contours, selectedNodes, tolerance]);
   if (!state) return null;
+  const measured = state.measurement;
+  const length = measured && (settings ? canvasLengthToUnit(measured.length, settings) : measured.length);
   return <>
     <span className="drawing-unit" title={t('segmentSelectionHint')} data-testid="drawing-selected-segments">{t('segments')} · {state.count}</span>
+    {state.count > 0 && <span className="drawing-unit" data-testid="drawing-selected-segment-length"
+      title={t(measured ? 'selectedSegmentLength' : 'segmentLengthUnavailable')}>
+      {t('length')} {length === null ? '—' : `${measured?.approximate ? '≈ ' : ''}${length.toFixed(settings?.precision ?? 2)} ${settings?.unit ?? 'px'}`}
+    </span>}
     {(['split', 'line', 'curve'] as const).map(action => {
       const label = t(action === 'split' ? 'subdivide' : action === 'line' ? 'makeStraight' : 'makeCurved');
       return <button key={action} type="button" className="drawing-button" disabled={disabled || !state[action]}

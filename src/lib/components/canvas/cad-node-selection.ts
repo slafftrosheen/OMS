@@ -1,5 +1,6 @@
 import { atom, type Editor, type TLEventInfo } from '@tldraw/tldraw';
-import type { CadContour } from './cad-curves';
+import { cubicPoints, type CadContour } from './cad-curves';
+import { cubicLength } from './cad-curve-length';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 
 export interface CadNodeSelection { shapeId: string; contourIndex: number; nodeIndex: number }
@@ -61,6 +62,31 @@ export function selectedCadSegments(contours: CadContour[], nodes: readonly CadN
   });
   return segments;
 }
+/**
+ * Geometric length along the selected edges in canvas units. Translation and
+ * rotation preserve length; resizing is represented directly in the nodes.
+ */
+export function selectedCadSegmentLength(contours: CadContour[], segments: CadSelectedSegment[], tolerance: number) {
+  if (!segments.length || !Number.isFinite(tolerance) || tolerance <= 0) return null;
+  const budget = { remaining: 100000 };
+  const curvedCount = segments.filter(segment => segment.curved).length;
+  const edgeTolerance = tolerance / Math.max(1, curvedCount);
+  let length = 0, approximate = false;
+  try {
+    for (const { contourIndex, nodeIndex, curved } of segments) {
+      const nodes = contours[contourIndex].nodes;
+      const start = nodes[nodeIndex], end = nodes[(nodeIndex + 1) % nodes.length];
+      if (curved) {
+        length += cubicLength(cubicPoints(start, end), edgeTolerance, budget);
+        approximate = true;
+      } else {
+        length += Math.hypot(end.x - start.x, end.y - start.y);
+      }
+    }
+  } catch { return null; }
+  return Number.isFinite(length) ? { length, approximate } : null;
+}
+
 /** Legacy inspector always has a valid node, independent of the batch set. */
 export function getSelectedCadNode(editor: Editor): CadNodeSelection | null {
   const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;

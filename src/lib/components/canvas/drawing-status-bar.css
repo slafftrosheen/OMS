@@ -66,3 +66,20 @@
   .drawing-status-bar .drawing-status-position { display: none; }
   .drawing-status-bar .drawing-status-paints button { padding-inline: 4px; }
 }
+
+.drawing-status-bar .drawing-status-length {
+  display: flex; align-items: center; gap: 5px; padding: 1px 6px; min-width: 0;
+  max-width: 47%; flex: 0 1 auto; color: var(--ink-primary); font-variant-numeric: tabular-nums;
+  border: 0; border-inline-start: 1px solid var(--border); background: transparent; text-align: start;
+}
+.drawing-status-length svg { flex: none; color: var(--ink-secondary); }
+.drawing-status-length-values { display: grid; min-width: 0; }
+.drawing-status-length-values > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drawing-length-pair { display: flex; gap: .35em; align-items: baseline; }
+.drawing-length-pair > span { overflow: hidden; text-overflow: ellipsis; }
+.drawing-length-pair > b { flex: none; font-weight: 600; }
+.drawing-status-partial { color: var(--ink-secondary); font-size: 10px; }
+@container (max-width: 520px) {
+  .drawing-status-bar .drawing-status-length { max-width: 57%; }
+  .drawing-status-length svg { display: none; }
+}

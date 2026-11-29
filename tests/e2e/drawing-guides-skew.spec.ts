@@ -24,6 +24,56 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} reports selected perimeter with holes and updates through resize, zoom and undo`, async ({ page }) => {
+    await load(page, mode);
+    const status = page.getByTestId('drawing-status-length');
+    await expect(status).toHaveCount(0);
+    await pick(page);
+    // 160 × 100 outer contour and a 50 × 30 counter: 680 canvas units.
+    await expect(status).toContainText('Perimeter 179.92 mm');
+    const pickBar = page.getByTestId('drawing-pick-selection');
+    const proportional = pickBar.getByTestId('drawing-cad-proportional');
+    if (await proportional.getAttribute('aria-pressed') !== 'true') await proportional.click();
+    const width = pickBar.getByRole('spinbutton', { name: 'Width (mm)' });
+    await width.fill(String(320 * 25.4 / 96));
+    await width.press('Enter');
+    await expect(status).toContainText('Perimeter 359.83 mm');
+    await page.evaluate(() => (window as any).__drawingFixture.viewAt({ x: 80, y: 50 }, .25));
+    await expect(status).toContainText('359.83 mm');
+    await page.getByTestId('drawing-undo').click();
+    await expect(status).toContainText('Perimeter 179.92 mm');
+    await page.getByTestId('drawing-cad-toggle').click();
+    await page.getByTestId('drawing-cad-task').selectOption('document');
+    const documentPanel = page.getByTestId('drawing-cad-panel');
+    await documentPanel.getByRole('combobox', { name: 'Drawing unit', exact: true }).selectOption('in');
+    await documentPanel.getByLabel('Drawing scale 1 :', { exact: true }).fill('2');
+    await page.getByTestId('drawing-cad-apply').click();
+    await expect(status).toContainText('Perimeter 14.17 in');
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await expect(status).toBeEnabled();
+    await page.getByLabel('Workspace width').selectOption({ label: '390 px' });
+    await expect(status).toBeVisible();
+  });
+
+  test(`${mode} keeps selected open path length separate from closed perimeter`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&text`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.getByRole('button', { name: 'Load snapping example' }).click();
+    await expect.poll(async () => (await scene(page)).shapes.some((shape: any) => shape.id === 'shape:snap-panel')).toBe(true);
+    const status = page.getByTestId('drawing-status-length');
+    const point = (x: number, y: number) => page.evaluate(p => (window as any).__drawingFixture.pagePoint(p), { x, y });
+    const line = await point(10, 200), panel = await point(10, 0);
+    await page.mouse.click(line.x, line.y);
+    await expect(status).toHaveText('Open path length 63.50 mm');
+    await page.keyboard.down('Shift');
+    await page.mouse.click(panel.x, panel.y);
+    await page.keyboard.up('Shift');
+    await expect(status).toContainText('Perimeter 190.50 mm');
+    await expect(status).toContainText('Open path length 63.50 mm');
+    await expect(status).toHaveAccessibleName(/Total path length 254.00 mm/);
+  });
+
   test(`${mode} places horizontal and vertical dimensions with the Dimension flyout`, async ({ page }) => {
     await load(page, mode);
     await page.evaluate(() => (window as any).__drawingFixture.emptyArea());

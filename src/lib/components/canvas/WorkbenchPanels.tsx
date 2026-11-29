@@ -9,11 +9,10 @@ import {editDrawingText,scaleCanvasForm} from './workbench-operations';
 import {FORM_WIDTHS,canvasFormScalePercent} from './shapes/form-shapes/form-layout';
 import {canvasLengthToUnit,readCadSettings,unitLengthToCanvas,type CadSettings} from './cad-settings';
 import {captureToolkitControls} from './toolkit-controls';
-import {getCadSelectionPageBounds} from './cad-bounds';
 import {CadDimensionControls} from './CadDimensionControls';
 import {dimensionToolAxis,getDimensionEndpoints,type DimensionSource} from './cad-dimension-links';
 import {cadConstruction, threePointHintKey} from './cad-construction';
-import {measureCadSelection} from './cad-measurements';
+import {SelectionMeasurementDetails} from './SelectionMeasurementDetails';
 import {useCadText} from './cad-copy';
 import {dimensionPrecision} from './cad-dimension-settings';
 import type {CadDimensionShape} from './shapes/CadShapes';
@@ -226,25 +225,19 @@ function ArrangeAlignmentIcon({axis,alignment}:{axis:'x'|'y';alignment:'start'|'
   <g transform={axis==='y'?'rotate(90 12 12)':undefined}><path d={`M${guide} 2v20`}/><rect x="5" y="5" width="14" height="4"/><rect x={smallX} y="15" width="8" height="4"/></g>
  </svg>;
 }
-export function MeasurePanel({settings,onTool,onDocument}:{settings:CadSettings|null;onTool:(tool:string)=>void;onDocument:()=>void}){
+export function MeasurePanel({settings,onTool,onDocument,active=true}:{active?:boolean;settings:CadSettings|null;onTool:(tool:string)=>void;onDocument:()=>void}){
  const editor=useEditor(),t=useWorkbenchText(),{label}=useCadText();
  const construction=useValue('measure construction',()=>cadConstruction(editor).get(),[editor]);
  const activeTool=useValue('measure tool',()=>editor.getCurrentToolId(),[editor]);
  const hint=construction?construction.kind==='angle'?label(construction.points.length===0?'dimensionPickVertex':construction.points.length===1?'dimensionPickFirstRay':'dimensionPickSecondRay'):t(threePointHintKey(construction)):dimensionToolAxis(activeTool)?label('dimensionAxisHint'):t(activeTool==='cad-dimension'?'measureHint':'measureSelection');
- const measurement=useValue('CAD curve measurements',()=>measureCadSelection(editor,settings),[editor,settings]);
- const state=useValue('measure selection',()=>{const shape=editor.getOnlySelectedShape();return {shape,bounds:getCadSelectionPageBounds(editor),readonly:editor.getInstanceState().isReadonly};},[editor]);
+ const state=useValue('measure selection',()=>{const shape=editor.getOnlySelectedShape();return {shape,readonly:editor.getInstanceState().isReadonly};},[editor]);
  const dimension=state.shape?.type==='cad-dimension'?state.shape as CadDimensionShape:null;
  const precision=dimension?dimensionPrecision(dimension,settings):settings?.precision??2;
  const length=(n:number)=>`${(settings?canvasLengthToUnit(n,settings):n).toFixed(precision)} ${settings?.unit??'px'}`;
  const points=useValue('measured dimension endpoints',()=>dimension?getDimensionEndpoints(editor,dimension as DimensionSource):null,[editor,dimension]);
- return <><p className="drawing-help">{hint}</p><dl className="drawing-cad-values">
-  {!dimension&&<><dt>{t('width')}</dt><dd>{state.bounds?length(state.bounds.w):'—'}</dd><dt>{t('height')}</dt><dd>{state.bounds?length(state.bounds.h):'—'}</dd></>}
-  {measurement.measured>0&&<><dt>{t('curveLength')}</dt><dd>{measurement.approximate?'≈ ':''}{length(measurement.length)}</dd><dt>{t('openPaths')}</dt><dd>{measurement.open}</dd><dt>{t('closedPaths')}</dt><dd>{measurement.closed}</dd></>}
-  {measurement.radius!==undefined&&<><dt>{t('radius')}</dt><dd>{length(measurement.radius)}</dd><dt>{t('diameter')}</dt><dd>{length(measurement.radius*2)}</dd></>}
-  {measurement.sweep!==undefined&&<><dt>{t('sweep')}</dt><dd>{measurement.sweep.toFixed(settings?.precision??2)}°</dd></>}
-  {measurement.bearing!==undefined&&<><dt>{label('measurementBearing')}</dt><dd>{measurement.bearing.toFixed(precision)}°</dd></>}
-  {measurement.cornerAngle!==undefined&&<><dt>{label('measurementCornerAngle')}</dt><dd>{measurement.cornerAngle.toFixed(precision)}°</dd></>}
-  {!dimension&&measurement.omitted>0&&<><dt>{t('omittedMeasure')}</dt><dd>{measurement.omitted}</dd></>}
+ return <><p className="drawing-help">{hint}</p>
+  {active&&!dimension&&<SelectionMeasurementDetails settings={settings}/>}
+  <dl className="drawing-cad-values">
   {points&&points.status!=='broken'&&dimension&&<>
     {points.angleSweep ? <><dt>{t('angle')}</dt><dd>{(Math.abs(points.angleSweep)*180/Math.PI).toFixed(precision)}°</dd></>
       : <><dt>{t(points.radialKind ?? 'distance')}</dt><dd>{length(Math.hypot(points.end.x-points.start.x,points.end.y-points.start.y))}</dd></>}

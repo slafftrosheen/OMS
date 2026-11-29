@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { locale } from 'svelte-i18n';
 import { get } from 'svelte/store';
 const en = {
+  openMatches: '{count} selected · At least one open contour per object', closedMatches: '{count} selected · All contours closed',
   title: 'Select Same', criteria: 'Match every checked property', type: 'Object type',
   fill: 'Fill', outline: 'Outline', opacity: 'Object opacity',
   hint: 'Select one reference object with the Pick tool, choose properties and preview matches on this page.',
@@ -17,6 +18,7 @@ const en = {
 };
 type Key = keyof typeof en;
 const ru: Record<Key, string> = {
+  openMatches: 'Выбрано объектов: {count} · В каждом есть незамкнутый контур', closedMatches: 'Выбрано объектов: {count} · Все контуры замкнуты',
   title: 'Выбрать подобные', criteria: 'Совпадение всех отмеченных свойств', type: 'Тип объекта',
   fill: 'Заливка', outline: 'Контур', opacity: 'Непрозрачность объекта',
   hint: 'Выберите один образец инструментом выбора, отметьте свойства и просмотрите совпадения на этой странице.',
@@ -31,6 +33,7 @@ const ru: Record<Key, string> = {
   limits: 'Только текущая страница. Группы проверяются по элементам; формы, карточки файлов, рамки и их содержимое исключены. Обычные стили и оформление CAD сравниваются отдельно. Параметры градиента и текстуры сравниваются относительно границ объекта. Сравнивается непрозрачность самого объекта, без родителя. Заблокированные объекты можно выделить; рисунок не изменяется.'
 };
 const lv: Record<Key, string> = {
+  openMatches: 'Atlasīti {count} · Katrā objektā ir atvērta kontūra', closedMatches: 'Atlasīti {count} · Visas kontūras slēgtas',
   title: 'Atlasīt līdzīgos', criteria: 'Jāsakrīt visām atzīmētajām īpašībām', type: 'Objekta tips',
   fill: 'Aizpildījums', outline: 'Kontūra', opacity: 'Objekta necaurspīdīgums',
   hint: 'Ar atlases rīku atlasiet vienu parauga objektu, izvēlieties īpašības un priekšskatiet sakritības šajā lapā.',

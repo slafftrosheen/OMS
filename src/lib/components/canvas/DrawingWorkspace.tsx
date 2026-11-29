@@ -18,6 +18,7 @@ import {useAppearanceText} from './appearance-copy';
 import {DrawingFindReplacePanel} from './DrawingFindReplacePanel';
 import {useFindReplaceText} from './find-replace-copy';
 import {DrawingSelectSamePanel} from './SelectSamePanel';
+import { canSelectPageCurves, selectPageCurves } from './drawing-contour-selection';
 import {useSelectSameText} from './select-same-copy';
 import {useParametricShapeText} from './parametric-shape-copy';
 import {useRectangleShapeText} from './rectangle-shape-copy';
@@ -1318,6 +1319,16 @@ export function DrawingChrome() {
       case 'copy': return make(!!nativeActions.copy && controls.selected > 0, () => { nativeActions.copy?.onSelect('menu'); });
       case 'paste': return make(!!nativeActions.paste, () => { nativeActions.paste?.onSelect('menu'); });
       case 'repeat': return make(true, openRepeat);
+      case 'selectOpenCurves':
+      case 'selectClosedCurves': return make(controls.hasShapes && canSelectPageCurves(editor), () => {
+        const kind = id === 'selectOpenCurves' ? 'open' : 'closed';
+        const count = selectPageCurves(editor, kind);
+        if (count === null) { setNotice(selectSameLabel('pickRequired')); return false; }
+        if (!count) { setNotice(selectSameLabel('noMatches')); return false; }
+        setNotice(selectSameLabel(kind === 'open' ? 'openMatches' : 'closedMatches').replace('{count}', String(count)));
+        editor.focus();
+        return true;
+      });
       case 'selectSame': return make(true, openSelectSame);
       case 'findReplace': return make(true, openFindReplace);
       case 'copyProperties': return make(true, openAppearance);
@@ -1701,7 +1712,7 @@ export function DrawingChrome() {
           renderAlignment={guide => <DrawingGuideAlignment key={guide?.id ?? 'none'} guide={guide}/>}/>
         : mode === 'pen' ? panel === 'pen' && <DrawingPenPanel onFreehand={() => chooseTool('cad-freehand')} />
         : mode === 'snap' ? <CadSnapPanel settings={settings} onPageSetup={() => focusCad('pageSetup')}/> : mode === 'text' ? <><DrawingFindReplacePanel focusRequest={findFocusRequest}/><TextPanel onOutlines={()=>focusCad('convert')} onLettering={()=>focusCad('lettering')} fontFocusRequest={fontFocusRequest}/></> : mode === 'measure' ? <>
-          <MeasurePanel settings={settings} onTool={chooseTool} onDocument={() => focusCad('document')} />
+          <MeasurePanel active={panel === 'measure'} settings={settings} onTool={chooseTool} onDocument={() => focusCad('document')} />
           <CadStraightEdgeTools settings={settings} />
         </> : mode === 'clipart' ? <CadProductionClipart settings={settings} onSetup={() => focusCad('document')} /> : mode === 'arrange' ? <>
           <label className="drawing-cad-task"><span>{arrangeTaskLabel('task')}</span><select value={arrangeTask} data-testid="drawing-arrange-task" onChange={event => setArrangeTask(event.target.value as ArrangeTask)}>
@@ -1793,7 +1804,7 @@ export function DrawingChrome() {
     {portal('status', <DrawingStatusBar cursor={<DrawingStatusCursor settings={settings} label={words.ui.cursor}/>}
       settings={settings} selection={selectionSummary} selectionText={selectionText}
       tool={nodeEditing ? 'nodes' : drawingToolAlias(controls.tool)} toolName={activeToolName}
-      message={statusText} canSwitchHandles={!skewSelection.error} onPaint={kind => focusCad(kind === 'fill' ? 'paint' : 'outline')}/>)}
+      message={statusText} onMeasure={() => commandRef.current('measure')} canSwitchHandles={!skewSelection.error} onPaint={kind => focusCad(kind === 'fill' ? 'paint' : 'outline')}/>)}
     {hud && context.root.current && createPortal(<div key={hud.serial} className="drawing-key-hud" role="status" aria-live="polite" data-testid="drawing-key-hud">
       <span>{hud.text}</span>{hud.keys && <kbd>{formatDrawingKeys(hud.keys)}</kbd>}
     </div>, context.root.current, 'key-hud')}

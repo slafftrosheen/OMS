@@ -11,6 +11,8 @@ import { useCadText } from './cad-copy';
 import { useOutlineText } from './outline-copy';
 import { DrawingIcon } from './drawing-icons';
 import type { DrawingSelectionSummary, DrawingStatusPaint } from './drawing-status';
+import { formatMeasurementLength, readSelectionLengthMeasurement } from './drawing-selection-measurement';
+import { useMeasurementReadoutText } from './measurement-readout-copy';
 import './drawing-status-bar.css';
 
 const text = {
@@ -37,9 +39,33 @@ interface Props {
   canSwitchHandles: boolean;
   message: string;
   onPaint: (kind: PaintKind) => void;
+  onMeasure: () => void;
 }
 
-export function DrawingStatusBar({ cursor, settings, selection, selectionText, tool, toolName, canSwitchHandles, message, onPaint }: Props) {
+function SelectionLength({ settings, onMeasure }: Pick<Props, 'settings' | 'onMeasure'>) {
+  const editor = useEditor(), t = useMeasurementReadoutText();
+  const measurement = useValue('Status bar contour lengths', () => readSelectionLengthMeasurement(editor), [editor]);
+  const lengths: Array<{ label: string; value: string }> = [];
+  if (measurement.closed) lengths.push({ label: t('perimeter'), value: formatMeasurementLength(measurement.perimeter, settings, measurement.perimeterApproximate) });
+  if (measurement.open) lengths.push({ label: t('openLength'), value: formatMeasurementLength(measurement.openLength, settings, measurement.openLengthApproximate) });
+
+  const partial = measurement.omitted > 0 && lengths.length > 0;
+  const description = lengths.map(row => `${row.label} ${row.value}`);
+  if (lengths.length === 2) description.push(`${t('totalLength')} ${formatMeasurementLength(measurement.length, settings, measurement.approximate)}`);
+  if (partial) description.push(t('partial'));
+  if (!lengths.length) description.push(t('measurementUnavailable'));
+  const title = [...description, t('showMeasurements')].join(' · ');
+  return <button type="button" className="drawing-status-length" onClick={onMeasure} title={title} aria-label={title}
+    data-testid="drawing-status-length">
+    <DrawingIcon name="measure" size={15}/>
+    <span className="drawing-status-length-values">
+      {lengths.length ? lengths.map(row => <span className="drawing-length-pair" key={row.label}><span>{row.label}</span> <b>{row.value}</b></span>) : <span>{t('measurementUnavailable')}</span>}
+    </span>
+    {partial && <span className="drawing-status-partial">{t('partial')}</span>}
+  </button>;
+}
+
+export function DrawingStatusBar({ cursor, settings, selection, selectionText, tool, toolName, canSwitchHandles, message, onPaint, onMeasure }: Props) {
   const editor = useEditor();
   const words = useDrawingCommandText();
   const { label } = useDrawingText();
@@ -104,6 +130,7 @@ export function DrawingStatusBar({ cursor, settings, selection, selectionText, t
       <span className="drawing-status-object" data-testid="drawing-status-object" title={subject}>{subject}</span>
       <span className="drawing-status-text" role="status" title={hint}>{hint}</span>
     </div>
+    {selected && <SelectionLength settings={settings} onMeasure={onMeasure}/>}
     <div className="drawing-status-paints">{paintWell('fill', selection.fill)}{paintWell('outline', selection.outline)}</div>
   </div>;
 }

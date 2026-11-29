@@ -1,6 +1,46 @@
 import { expect, test } from '@playwright/test';
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} shows live perimeter and accumulated length while constructing artwork`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-rectangle').waitFor();
+    if (mode === 'order') await expect.poll(() => page.evaluate(() =>
+      (window as any).__drawingFixture.inspect().shapes.some((shape: any) => shape.type === 'order-details'))).toBe(true);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    const bounds = await page.locator('.tl-canvas').boundingBox();
+    if (!bounds) throw new Error('Missing canvas');
+    const x = Math.round(bounds.x + bounds.width * .25), y = Math.round(bounds.y + bounds.height * .4);
+    const live = page.getByTestId('cad-live-path-length');
+    await page.getByTestId('drawing-tool-rectangle').click();
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + 120, y + 64, { steps: 6 });
+    await expect(live).toHaveText('Perimeter 97.37 mm');
+    await page.mouse.up();
+    await expect(live).toHaveCount(0);
+    await page.getByTestId('drawing-tool-ellipse').click();
+    await page.mouse.move(x + 168, y); await page.mouse.down();
+    await page.mouse.move(x + 328, y + 80, { steps: 4 });
+    await expect(live).toHaveText('Perimeter ≈ 102.54 mm');
+    await page.mouse.up(); await expect(live).toHaveCount(0);
+    await page.getByTestId('drawing-tools-curves').click();
+    await page.getByTestId('drawing-flyout-cad-polyline').click();
+    await page.mouse.click(x, y + 150); await page.mouse.click(x + 100, y + 150);
+    await page.mouse.move(x + 100, y + 225, { steps: 6 });
+    await expect(live).toHaveText('Total path length 46.30 mm');
+    await page.keyboard.press('Escape'); await expect(live).toHaveCount(0);
+    await page.getByTestId('drawing-tools-curves').click();
+    await page.getByTestId('drawing-flyout-cad-bezier').click();
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x, y - 80, { steps: 4 }); await page.mouse.up();
+    await expect(live).toHaveCount(0);
+    await page.mouse.click(x + 100, y);
+    await expect(live).toContainText('Total path length ≈');
+    const millimetres = Number((await live.textContent() ?? '').match(/[\d.]+/)?.[0]);
+    expect(millimetres).toBeGreaterThan(26.46);
+    await page.keyboard.press('Enter'); await expect(live).toHaveCount(0);
+  });
+
   test(`${mode} floats a toolbox group and draws a three-point tilted rectangle`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}`);

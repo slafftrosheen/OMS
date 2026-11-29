@@ -52,6 +52,8 @@ export const drawingCommands = {
   repeat: { icon: 'fx-repeat', keys: 'Ctrl+Shift+D' },
   delete: { icon: 'delete', keys: 'Delete', native: true, testId: 'drawing-action-delete' },
   'select-all': { icon: 'select-all', keys: 'Ctrl+A', native: true, readOnly: true, testId: 'drawing-action-select-all' },
+  selectOpenCurves: { icon: 'cad-bezier', readOnly: true },
+  selectClosedCurves: { icon: 'boundary', readOnly: true },
   selectSame: { icon: 'select-same', readOnly: true },
   selectNext: { icon: 'select-next', keys: 'Tab', readOnly: true },
   selectPrevious: { icon: 'select-previous', keys: 'Shift+Tab', readOnly: true },
@@ -180,7 +182,7 @@ export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId;
 
 export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly DrawingMenuEntry[] }> = [
   { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'publishPdf', '-', 'files', 'preflight'] },
-  { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectNext', 'selectPrevious', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
+  { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectNext', 'selectPrevious', '-', 'selectOpenCurves', 'selectClosedCurves', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
   { id: 'view', items: ['wireframe', '-', { sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
   { id: 'layout', items: ['pageSetup', 'document', { sub: 'pages', items: ['insertPageBefore', 'insertPageAfter', 'renamePage', '-', 'movePageEarlier', 'movePageLater', '-', 'previousPage', 'nextPage'] }, '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
   { id: 'object', items: [

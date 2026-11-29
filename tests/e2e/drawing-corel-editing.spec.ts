@@ -15,6 +15,28 @@ async function load(page: Page, mode: string) {
 }
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} copies calibrated selection measurements including holes from the status bar`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    await expect.poll(async () => (await scene(page)).selected).toEqual(['shape:corel-a']);
+    await page.getByTestId('drawing-status-length').click();
+    const details = page.getByTestId('drawing-selection-measurements');
+    const scale = 25.4 / 96;
+    const perimeter = `${((2 * (160 + 100) + 2 * (50 + 30)) * scale).toFixed(2)} mm`;
+    const area = `${((160 * 100 - 50 * 30) * scale ** 2).toFixed(2)} mm²`;
+    await expect(details.getByTestId('drawing-measurement-perimeter')).toHaveText(perimeter);
+    await expect(details.getByTestId('drawing-measurement-area')).toHaveText(area);
+    await expect(details.getByTestId('drawing-measurement-closed')).toHaveText('2');
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await details.getByRole('button', { name: 'Copy measurements' }).click();
+    await expect(details.getByRole('status')).toHaveText('Measurements copied');
+    const report = await page.evaluate(() => navigator.clipboard.readText());
+    expect(report).toContain('Selection measurements · Letter A');
+    expect(report).toContain('Perimeter\t' + perimeter);
+    expect(report).toContain('Enclosed area\t' + area);
+  });
+
   test(`${mode} draws a knife blade on the canvas, previews the cut and undoes both pieces together`, async ({ page }) => {
     await load(page, mode);
     const before = await scene(page);
@@ -86,14 +108,20 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-property-node-arrange').click();
     await page.getByTestId('drawing-cad-node-arrange').getByRole('button', { name: 'Select all nodes', exact: true }).click();
     await expect(page.getByTestId('drawing-selected-segments')).toContainText('8');
+    const edgeLength = page.getByTestId('drawing-selected-segment-length');
+    // Letter A has a 520 px outer contour and a 160 px counter at 1:1 scale.
+    await expect(edgeLength).toHaveText('Length 179.92 mm');
     await page.getByTestId('drawing-segments-curve').click();
     await expect(page.getByTestId('drawing-segments-curve')).toBeDisabled();
+    await expect(edgeLength).toHaveText('Length ≈ 179.92 mm');
     await page.getByTestId('drawing-segments-line').click();
     await expect(page.getByTestId('drawing-segments-line')).toBeDisabled();
     expect(await artwork(page)).toEqual(before);
     await page.getByTestId('drawing-segments-split').click();
     await expect.poll(async () => (await artwork(page)).find((shape: any) => shape.id === 'shape:corel-a').props.contours.map((c: any) => c.nodes.length)).toEqual([8, 8]);
     await expect(page.getByTestId('drawing-node-selection-count')).toContainText('8');
+    // Only the eight newly inserted midpoints are selected. None share an edge.
+    await expect(edgeLength).toHaveCount(0);
     await page.getByTestId('drawing-undo').click();
     expect(await artwork(page)).toEqual(before);
   });

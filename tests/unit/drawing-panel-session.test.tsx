@@ -225,6 +225,41 @@ describe('drawing docker continuity', () => {
     });
   });
 
+  it('shows partial selection dimensions and a selectable measurement report when the clipboard is unavailable', async () => {
+    await harness(async ({ editor, cad, root, EditorContext, act, get, host, tick }: any) => {
+      const React = await import('react');
+      const { MeasurePanel } = await import('../../src/lib/components/canvas/WorkbenchPanels');
+      const settings = { ...cad.DEFAULT_CAD_SETTINGS, unit: 'in', scale: 2, precision: 3 };
+      const render = (active: boolean) => root.render(<EditorContext.Provider value={editor}>
+        <MeasurePanel active={active} settings={settings} onTool={() => {}} onDocument={() => {}}/>
+      </EditorContext.Provider>);
+      await act(async () => {
+        editor.createShapes([
+          { id: 'shape:stock', type: 'cad-path', props: { closed: true, points: [{ x: 0, y: 0 }, { x: 96, y: 0 }, { x: 96, y: 48 }, { x: 0, y: 48 }] } },
+          { id: 'shape:bend', type: 'cad-path', x: 200, props: { closed: false, points: [{ x: 0, y: 0 }, { x: 48, y: 0 }] } },
+          { id: 'shape:form', type: 'profile-7st' },
+        ]);
+        editor.select('shape:stock', 'shape:bend', 'shape:form');
+        render(true);
+      });
+      const text = (key: string) => get('drawing-measurement-' + key).textContent;
+      assert.equal(text('perimeter'), '6.000 in');
+      assert.equal(text('openLength'), '1.000 in');
+      assert.equal(text('totalLength'), '7.000 in');
+      assert.equal(text('area'), '2.000 in²');
+      assert.equal(text('measured'), '2'); assert.equal(text('omitted'), '1');
+      await act(async () => get('drawing-measurement-copy').click()); await tick();
+      const report = host.querySelector('textarea[readonly]') as HTMLTextAreaElement;
+      assert.ok(report.value.includes('Partial') && report.value.includes('Total path length\t7.000 in'));
+      assert.equal(report.selectionStart, 0); assert.equal(report.selectionEnd, report.value.length);
+      await act(async () => render(false));
+      assert.equal(host.querySelector('[data-testid="drawing-selection-measurements"]'), null);
+      await act(async () => { editor.select('shape:form'); render(true); });
+      assert.ok(get('drawing-selection-measurements').textContent.includes('Measurement unavailable'));
+      assert.equal(host.querySelector('[data-testid="drawing-measurement-perimeter"]'), null);
+    });
+  });
+
   it('reviews midline pairing in the real docker and applies editable curves in one undo', async () => {
     await harness(async ({ editor, cad, root, EditorContext, act, get, tick, select, snapshot }: any) => {
       const React = await import('react');

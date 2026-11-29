@@ -2,6 +2,7 @@ import {useSyncExternalStore} from 'react';
 import {get} from 'svelte/store';
 import {locale} from 'svelte-i18n';
 const en={
+  length:'Length', selectedSegmentLength:'Length of the selected segments', segmentLengthUnavailable:'The selected segment length could not be calculated.',
   segments:'Segments', subdivide:'Subdivide selected segments', makeStraight:'Convert selected segments to lines', makeCurved:'Convert selected lines to Bézier curves',
   segmentSelectionHint:'Select one node for its outgoing segment, or select both ends of each segment.',
   title:'Align and move nodes',selection:'Selected nodes',all:'Select all nodes',clear:'Clear nodes',none:'Select one Bézier object to edit its nodes.',
@@ -16,6 +17,7 @@ const en={
 };
 type Key=keyof typeof en;
 const ru:Record<Key,string>={
+  length:'Длина', selectedSegmentLength:'Длина выбранных сегментов', segmentLengthUnavailable:'Не удалось рассчитать длину выбранных сегментов.',
   segments:'Сегменты', subdivide:'Подразделить выбранные сегменты', makeStraight:'Преобразовать выбранные сегменты в прямые', makeCurved:'Преобразовать выбранные прямые в кривые Безье',
   segmentSelectionHint:'Выберите один узел для следующего сегмента или оба конца каждого нужного сегмента.',
   title:'Выравнивание и перемещение узлов',selection:'Выбранные узлы',all:'Выбрать все узлы',clear:'Снять выбор',none:'Выберите один объект Безье для редактирования узлов.',
@@ -29,6 +31,7 @@ const ru:Record<Key,string>={
   protected:'Узлы заблокированы или доступны только для чтения.',unchanged:'Узлы уже находятся в этом положении.',before:'Исходное',after:'Результат',node:'Контур : узел'
 };
 const lv:Record<Key,string>={
+  length:'Garums', selectedSegmentLength:'Atlasīto posmu garums', segmentLengthUnavailable:'Neizdevās aprēķināt atlasīto posmu garumu.',
   segments:'Posmi', subdivide:'Sadalīt atlasītos posmus', makeStraight:'Pārveidot atlasītos posmus par taisnēm', makeCurved:'Pārveidot atlasītos taisnos posmus par Bezjē līknēm',
   segmentSelectionHint:'Atlasiet vienu mezglu nākamajam posmam vai atlasiet abus katra vajadzīgā posma galus.',
   title:'Mezglu līdzināšana un pārvietošana',selection:'Atlasītie mezgli',all:'Atlasīt visus mezglus',clear:'Notīrīt atlasi',none:'Atlasiet vienu Bezjē objektu, lai rediģētu mezglus.',

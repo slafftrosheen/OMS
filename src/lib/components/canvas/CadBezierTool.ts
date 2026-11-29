@@ -9,6 +9,8 @@ import { tryNewCadOutlineMeta } from './drawing-outline-defaults';
 export class CadBezierTool extends StateNode {
   static override id = 'cad-bezier';
   private nodes: CadBezierNode[] = [];
+  /** Includes authored anchors only, so measurements never include the one-point placeholder. */
+  get draftNodes(): readonly CadBezierNode[] { return this.nodes; }
   private shapeId: TLShapeId | null = null;
   private mark: string | null = null;
   private clearDraft: () => void = () => {};
@@ -17,7 +19,12 @@ export class CadBezierTool extends StateNode {
   private dragMoved = false;
   override onEnter = () => {
     this.clearDraft();
-    this.clearDraft = registerCanvasDraft(this.editor, () => this.shapeId ? { id: this.shapeId, props: this.nodes.length >= 2 ? { contours: [{ closed: false, nodes: structuredClone(this.nodes) }] } : null } : null);
+    this.clearDraft = registerCanvasDraft(this.editor, () => {
+      const nodes = this.nodes;
+      return this.shapeId ? { id: this.shapeId, get props() {
+        return nodes.length >= 2 ? { contours: [{ closed: false, nodes: structuredClone(nodes) }] } : null;
+      } } : null;
+    });
     clearCadSnap(this.editor);
     this.nodes = [];
     this.shapeId = null;

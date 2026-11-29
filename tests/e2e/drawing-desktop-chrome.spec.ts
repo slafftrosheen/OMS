@@ -52,6 +52,24 @@ test('Order preserves measured form height when the canvas culls offscreen forms
 });
 
 for (const mode of ['idea', 'order']) {
+  test(`${mode} selects open and closed curves across the current page from Edit and Quick Access`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}&text=1`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.getByRole('button', { name: 'Load snapping example' }).click();
+    await expect.poll(async () => (await scene(page)).shapes.filter((shape: any) => shape.id.startsWith('shape:snap-')).length).toBe(5);
+    await page.locator('[data-drawing-menu="edit"] > summary').click();
+    const selection = page.locator('[data-drawing-submenu="selection"]');
+    await selection.locator('> summary').hover();
+    await selection.getByRole('button', { name: 'Open curves on page', exact: true }).click();
+    await expect.poll(async () => (await scene(page)).selected.sort()).toEqual(['shape:snap-curve', 'shape:snap-horizontal', 'shape:snap-vertical']);
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await page.getByTestId('drawing-quick-trigger').click();
+    await page.getByTestId('drawing-quick-input').fill('closed curves on page');
+    await page.getByRole('option', { name: /Closed curves on page/ }).click();
+    await expect.poll(async () => (await scene(page)).selected.sort()).toEqual(['shape:snap-circle', 'shape:snap-panel']);
+  });
+
   test(`${mode} manages sheets from Layout Pages while preserving the original artwork`, async ({ page }) => {
     await open(page, mode);
     const initial = await scene(page);

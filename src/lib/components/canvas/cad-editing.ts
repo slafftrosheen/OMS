@@ -21,7 +21,7 @@ import { cadShapePaint } from './cad-shape-appearance';
 import { retainCadSourceGroups } from './cad-source-groups';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 
-const nativeContourPolygons = ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'trapezoid', 'rhombus'];
+export const nativeContourPolygons = ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'trapezoid', 'rhombus'];
 
 /** Check closed operand eligibility without flattening artwork in the property bar. */
 export function closedShapingSelection(editor: Editor): { multiple: boolean; boundary: boolean } | null {
@@ -380,7 +380,7 @@ export function setCadContourStart(editor: Editor, ci: number, ni: number): bool
 }
 export type CadCurveConversionIssue = 'selection' | 'readonly' | 'locked' | 'bound' | 'unsupported' |
   'conversion-native-style' | 'conversion-native-label';
-const convertibleGeo = new Set(['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'trapezoid', 'rhombus', 'ellipse']);
+const convertibleGeo = new Set([...nativeContourPolygons, 'ellipse']);
 
 function curveConversionSources(editor: Editor) {
   const selected = [...editor.getSelectedShapeIds()];
