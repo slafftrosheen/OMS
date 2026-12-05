@@ -187,6 +187,25 @@
       roundTrip: () => { const snapshot = JSON.parse(JSON.stringify(getSnapshot(editor.store))); loadSnapshot(editor.store, snapshot); },
       // Order drawings carry production pockets to the right of the form; stay clear of every shape.
       emptyArea: () => { const bounds = editor.getCurrentPageBounds(); editor.setCamera({ x: -Math.max(2400, (bounds?.maxX ?? 0) + 240), y: 0, z: 1 }); },
+      ellipseSnapSample: () => {
+        const { x, y } = editor.getViewportPageBounds().center;
+        const drawingPage = editor.getCurrentPage();
+        editor.updatePage({ id: drawingPage.id, meta: { ...drawingPage.meta, omsCad: DEFAULT_CAD_SETTINGS, omsCadSnap: {
+          endpoints: false, midpoints: false, centers: false, quadrants: false, intersections: true,
+          nearest: false, grid: false, guidelines: false, page: false, tolerance: 8
+        } } });
+        editor.user.updateUserPreferences({ isSnapMode: true });
+        editor.createShapes([
+          { id: 'shape:snap-ellipse-native', type: 'geo', x: x - 100, y: y - 50,
+            props: { geo: 'ellipse', w: 200, h: 100, dash: 'solid', fill: 'none' } },
+          { id: 'shape:snap-ellipse-rotated', type: 'cad-ellipse', x: x + 50, y: y - 100, rotation: Math.PI / 2,
+            props: { w: 200, h: 100, color: 'blue' } },
+        ]);
+        const diagonal = 100 * 50 / Math.hypot(100, 50);
+        const exact = { x: x + diagonal, y: y + diagonal };
+        return { exact, start: editor.pageToScreen({ x: x + 180, y: y + 100 }),
+          near: editor.pageToScreen({ x: exact.x + 3, y: exact.y - 2 }) };
+      },
       segmentTrimSample: () => {
         const { x, y } = editor.getViewportPageBounds().center;
         const target = 'shape:virtual-trim-target', boundary = 'shape:virtual-trim-boundary', group = 'shape:virtual-trim-group';

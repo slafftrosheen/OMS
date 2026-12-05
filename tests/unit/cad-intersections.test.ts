@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import DxfParser from 'dxf-parser';
 import { Ellipse2d } from '@tldraw/tldraw';
 import { fixture } from '../helpers/cad-editor';
-import { circleIntersections, lineEllipseIntersections, snapIntersections, MAX_SNAP_INTERSECTION_SOURCES, type SnapEllipse } from '../../src/lib/components/canvas/cad-intersections';
+import { circleIntersections, ellipseIntersections, lineEllipseIntersections, snapIntersections, MAX_SNAP_INTERSECTION_SOURCES, type SnapEllipse } from '../../src/lib/components/canvas/cad-intersections';
 import { findCadSnap, snapCadHandle, cadSnapIndicator } from '../../src/lib/components/canvas/cad-snap';
 import { writeCadSnapSettings } from '../../src/lib/components/canvas/cad-snap-settings';
 import { CadPolylineTool } from '../../src/lib/components/canvas/CadPolylineTool';
@@ -89,6 +89,62 @@ describe('circle and circular-arc intersections', () => {
   });
 });
 
+describe('ellipse and circular-arc intersections', () => {
+  const shape = (rx: number, ry: number, patch: Partial<SnapEllipse> = {}) => ellipse({ rx, ry, ...patch });
+  const pointList = (raw: CadPoint[]) => [...raw].sort((a, b) => a.x - b.x || a.y - b.y);
+
+  it('locates four exact crossings between rotated ellipses independent of argument order', () => {
+    const center = { x: 400, y: -230 }, diagonal = 60 * 25 / Math.hypot(60, 25);
+    for (const rotation of [-1.3, .22, 1.8]) {
+      const first = shape(60, 25, { center, rotation });
+      const second = shape(60, 25, { center, rotation: rotation + Math.PI / 2 });
+      const expected = [-1, 1].flatMap(x => [-1, 1].map(y => world(x * diagonal, y * diagonal, first)));
+      for (const [a, b] of [[first, second], [second, first]]) {
+        const points = ellipseIntersections(a, b);
+        assert.equal(points.length, 4);
+        for (const target of expected) assert.ok(points.some(p => Math.hypot(p.x - target.x, p.y - target.y) < 1e-8));
+      }
+    }
+  });
+
+  it('keeps tangencies once and rejects separated, contained and coincident ellipses', () => {
+    const a = shape(60, 25);
+    for (const result of [ellipseIntersections(a, shape(60, 25, { center: { x: 120, y: 0 } })),
+      ellipseIntersections(a, shape(20, 10, { center: { x: 40, y: 0 } }))]) {
+      assert.equal(result.length, 1);
+      pointClose(result[0], { x: 60, y: 0 });
+    }
+    for (const b of [shape(60, 25, { center: { x: 120.000001, y: 0 } }),
+      shape(60, 25, { center: { x: 40, y: 300 } }), shape(15, 20, { rotation: .5 }),
+      shape(25, 60, { rotation: Math.PI / 2 }), shape(60, 25, { rotation: Math.PI })])
+      assert.deepEqual(ellipseIntersections(a, b), []);
+  });
+
+  it('filters a wrapped arc and retains its exact endpoint against an ellipse', () => {
+    const a = shape(50, 25);
+    const start = Math.acos(Math.sqrt((1 / 28 ** 2 - 1 / 25 ** 2) / (1 / 50 ** 2 - 1 / 25 ** 2))) * 180 / Math.PI;
+    const arc = shape(28, 28, { start: 360 - start, end: 365 });
+    const bounded = ellipseIntersections(a, arc);
+    const x = 28 * Math.cos(start * Math.PI / 180), y = 28 * Math.sin(start * Math.PI / 180);
+    assert.equal(bounded.length, 1);
+    pointClose(bounded[0], { x, y });
+    const reversed = ellipseIntersections(arc, a);
+    assert.equal(reversed.length, 1);
+    pointClose(reversed[0], { x, y });
+    assert.deepEqual(ellipseIntersections(a, { ...arc, start: arc.start + .01 }), []);
+  });
+
+  it('uses the nearer local span for a small ellipse intersecting large artwork', () => {
+    const a = shape(800000, 500000), b = shape(.02, .012, { center: { x: 800000, y: 0 } });
+    for (const [first, second] of [[a, b], [b, a]]) {
+      const points = pointList(ellipseIntersections(first, second));
+      assert.equal(points.length, 2);
+      assert.ok(points.some(p => Math.hypot(p.x - 800000, p.y - .012) < 1e-8));
+      assert.ok(points.some(p => Math.hypot(p.x - 800000, p.y + .012) < 1e-8));
+    }
+  });
+});
+
 describe('shared intersection snapping', () => {
   it('finds a line/ellipse crossing in a rotated group with the same targets for node editing', () => {
     const f = setup();
@@ -114,6 +170,19 @@ describe('shared intersection snapping', () => {
     const f = setup(); f.editor.createShape({ id: 'shape:ellipse', type: 'geo', x: -100, y: -50, props: { geo: 'ellipse', w: 200, h: 100 } });
     line(f, 'shape:line', { x: -200, y: 30 }, { x: 200, y: 30 }); writeCadSnapSettings(f.editor, { nearest: true });
     const result = findCadSnap(f.editor, { x: 82, y: 31 }, null); assert.equal(result?.kind, 'intersections'); pointClose(result?.point, { x: 80, y: 30 });
+  });
+  it('snaps a node at the intersection of rotated native and CAD ellipses', () => {
+    const f = setup(), diagonal = 100 * 50 / Math.hypot(100, 50);
+    f.editor.createShape({ id: 'shape:ellipse-native', type: 'geo', x: -100, y: -50, props: { geo: 'ellipse', w: 200, h: 100 } });
+    f.editor.createShape({ id: 'shape:ellipse-cad', type: 'cad-ellipse', x: 50, y: -100, rotation: Math.PI / 2, props: { w: 200, h: 100 } });
+    const a = ellipse({ rx: 100, ry: 50 }), b = ellipse({ rx: 100, ry: 50, rotation: Math.PI / 2 });
+    assert.equal(snapIntersections({ kind: 'ellipse', ellipse: a }, { kind: 'ellipse', ellipse: b }).length, 4);
+    const query = { x: diagonal + 1, y: diagonal - 1 };
+    const snap = findCadSnap(f.editor, query, null);
+    assert.equal(snap?.kind, 'intersections');
+    pointClose(snap?.point, { x: diagonal, y: diagonal });
+    line(f, 'shape:edit', { x: 0, y: 0 }, { x: 10, y: 0 });
+    pointClose(snapCadHandle(f.editor, f.editor.getShape('shape:edit'), query), { x: diagonal, y: diagonal });
   });
   it('uses a native ellipse actual height after its label expands the shape', () => {
     const f = setup(); f.editor.createShape({ id: 'shape:ellipse', type: 'geo', x: -100, y: -50, props: { geo: 'ellipse', w: 200, h: 60, growY: 40 } });
@@ -150,12 +219,11 @@ describe('shared intersection snapping', () => {
     f.editor.updateShape({ id: 'shape:circle', mask: [{ x: 0, y: 0 }] }); assert.equal(findCadSnap(f.editor, query, null), null);
     f.editor.updateShape({ id: 'shape:circle', mask: undefined }); writeCadSnapSettings(f.editor, { intersections: false }); assert.equal(findCadSnap(f.editor, query, null), null);
   });
-  it('bounds the shared nearby-primitive budget and keeps unsupported ellipse pairs explicit', () => {
+  it('bounds the shared nearby-primitive budget', () => {
     const f = setup();
     for (let i = 0; i < MAX_SNAP_INTERSECTION_SOURCES; i++) line(f, `shape:line-${i}`, { x: -200, y: 60 }, { x: 200, y: 60 });
     circle(f, 'shape:circle'); assert.equal(findCadSnap(f.editor, { x: 82, y: 62 }, null), null);
     f.editor.deleteShapes(['shape:line-0']); pointClose(findCadSnap(f.editor, { x: 82, y: 62 }, null)?.point, { x: 80, y: 60 });
-    assert.deepEqual(snapIntersections({ kind: 'ellipse', ellipse: ellipse({ ry: 50 }) }, { kind: 'ellipse', ellipse: ellipse({ center: { x: 100, y: 0 }, ry: 80 }) }), []);
   });
   for (const scale of [1, 10]) it(`exports the exact clicked intersection through an independent DXF parser at 1:${scale}`, () => {
     const f = setup(); circle(f, 'shape:circle'); line(f, 'shape:reference', { x: -200, y: 60 }, { x: 200, y: 60 });

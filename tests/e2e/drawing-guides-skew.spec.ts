@@ -168,6 +168,34 @@ for (const mode of ['idea', 'order']) {
     expect(await artwork(page)).toEqual(before);
   });
 
+  test(`${mode} snaps a polyline to the exact crossing of rotated ellipses`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    const { exact, start, near } = await page.evaluate(() => {
+      const fixture = (window as any).__drawingFixture;
+      fixture.emptyArea();
+      return fixture.ellipseSnapSample();
+    });
+    const tools = page.locator('[data-drawing-menu="tools"]');
+    await tools.locator(':scope > summary').click();
+    const polyline = page.locator('[data-drawing-tool="cad-polyline"]');
+    const family = tools.locator('details').filter({ has: polyline });
+    await family.locator(':scope > summary').click();
+    await tools.locator(polyline).click();
+    await expect.poll(async () => (await scene(page)).tool).toBe('cad-polyline');
+    await page.mouse.click(start.x, start.y);
+    await page.mouse.move(near.x, near.y);
+    await page.mouse.click(near.x, near.y);
+    await page.keyboard.press('Enter');
+    const before = (await scene(page)).shapes.find(shape => shape.type === 'cad-path');
+    expect(before.props.points).toHaveLength(2);
+    expect(before.x + before.props.points[1].x).toBeCloseTo(exact.x, 7);
+    expect(before.y + before.props.points[1].y).toBeCloseTo(exact.y, 7);
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    expect((await scene(page)).shapes.find(shape => shape.id === before.id)).toEqual(before);
+  });
+
   test(`${mode} places a ruler guide tangent to an ellipse and undoes the placement`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}&intersections`);

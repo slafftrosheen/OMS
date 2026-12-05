@@ -20,6 +20,7 @@ export type SnapIntersectionSource =
   | { kind: 'ellipse'; ellipse: SnapEllipse };
 export const MAX_SNAP_INTERSECTION_SOURCES = 256;
 export const MAX_CUBIC_ELLIPSE_SNAP_PAIRS = 128;
+export const MAX_NONCIRCULAR_SNAP_PAIRS = 64;
 const ROUNDING = 64 * Number.EPSILON;
 const cross = (a: CadPoint, b: CadPoint) => a.x * b.y - a.y * b.x;
 const subtract = (a: CadPoint, b: CadPoint) => ({ x: a.x - b.x, y: a.y - b.y });
@@ -41,12 +42,16 @@ function normalizedPoint(point: CadPoint, e: SnapEllipse): CadPoint {
   const dx = point.x - e.center.x, dy = point.y - e.center.y, c = Math.cos(e.rotation), s = Math.sin(e.rotation);
   return { x: (c * dx + s * dy) / e.rx, y: (-s * dx + c * dy) / e.ry };
 }
-function onArc(point: CadPoint, e: SnapEllipse) {
+function normalizedPointOnArc(local: CadPoint, e: SnapEllipse) {
   const sweep = e.end - e.start;
   if (sweep >= 360 - 1e-8) return true;
-  const local = normalizedPoint(point, e), angle = Math.atan2(-local.y, local.x) * 180 / Math.PI;
+  const angle = Math.atan2(-local.y, local.x) * 180 / Math.PI;
   const delta = ((angle - e.start) % 360 + 360) % 360;
   return delta <= sweep + 1e-8 || 360 - delta <= 1e-8;
+}
+
+function onArc(point: CadPoint, ellipse: SnapEllipse) {
+  return normalizedPointOnArc(normalizedPoint(point, ellipse), ellipse);
 }
 
 /** Intersect the finite segment with the original ellipse, not a tessellation.
@@ -90,6 +95,80 @@ export function circleIntersections(a: SnapEllipse, b: SnapEllipse): CadPoint[] 
     { x: base.x - uy * h, y: base.y + ux * h },
     { x: base.x + uy * h, y: base.y - ux * h },
   ]).filter(point => validCadPoint(point) && onArc(point, a) && onArc(point, b));
+}
+
+type RationalPoint = CadPoint & { w: number };
+const mixRational = (a: RationalPoint, b: RationalPoint, t: number): RationalPoint => ({
+  x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, w: a.w + (b.w - a.w) * t
+});
+const atRational = ([a, b, c]: RationalPoint[], t: number) => mixRational(mixRational(a, b, t), mixRational(b, c, t), t);
+
+function unitConicPolynomial(points: RationalPoint[]) {
+  // Bernstein product weights, degree two times degree two.
+  const choose2 = [1, 2, 1], choose4 = [1, 4, 6, 4, 1];
+  const coefficients = Array<number>(5).fill(0);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    const a = points[i], b = points[j];
+    coefficients[i + j] += choose2[i] * choose2[j] / choose4[i + j] * (a.x * b.x + a.y * b.y - a.w * b.w);
+  }
+  return coefficients;
+}
+
+/** Intersect the first analytic sweep with the second ellipse's unit circle.
+ * Exact rational quadratic spans yield a quartic in Bernstein form. Refine
+ * large spans locally before solving so a small reference cannot disappear
+ * into polynomial roundoff. No sampled geometry becomes a snap target. */
+export function ellipseIntersections(a: SnapEllipse, b: SnapEllipse): CadPoint[] {
+  if (!validEllipse(a) || !validEllipse(b)) return [];
+  if (a.rx === a.ry && b.rx === b.ry) return circleIntersections(a, b);
+  const center = normalizedPoint(a.center, b);
+  const angle = a.rotation - b.rotation, c = Math.cos(angle), s = Math.sin(angle);
+  const ux = a.rx * c / b.rx, uy = a.rx * s / b.ry;
+  const vx = a.ry * s / b.rx, vy = -a.ry * c / b.ry;
+  if (![center.x, center.y, ux, uy, vx, vy].every(Number.isFinite)) return [];
+  const project = ({ x, y, w }: RationalPoint): RationalPoint => ({
+    x: center.x * w + ux * x + vx * y,
+    y: center.y * w + uy * x + vy * y, w
+  });
+  const result: Array<{ direction: CadPoint; point: CadPoint }> = [];
+  const sweep = b.end - b.start, cos = Math.cos(a.rotation), sin = Math.sin(a.rotation);
+  const count = Math.ceil((a.end - a.start) / 90), step = (a.end - a.start) * Math.PI / (180 * count);
+  for (let i = 0, remaining = 512; i < count; i++) {
+    const start = (a.start % 360) * Math.PI / 180 + step * i;
+    const unit = (theta: number, w = 1): RationalPoint => ({ x: Math.cos(theta), y: Math.sin(theta), w });
+    const source = [unit(start), unit(start + step / 2, Math.cos(step / 2)), unit(start + step)];
+    const pending = [{ points: source.map(project), lo: 0, hi: 1 }];
+    while (pending.length) {
+      if (--remaining < 0) return [];
+      const { points, lo, hi } = pending.pop()!;
+      // Positive weights keep the rational curve inside its Euclidean control hull.
+      const missesAxis = (axis: 'x' | 'y') => points.every(p => p[axis] > p.w + ROUNDING) ||
+        points.every(p => p[axis] < -p.w - ROUNDING);
+      if (missesAxis('x') || missesAxis('y')) continue;
+      const magnitude = Math.max(...points.flatMap(({ x, y }) => [Math.abs(x), Math.abs(y)]));
+      if (magnitude > 4) {
+        const [p, q, r] = points, pq = mixRational(p, q, .5), qr = mixRational(q, r, .5);
+        const mid = (lo + hi) / 2, middle = mixRational(pq, qr, .5);
+        if (mid === lo || mid === hi) return [];
+        pending.push({ points: [middle, qr, r], lo: mid, hi }, { points: [p, pq, middle], lo, hi: mid });
+        continue;
+      }
+      const tolerance = 8 * ROUNDING * Math.max(1, magnitude ** 2);
+      for (const root of bernsteinRoots(unitConicPolynomial(points), tolerance)) {
+        const second = atRational(points, root), normalized = { x: second.x / second.w, y: second.y / second.w };
+        if (Math.abs(Math.hypot(normalized.x, normalized.y) - 1) > tolerance ||
+            sweep < 360 - 1e-8 && !normalizedPointOnArc(normalized, b)) continue;
+        const first = atRational(source, lo + (hi - lo) * root);
+        const direction = { x: first.x / first.w, y: first.y / first.w };
+        if (result.some(p => Math.hypot(p.direction.x - direction.x, p.direction.y - direction.y) <= 1e-9)) continue;
+        const x = a.rx * direction.x, y = -a.ry * direction.y;
+        const point = { x: a.center.x + cos * x - sin * y, y: a.center.y + sin * x + cos * y };
+        if (validCadPoint(point)) result.push({ direction, point });
+      }
+    }
+  }
+  // Distinct analytic conics have at most four isolated intersections.
+  return result.length <= 4 ? result.map(({ point }) => point) : [];
 }
 
 /** Intersect the original cubic with an analytic ellipse, retaining only the
@@ -151,6 +230,6 @@ export function snapIntersections(a: SnapIntersectionSource, b: SnapIntersection
   if (a.kind === 'cubic' && b.kind === 'ellipse') return cubicEllipseIntersections(a.points, b.ellipse);
   if (a.kind === 'ellipse' && b.kind === 'cubic') return cubicEllipseIntersections(b.points, a.ellipse);
   if (a.kind === 'cubic' && b.kind === 'cubic') return cubicCubicIntersections(a.points, b.points, cubicBudget);
-  if (a.kind === 'ellipse' && b.kind === 'ellipse') return circleIntersections(a.ellipse, b.ellipse);
+  if (a.kind === 'ellipse' && b.kind === 'ellipse') return ellipseIntersections(a.ellipse, b.ellipse);
   return [];
 }

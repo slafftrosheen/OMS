@@ -10,7 +10,7 @@ import { cubicAt, splitCubic } from './cad-curves';
 import { cubicLength } from './cad-curve-length';
 import { ellipseTangentPoints, perpendicularSegmentPoint } from './cad-construction-snaps';
 import { cubicConstructionPoints, cubicGuideTangentPoints, MAX_CUBIC_CONSTRUCTION_SOURCES } from './cad-cubic-construction';
-import { MAX_SNAP_INTERSECTION_SOURCES, MAX_CUBIC_ELLIPSE_SNAP_PAIRS, snapIntersections, type SnapIntersectionSource } from './cad-intersections';
+import { MAX_SNAP_INTERSECTION_SOURCES, MAX_CUBIC_ELLIPSE_SNAP_PAIRS, MAX_NONCIRCULAR_SNAP_PAIRS, snapIntersections, type SnapIntersectionSource } from './cad-intersections';
 import { MAX_CUBIC_CUBIC_SNAP_PAIRS, MAX_CUBIC_CUBIC_SNAP_STEPS } from './cad-cubic-intersections';
 export { lineSnapIntersection } from './cad-intersections';
 
@@ -220,13 +220,15 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
       if (settings.centers) offerLocal(box.center, 'centers');
     }
   }
-  let cubicEllipsePairs = 0, cubicPairs = 0;
+  let cubicEllipsePairs = 0, cubicPairs = 0, noncircularPairs = 0;
   const cubicBudget = { remaining: MAX_CUBIC_CUBIC_SNAP_STEPS };
   if (settings.intersections && bestDistance > 0) for (let i = 0; i < intersections.length; i++) for (let j = i + 1; j < intersections.length; j++) {
     const a = intersections[i], b = intersections[j];
     const cubicEllipse = a.kind === 'cubic' && b.kind === 'ellipse' || a.kind === 'ellipse' && b.kind === 'cubic';
     if (cubicEllipse && cubicEllipsePairs++ >= MAX_CUBIC_ELLIPSE_SNAP_PAIRS) continue;
     if (a.kind === 'cubic' && b.kind === 'cubic' && (cubicPairs++ >= MAX_CUBIC_CUBIC_SNAP_PAIRS || cubicBudget.remaining <= 0)) continue;
+    if (a.kind === 'ellipse' && b.kind === 'ellipse' && (a.ellipse.rx !== a.ellipse.ry || b.ellipse.rx !== b.ellipse.ry) &&
+        noncircularPairs++ >= MAX_NONCIRCULAR_SNAP_PAIRS) continue;
     for (const intersection of snapIntersections(a, b, cubicBudget)) offer(intersection, 'intersections');
   }
   if (best) return best;
