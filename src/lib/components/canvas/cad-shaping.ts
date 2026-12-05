@@ -36,6 +36,12 @@ export interface CadShapingOptions {
 }
 const SCALE = 10000;
 
+function isCircularArc(shape: TLShape) {
+  if (shape.type !== 'cad-arc') return false;
+  const { radius, radiusY } = (shape as CadArcShape).props;
+  return radiusY === undefined || radiusY === radius;
+}
+
 function offsetArc(editor: Editor, source: TLShape, distance: number, tolerance: number) {
   const arc = source as CadArcShape;
   const sweep = arc.props.endAngle - arc.props.startAngle;
@@ -119,9 +125,9 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
   if (options.operation === 'offset' && hasOpen) {
     const offsetPolyline = (curves: typeof sourceCurves[number]) =>
       curves.map(contour => offsetOpenPolyline(contour, distanceMm / factor, options.join, tolerance / factor));
-    if (shapes.some(shape => shape.type === 'cad-arc')) {
+    if (shapes.some(isCircularArc)) {
       const results = shapes.map((source, i) => {
-        if (source.type === 'cad-arc') return offsetArc(editor, source, distanceMm / factor, tolerance / factor / 8);
+        if (isCircularArc(source)) return offsetArc(editor, source, distanceMm / factor, tolerance / factor / 8);
         const contours = offsetPolyline(sourceCurves[i]);
         return { contours, shape: sourceCurveResult(editor, source, contours, 'nonzero') };
       });

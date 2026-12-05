@@ -1,3 +1,4 @@
+import type { CadArcGeometry } from './cad-arc-geometry';
 import { lineCubicContacts } from './cad-bezier-intersections';
 import { cubicCubicContacts, cubicLoopParameters } from './cad-cubic-intersections';
 import { cubicPoints, mix, nodeAt, splitCubic, type CadContour } from './cad-curves';
@@ -139,29 +140,31 @@ function piece(contour: CadContour, from: number, to: number): CadContour {
 const fullTurn = 360;
 const wrapTurn = (degrees: number) => ((degrees % fullTurn) + fullTurn) % fullTurn;
 
-export function circularTrimPosition(circle: SnapEllipse, point: CadPoint) {
-  const world = Math.atan2(circle.center.y - point.y, point.x - circle.center.x);
-  const position = wrapTurn((world + circle.rotation) * 180 / Math.PI - circle.start);
+export function conicTrimPosition(ellipse: SnapEllipse, point: CadPoint) {
+  const x = point.x - ellipse.center.x, y = point.y - ellipse.center.y;
+  const c = Math.cos(ellipse.rotation), s = Math.sin(ellipse.rotation);
+  const local = Math.atan2((s * x - c * y) / ellipse.ry, (c * x + s * y) / ellipse.rx);
+  const position = wrapTurn(local * 180 / Math.PI - ellipse.start);
   return fullTurn - position <= EDGE_EPSILON ? 0 : position;
 }
 
 /** All contacts lie on the source's actual visible sweep. Turn the contact
  * points into distances in degrees from the start, preserving wrapped arcs. */
-export function circularTrimIntersections(target: TrimConic, references: TrimReference[]) {
-  const circle = target.ellipse;
+export function conicTrimIntersections(target: TrimConic, references: TrimReference[]) {
+  const conic = target.ellipse;
   const budget = { remaining: 16384, incomplete: false };
   let curvePairs = 0;
   const angles: number[] = [];
   for (const reference of references) {
     if (!trimBoundsOverlap(target.bounds, reference.bounds)) continue;
     if (('ellipse' in reference || !reference.straight) && ++curvePairs > 128) throw new CadOperationError('limit');
-    const contacts = 'ellipse' in reference ? ellipseIntersections(circle, reference.ellipse, budget)
-      : reference.straight ? lineEllipseIntersections(reference.points[0], reference.points[3], circle)
-      : cubicEllipseContacts(reference.points, circle, budget).map(({ point }) => point);
+    const contacts = 'ellipse' in reference ? ellipseIntersections(conic, reference.ellipse, budget)
+      : reference.straight ? lineEllipseIntersections(reference.points[0], reference.points[3], conic)
+      : cubicEllipseContacts(reference.points, conic, budget).map(({ point }) => point);
     if (budget.incomplete) throw new CadOperationError('limit');
     for (const contact of contacts) {
-      const position = circularTrimPosition(circle, contact);
-      if (position <= circle.end - circle.start + EDGE_EPSILON) angles.push(position);
+      const position = conicTrimPosition(conic, contact);
+      if (position <= conic.end - conic.start + EDGE_EPSILON) angles.push(position);
     }
   }
   angles.sort((a, b) => a - b);
@@ -200,19 +203,13 @@ export function trimContourInterval(contour: CadContour, contacts: number[], pos
   return { removed: contourPiece(interval.removed), retained: interval.retained.map(contourPiece) };
 }
 
-export interface TrimArc {
-  radius: number;
-  startAngle: number;
-  endAngle: number;
-}
-
-export function trimCircularInterval(circle: SnapEllipse, contacts: number[], position: number) {
-  const sweep = circle.end - circle.start;
+export function conicTrimInterval(conic: SnapEllipse, contacts: number[], position: number) {
+  const sweep = conic.end - conic.start;
   const interval = trimIntervals(sweep, sweep === fullTurn, contacts, position);
   if (!interval) return null;
-  const arc = ([start, end]: Interval): TrimArc => {
-    const startAngle = wrapTurn(circle.start + start);
-    return { radius: circle.rx, startAngle, endAngle: startAngle + (end - start) };
+  const arc = ([start, end]: Interval): CadArcGeometry => {
+    const startAngle = wrapTurn(conic.start + start);
+    return { radius: conic.rx, ...(conic.ry !== conic.rx ? { radiusY: conic.ry } : {}), startAngle, endAngle: startAngle + (end - start) };
   };
   return { removed: arc(interval.removed), retained: interval.retained.map(arc) };
 }

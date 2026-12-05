@@ -1,3 +1,4 @@
+import { arcExtrema, arcPoint } from "./cad-arc-geometry";
 import { projectDxfRecords, type ProjectableDxfRecord } from "./cad-dxf-projection";
 import { finishDxfWork, finishDxfWorkAsync } from "./cad-dxf-work";
 import { dxfTextContours } from "./cad-dxf-text";
@@ -155,19 +156,10 @@ function* plannedBounds(shapes: CadPlannedShape[]) {
         dy = Math.hypot(rx * s, ry * c);
       points.push({ x: x - dx, y: y - dy }, { x: x + dx, y: y + dy });
     } else if (shape.type === "cad-arc") {
-      const start = (p.startAngle * Math.PI) / 180,
-        sweep = ((p.endAngle - p.startAngle) * Math.PI) / 180;
-      for (const a of [
-        start,
-        start + sweep,
-        ...[0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].filter(
-          (a) => angle(a - start) <= sweep,
-        ),
-      ])
-        points.push({
-          x: shape.x + p.radius * Math.cos(a),
-          y: shape.y - p.radius * Math.sin(a),
-        });
+      for (const parameter of arcExtrema(p, rotation)) {
+        const { x, y } = arcPoint(p, parameter);
+        points.push({ x: shape.x + c * x - s * y, y: shape.y + s * x + c * y });
+      }
     } else {
       const b = curveBounds(p.contours);
       points.push(
@@ -821,12 +813,18 @@ function* readDxfSteps(settings: CadSettings, text: string, options: CadImportOp
               },
             });
           } else {
-            appendCurve(
-              curve,
-              multiply(m, [c, s, -s, c, center.x, center.y]),
-              r,
-            );
-            approximated = true;
+            const mirrored = m[0] * m[3] - m[1] * m[2] > 0;
+            const startAngle = angle(mirrored ? -rawEnd : start) * 180 / Math.PI;
+            contours.push(...mapped);
+            appendShape(r, {
+              type: "cad-arc",
+              x: origin.x, y: origin.y, rotation: a,
+              props: { radius: rx, radiusY: ry, startAngle, endAngle: startAngle + sweep * 180 / Math.PI },
+              meta: {
+                omsObjectName: word(r, 8) || r.type,
+                omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, dash: [], stroke: dxfColor(get(r, 420, -1), get(r, 62, 7)) },
+              },
+            });
           }
           continue;
         }

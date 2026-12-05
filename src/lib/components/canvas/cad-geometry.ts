@@ -1,4 +1,5 @@
 import { createShapeId, type Editor, type TLShape } from '@tldraw/tldraw';
+import { normalizeCadAngle } from './cad-arc-geometry';
 import { drawingTransaction } from './drawing-commands';
 import { newCadOutlineMeta } from './drawing-outline-defaults';
 import { dimensionCreationStyle, dimensionAngularOffset, readDimensionDefaults } from './cad-dimension-defaults';
@@ -85,10 +86,28 @@ export function transformCadSelection(editor: Editor, field: 'x' | 'y' | 'w' | '
   });
 }
 
+interface CadArcFields extends CadPoint {
+  radius: number;
+  radiusY?: number;
+  rotation?: number;
+  startAngle: number;
+  endAngle: number;
+}
+
+function readArcInput(value: CadArcFields, settings: CadSettings) {
+  const radius = unitLengthToCanvas(value.radius, settings);
+  const radiusY = value.radiusY === undefined ? undefined : unitLengthToCanvas(value.radiusY, settings);
+  const { startAngle, endAngle } = value, rotation = -(value.rotation ?? 0) * Math.PI / 180;
+  const sweep = endAngle - startAngle;
+  if (![radius, radiusY ?? radius].every(n => Number.isFinite(n) && n > 0 && n <= CAD_MAX_COORDINATE) ||
+      ![startAngle, endAngle, rotation].every(Number.isFinite) || sweep <= 0 || sweep >= 360) return null;
+  return { rotation, props: { radius, ...(radiusY === undefined ? {} : { radiusY }), startAngle, endAngle } };
+}
+
 export type CadGeometryInput =
   { kind: 'rectangle' | 'ellipse'; x: number; y: number; width: number; height: number; rotation?: number } |
   { kind: 'line'; x: number; y: number; length: number; angle: number } |
-  { kind: 'arc'; x: number; y: number; radius: number; startAngle: number; endAngle: number } |
+  ({ kind: 'arc' } & CadArcFields) |
   { kind: 'polyline'; points: CadPoint[]; closed: boolean };
 
 export function createCadGeometry(editor: Editor, input: CadGeometryInput, settings: CadSettings): boolean {
@@ -114,10 +133,9 @@ export function createCadGeometry(editor: Editor, input: CadGeometryInput, setti
     const point = cadPointToCanvas(input, settings);
     if (!validCadPoint(point)) return false;
     if (input.kind === 'arc') {
-      const radius = unitLengthToCanvas(input.radius, settings);
-      if (!Number.isFinite(radius) || radius <= 0 || radius > CAD_MAX_COORDINATE ||
-        ![input.startAngle, input.endAngle].every(Number.isFinite) || input.endAngle - input.startAngle <= 0 || input.endAngle - input.startAngle >= 360) return false;
-      shape = { type: 'cad-arc', ...point, props: { radius, startAngle: input.startAngle, endAngle: input.endAngle } };
+      const arc = readArcInput(input, settings);
+      if (!arc) return false;
+      shape = { type: 'cad-arc', ...point, ...arc };
     } else {
       const width = unitLengthToCanvas(input.width, settings), height = unitLengthToCanvas(input.height, settings);
       if (![width, height].every(n => Number.isFinite(n) && n > 0 && n <= CAD_MAX_COORDINATE) || !Number.isFinite(input.rotation ?? 0)) return false;
@@ -148,25 +166,38 @@ export function updateCadPathPoints(editor: Editor, points: CadPoint[], closed: 
   if (!validCadPoints(local, closed)) return false;
   return drawingTransaction(editor, () => { editor.updateShapes([{ id: shape.id, type: shape.type, props: { points: local, closed } }]); });
 }
-export function getCadArc(editor: Editor, settings: CadSettings): { x: number; y: number; radius: number; startAngle: number; endAngle: number } | null {
+export function getCadArc(editor: Editor, settings: CadSettings): CadArcFields | null {
   const shape = editor.getOnlySelectedShape();
   if (shape?.type !== 'cad-arc') return null;
-  const props = shape.props as { radius: number; startAngle: number; endAngle: number };
-  const point = canvasPointToCad(editor.getShapePageTransform(shape).point(), settings);
-  const rotation = -editor.getShapePageTransform(shape).rotation() * 180 / Math.PI;
-  return { ...point, radius: canvasLengthToUnit(props.radius, settings), startAngle: props.startAngle + rotation, endAngle: props.endAngle + rotation };
+  const props = shape.props as Omit<CadArcFields, keyof CadPoint>;
+  const transform = editor.getShapePageTransform(shape);
+  const point = canvasPointToCad(transform.point(), settings);
+  const rotation = -transform.rotation() * 180 / Math.PI;
+  const radius = canvasLengthToUnit(props.radius, settings);
+  if (props.radiusY !== undefined) return { ...point, radius, radiusY: canvasLengthToUnit(props.radiusY, settings),
+    rotation: normalizeCadAngle(rotation), startAngle: props.startAngle, endAngle: props.endAngle };
+  return { ...point, radius, startAngle: props.startAngle + rotation, endAngle: props.endAngle + rotation };
 }
-export function updateCadArc(editor: Editor, value: { x: number; y: number; radius: number; startAngle: number; endAngle: number }, settings: CadSettings): boolean {
+export function updateCadArc(editor: Editor, value: CadArcFields, settings: CadSettings): boolean {
   const shape = editor.getOnlySelectedShape();
   if (shape?.type !== 'cad-arc' || !validateCadSettings(settings) || !permitted(editor) || !validCadPoint(value)) return false;
-  const radius = unitLengthToCanvas(value.radius, settings), sweep = value.endAngle - value.startAngle;
-  if (!Number.isFinite(radius) || radius <= 0 || radius > CAD_MAX_COORDINATE || ![value.startAngle, value.endAngle].every(Number.isFinite) || sweep <= 0 || sweep >= 360) return false;
+  const existing = shape.props as { radiusY?: number };
+  const arc = readArcInput(value, settings);
+  if (!arc || (existing.radiusY === undefined) !== (value.radiusY === undefined)) return false;
   const world = cadPointToCanvas(value, settings);
   if (!validCadPoint(world)) return false;
   const point = editor.getPointInParentSpace(shape, world);
-  const rotation = editor.getShapePageTransform(shape).rotation() * 180 / Math.PI;
+  const rotation = editor.getShapePageTransform(shape).rotation();
+  const { props } = arc;
+  if (value.radiusY === undefined) {
+    props.startAngle += rotation * 180 / Math.PI;
+    props.endAngle += rotation * 180 / Math.PI;
+  }
+  const localRotation = shape.rotation + arc.rotation - rotation;
+  // tldraw reports page rotation modulo one turn. Store a bounded local angle
+  // so repeated numerical edits cannot accumulate a full turn each time.
   return drawingTransaction(editor, () => { editor.updateShapes([{ id: shape.id, type: shape.type, x: point.x, y: point.y,
-    props: { radius, startAngle: value.startAngle + rotation, endAngle: value.endAngle + rotation } }]); });
+    ...(value.rotation === undefined ? {} : { rotation: Math.atan2(Math.sin(localRotation), Math.cos(localRotation)) }), props }]); });
 }
 export function convertSelectionToCadPath(editor: Editor): boolean {
   const shape = editor.getOnlySelectedShape();

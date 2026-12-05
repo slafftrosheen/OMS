@@ -18,7 +18,13 @@ export function cubicLength(points: CadPoint[], tolerance: number, budget: Curve
 }
 
 /** Adaptive integration of the analytic ellipse, without converting it to curves. */
-export function ellipseLength(rx: number, ry: number, tolerance: number, budget: CurveLengthBudget) {
+export function ellipticArcLength(rx: number, ry: number, start: number, end: number, tolerance: number, budget: CurveLengthBudget) {
+  if (![rx, ry, start, end, tolerance].every(Number.isFinite) || rx <= 0 || ry <= 0 || tolerance <= 0 || end <= start || end - start > 2 * Math.PI + 1e-12)
+    throw new Error('measurement-invalid');
+  if (rx === ry) return rx * (end - start);
+  const sweep = end - start;
+  start = start % (2 * Math.PI);
+  end = start + sweep;
   const speed = (t: number) => Math.hypot(rx * Math.sin(t), ry * Math.cos(t));
   const simpson = (a: number, b: number, fa: number, fm: number, fb: number) => (b - a) / 6 * (fa + 4 * fm + fb);
   const visit = (a: number, b: number, fa: number, fm: number, fb: number, whole: number, tolerance: number, depth: number): number => {
@@ -29,6 +35,18 @@ export function ellipseLength(rx: number, ry: number, tolerance: number, budget:
     if (depth >= 24) throw new Error('measurement-limit');
     return visit(a, m, fa, fl, fm, left, tolerance / 2, depth + 1) + visit(m, b, fm, fr, fb, right, tolerance / 2, depth + 1);
   };
-  const a = 0, b = Math.PI / 2, fa = speed(a), fm = speed((a + b) / 2), fb = speed(b);
-  return 4 * visit(a, b, fa, fm, fb, simpson(a, b, fa, fm, fb), tolerance / 4, 0);
+  const stops = [start];
+  const quadrant = Math.PI / 2;
+  for (let theta = (Math.floor(start / quadrant) + 1) * quadrant; theta < end; theta += quadrant) stops.push(theta);
+  stops.push(end);
+  let length = 0;
+  for (let i = 1; i < stops.length; i++) {
+    const a = stops[i - 1], b = stops[i], fa = speed(a), fm = speed((a + b) / 2), fb = speed(b);
+    length += visit(a, b, fa, fm, fb, simpson(a, b, fa, fm, fb), tolerance / (stops.length - 1), 0);
+  }
+  return length;
+}
+
+export function ellipseLength(rx: number, ry: number, tolerance: number, budget: CurveLengthBudget) {
+  return 4 * ellipticArcLength(rx, ry, 0, Math.PI / 2, tolerance / 4, budget);
 }

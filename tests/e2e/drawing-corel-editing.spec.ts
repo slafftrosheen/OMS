@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import DxfParser, { type IArcEntity } from 'dxf-parser';
+import DxfParser, { type IArcEntity, type IEllipseEntity } from 'dxf-parser';
 import { expect, test, type Page } from '@playwright/test';
 
 const scene = (page: Page) => page.evaluate(() => (window as any).__drawingFixture.inspect());
@@ -490,15 +490,16 @@ for (const mode of ['idea', 'order']) {
 }
 
 for (const mode of ['idea', 'order']) {
-  for (const kind of ['circle', 'arc'] as const) {
-    test(`${mode} trims ${kind === 'arc' ? 'an arc' : 'a circle'} into native circular arcs and exports exact DXF`, async ({ page }) => {
+  for (const kind of ['circle', 'arc', 'ellipse', 'ellipseArc'] as const) {
+    const elliptic = kind === 'ellipse' || kind === 'ellipseArc', closed = kind === 'circle' || kind === 'ellipse';
+    test(`${mode} trims ${kind} into native arcs and exports exact DXF`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 950 });
       await page.goto(`/drawing-workspace.html?mode=${mode}`);
       await page.getByTestId('drawing-tool-select').waitFor();
       const sample = await page.evaluate(kind => {
         const fixture = (window as any).__drawingFixture;
         fixture.emptyArea();
-        return fixture.circularTrimSample(kind);
+        return fixture.conicTrimSample(kind);
       }, kind);
       const before = (await scene(page)).shapes;
       const source = before.find(shape => shape.id === sample.target);
@@ -510,13 +511,13 @@ for (const mode of ['idea', 'order']) {
 
       const preview = page.getByTestId('drawing-segment-trim-preview');
       await page.mouse.move(sample.click.x, sample.click.y);
-      await expect(preview).toHaveAttribute('d', /^M.+ A60,60 /);
+      await expect(preview).toHaveAttribute('d', elliptic ? /^M.+ A60,40 / : /^M.+ A60,60 /);
       expect((await scene(page)).shapes).toEqual(before);
       await page.mouse.click(sample.click.x, sample.click.y);
       const arcs = async () => (await scene(page)).shapes.filter(shape => shape.type === 'cad-arc' && shape.parentId === sample.group)
         .sort((a, b) => a.index < b.index ? -1 : 1);
       const after = await arcs();
-      const angles = kind === 'circle' ? [[60, 300]] : [[0, 60], [120, 180]];
+      const angles = closed ? [[60, 300]] : [[0, 60], [120, 180]];
       expect(after).toHaveLength(angles.length);
       expect(after[0]).toMatchObject({ id: source.id, index: source.index, parentId: sample.group,
         rotation: source.rotation, opacity: source.opacity, meta: source.meta });
@@ -525,6 +526,7 @@ for (const mode of ['idea', 'order']) {
         expect(arc.x).toBeCloseTo(sample.parentCenter.x, 8);
         expect(arc.y).toBeCloseTo(sample.parentCenter.y, 8);
         expect(arc.props.radius).toBe(60);
+        expect(arc.props.radiusY).toBe(elliptic ? 40 : undefined);
         expect(arc.props.startAngle).toBeCloseTo(angles[i][0], 8);
         expect(arc.props.endAngle).toBeCloseTo(angles[i][1], 8);
       }
@@ -532,7 +534,7 @@ for (const mode of ['idea', 'order']) {
       expect(references((await scene(page)).shapes)).toEqual(references(before));
       await page.getByTestId('drawing-undo').click();
       expect((await scene(page)).shapes.find(shape => shape.id === source.id)).toEqual(source);
-      await expect.poll(async () => (await arcs()).length).toBe(kind === 'circle' ? 0 : 1);
+      await expect.poll(async () => (await arcs()).length).toBe(closed ? 0 : 1);
       await page.getByTestId('drawing-redo').click();
       expect(await arcs()).toEqual(after);
       await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
@@ -549,17 +551,67 @@ for (const mode of ['idea', 'order']) {
       await page.getByTestId('drawing-cad-download').click();
       const dxf = await readFile((await (await ready).path())!, 'utf8');
       const entities = new DxfParser().parseSync(dxf)?.entities ?? [];
-      const exported = entities.filter((entity): entity is IArcEntity => entity.type === 'ARC');
+      const worldAngle = (local: number) => ((local * Math.PI / 180 - sample.rotation) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      const exported = elliptic ? entities.filter((entity): entity is IEllipseEntity => entity.type === 'ELLIPSE')
+        : entities.filter((entity): entity is IArcEntity => entity.type === 'ARC');
       expect(exported).toHaveLength(angles.length);
       for (const arc of exported) {
-        expect(arc.radius).toBeCloseTo(60 * 25.4 / 96, 7);
         expect(arc.center.x).toBeCloseTo(sample.center.x * 25.4 / 96, 7);
         expect(arc.center.y).toBeCloseTo(-sample.center.y * 25.4 / 96, 7);
+        if ('axisRatio' in arc) {
+          expect(arc.axisRatio).toBeCloseTo(2 / 3, 10);
+          expect(arc.majorAxisEndPoint.x).toBeCloseTo(60 * 25.4 / 96 * Math.cos(sample.rotation), 7);
+          expect(arc.majorAxisEndPoint.y).toBeCloseTo(-60 * 25.4 / 96 * Math.sin(sample.rotation), 7);
+          expect(arc.layer).toBe('OMS_OPEN');
+        } else expect(arc.radius).toBeCloseTo(60 * 25.4 / 96, 7);
       }
-      const worldAngle = (local: number) => ((local * Math.PI / 180 - sample.rotation) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      const parameter = (local: number) => elliptic ? local * Math.PI / 180 : worldAngle(local);
       for (const [start, end] of angles) expect(exported.some(arc =>
-        Math.abs(arc.startAngle - worldAngle(start)) < 1e-8 && Math.abs(arc.endAngle - worldAngle(end)) < 1e-8)).toBe(true);
+        Math.abs(arc.startAngle - parameter(start)) < 1e-8 && Math.abs(arc.endAngle - parameter(end)) < 1e-8)).toBe(true);
       expect(entities.some(entity => entity.type === 'CIRCLE' || entity.type === 'SPLINE')).toBe(false);
     });
   }
+}
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} creates and numerically edits a rotated elliptical arc`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.evaluate(() => (window as any).__drawingFixture.conicTrimSample('circle'));
+    await page.getByTestId('drawing-cad-toggle').click();
+    await page.getByTestId('drawing-cad-task').selectOption('draw');
+    const panel = page.getByTestId('drawing-cad-panel');
+    await panel.getByText('Exact geometry', { exact: true }).click();
+    const create = panel.locator('details[open]').filter({ has: page.getByTestId('drawing-cad-create') });
+    await create.getByLabel('Object type').selectOption('ellipseArc');
+    await create.getByLabel('Local X radius (mm)', { exact: true }).fill('15');
+    await create.getByLabel('Local Y radius (mm)', { exact: true }).fill('30');
+    await create.getByLabel('Rotation (°)', { exact: true }).fill('25');
+    await create.getByLabel('Start parameter (°)', { exact: true }).fill('330');
+    await create.getByLabel('End parameter (°)', { exact: true }).fill('410');
+    await page.getByTestId('drawing-cad-create').click();
+    const arc = async () => (await scene(page)).shapes.find(shape => shape.type === 'cad-arc');
+    const source = await arc();
+    expect(source.rotation).toBeCloseTo(-25 * Math.PI / 180, 8);
+    expect(source.props.startAngle).toBe(330);
+    expect(source.props.endAngle).toBe(410);
+    await page.getByTestId('drawing-cad-task').selectOption('edit');
+    await panel.getByText('Selected arc', { exact: true }).click();
+    const edit = panel.locator('details[open]').filter({ has: page.getByRole('button', { name: 'Update arc', exact: true }) });
+    await expect(edit.getByLabel('Local Y radius (mm)', { exact: true })).toHaveValue('30');
+    await expect(edit.getByLabel('Rotation (°)', { exact: true })).toHaveValue('25');
+    await edit.getByLabel('Local Y radius (mm)', { exact: true }).fill('42');
+    await edit.getByLabel('Rotation (°)', { exact: true }).fill('40');
+    await edit.getByRole('button', { name: 'Update arc', exact: true }).click();
+    const changed = await arc();
+    expect(changed.rotation).toBeCloseTo(-40 * Math.PI / 180, 8);
+    expect(changed.props.radiusY * 25.4 / 96).toBeCloseTo(42, 8);
+    expect(changed.props.startAngle).toBe(330);
+    await page.getByTestId('drawing-undo').click();
+    expect(await arc()).toEqual(source);
+    await page.getByTestId('drawing-redo').click();
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    expect(await arc()).toEqual(changed);
+  });
 }

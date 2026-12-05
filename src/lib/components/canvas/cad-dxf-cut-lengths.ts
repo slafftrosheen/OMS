@@ -1,4 +1,5 @@
-import { cubicLength, ellipseLength, type CurveLengthBudget } from './cad-curve-length';
+import { wrapEllipseParameter } from './cad-dxf-ellipse';
+import { cubicLength, ellipseLength, ellipticArcLength, type CurveLengthBudget } from './cad-curve-length';
 import { contourSegments } from './cad-curves';
 import type { DxfEntity } from './cad-dxf';
 import type { DxfPreviewSource } from './cad-dxf-preview';
@@ -13,7 +14,7 @@ function distance(a: CadPoint, b: CadPoint) {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
-function pathLength(entity: DxfEntity, budget: CurveLengthBudget) {
+export function dxfPathLength(entity: DxfEntity, budget: CurveLengthBudget) {
   if (entity.type === 'polyline') {
     const { points, closed } = entity;
     let length = closed ? distance(points[points.length - 1], points[0]) : 0;
@@ -27,7 +28,10 @@ function pathLength(entity: DxfEntity, budget: CurveLengthBudget) {
   }
   if (entity.type === 'ellipse') {
     const major = Math.hypot(entity.major.x, entity.major.y);
-    return ellipseLength(major, major * entity.ratio, Math.max(0.001, major * 1e-7), budget);
+    const minor = major * entity.ratio, tolerance = Math.max(0.001, major * 1e-7);
+    if (!entity.interval) return ellipseLength(major, minor, tolerance, budget);
+    const [start, end] = entity.interval;
+    return ellipticArcLength(major, minor, start, start + wrapEllipseParameter(end - start), tolerance, budget);
   }
   let length = 0;
   for (const points of contourSegments(entity.contour)) {
@@ -45,7 +49,7 @@ export function measureDxfCutLengths(entries: DxfPreviewSource[]): DxfCutLengths
   for (const { entity, layer } of entries) {
     if (byLayer[layer.name] === null) continue;
     try {
-      const length = pathLength(entity, budget);
+      const length = dxfPathLength(entity, budget);
       byLayer[layer.name] = (byLayer[layer.name] ?? 0) + length;
       if (totalMm !== null) totalMm += length;
     } catch (error) {

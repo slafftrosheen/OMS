@@ -24,7 +24,7 @@ export function snapEllipseFrame(shape: TLShape, matrix: ReturnType<Editor['getS
   const p = shape.props as Record<string, any>;
   const arc = shape.type === 'cad-arc', native = shape.type === 'geo';
   const rx = arc ? p.radius : (native ? Math.max(1, p.w) : p.w) / 2;
-  const ry = arc ? p.radius : (native ? Math.max(1, p.h + (p.growY ?? 0)) : p.h) / 2;
+  const ry = arc ? p.radiusY ?? p.radius : (native ? Math.max(1, p.h + (p.growY ?? 0)) : p.h) / 2;
   const cx = arc ? 0 : rx, cy = arc ? 0 : ry, center = matrix.applyToPoint({ x: cx, y: cy });
   const rotation = matrix.rotation(), c = Math.cos(rotation), s = Math.sin(rotation);
   const w = Math.hypot(rx * c, ry * s), h = Math.hypot(rx * s, ry * c);

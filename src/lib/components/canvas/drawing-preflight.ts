@@ -1,3 +1,6 @@
+import { dxfPathLength } from './cad-dxf-cut-lengths';
+import { wrapEllipseParameter } from './cad-dxf-ellipse';
+import { isClosedEntity } from './cad-cut-order';
 import { fitDrawingSelection } from './drawing-camera';
 import { atom, Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { contourSegments, mapContours, nodeAt, type CadContour } from './cad-curves';
@@ -79,8 +82,10 @@ export function preflightContourKey(contour:CadContour):string {
 function analyticKey(entity:DxfEntity):string|null {
   if(entity.type==='circle')return 'circle:'+point(entity.center)+':'+coordinate(entity.radius);
   if(entity.type==='ellipse'){
-    const major=entity.major.x<0||entity.major.x===0&&entity.major.y<0?{x:-entity.major.x,y:-entity.major.y}:entity.major;
-    return 'ellipse:'+point(entity.center)+':'+point(major)+':'+entity.ratio.toPrecision(14);
+    const reverse = entity.major.x < 0 || entity.major.x === 0 && entity.major.y < 0;
+    const major = reverse ? { x: -entity.major.x, y: -entity.major.y } : entity.major;
+    const interval = entity.interval?.map(t => wrapEllipseParameter(t + (reverse ? Math.PI : 0)).toFixed(9)).join(':');
+    return 'ellipse:' + point(entity.center) + ':' + point(major) + ':' + entity.ratio.toPrecision(14) + (interval ? ':' + interval : '');
   }
   if(entity.type==='arc')return 'arc:'+point(entity.center)+':'+coordinate(entity.radius)+':'+entity.start.toFixed(9)+':'+entity.end.toFixed(9);
   return null;
@@ -93,6 +98,7 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
   const result:DrawingPreflight={revision:preflightRevision(editor),pageId:editor.getCurrentPageId(),scope,thresholdMm,checked:0,omitted:0,open:0,closed:0,segments:0,sharedEdges:0,duplicatePasses:0,crossingsIncomplete:false,issues:[],issueCount:0,truncated:false,sourceIds:ids};
   const seen=new Map<string,{id:TLShapeId;name:string;contour?:number}>();
   const crossingBudget = { remaining: 250_000 };
+  const lengthBudget = { remaining: 100_000 };
   const sharedCandidates: DxfEntity[] = [];
   const sharedSources: Array<{ id: TLShapeId; name: string; contour: number }> = [];
   const issue=(value:PreflightIssue)=>{result.issueCount++;if(result.issues.length<PREFLIGHT_MAX_ISSUES)result.issues.push(value);else result.truncated=true;};
@@ -119,11 +125,16 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
     const analytic=geometry.entity&&analyticKey(geometry.entity);
     if(analytic&&geometry.entity){
       const entity=geometry.entity;
-      const open=entity.type==='arc';
+      const open = !isClosedEntity(entity);
       if(open){result.open++;issue({kind:'open',id,name,contour:0});}else result.closed++;
       duplicate(analytic,shape,0);
-      if(entity.type==='arc'&&entity.radius*((entity.end-entity.start+360)%360)*Math.PI/180<thresholdMm)
-        issue({kind:'short',id,name,contour:0,segment:0,lengthMm:entity.radius*((entity.end-entity.start+360)%360)*Math.PI/180});
+      if (open) try {
+        const lengthMm = dxfPathLength(entity, lengthBudget);
+        if (lengthMm < thresholdMm) issue({ kind: 'short', id, name, contour: 0, segment: 0, lengthMm });
+      } catch {
+        // A very dense selection can exhaust the analytic length pass.
+        // The contour is still known to be open and has already been reported.
+      }
       if(++result.segments>PREFLIGHT_MAX_SEGMENTS)throw new Error('limit');
       continue;
     }

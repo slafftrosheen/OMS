@@ -1,4 +1,5 @@
 import { createShapeId, getIndexBetween, type Editor, type TLShape } from '@tldraw/tldraw';
+import { closestArcParameter, type CadArcGeometry } from './cad-arc-geometry';
 import { contourSegments, cubicAt, curvePathData, mix, validContours, type CadContour } from './cad-curves';
 import { getCadShapePageBounds } from './cad-bounds';
 import { convertedCurvePaint, shapeCadLocalContours } from './cad-editing';
@@ -12,8 +13,8 @@ import { drawingTransaction } from './drawing-commands';
 import { paintMetadata } from './cad-vector';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import {
-  circularTrimIntersections, circularTrimPosition, trimBoundsOverlap, trimCircularInterval, trimContourInterval,
-  trimIntersections, trimLineParameter, trimSpan, type TrimArc, type TrimBounds, type TrimConic, type TrimReference
+  conicTrimIntersections, trimBoundsOverlap, conicTrimInterval, trimContourInterval,
+  trimIntersections, trimLineParameter, trimSpan, type TrimBounds, type TrimConic, type TrimReference
 } from './cad-segment-trim';
 import type { CadArcShape, CadEllipseShape } from './shapes/CadShapes';
 import type { CadBezierShape } from './shapes/CadBezierShape';
@@ -23,19 +24,16 @@ type IntersectionReview = { contacts: number[] } | { issue: 'limit' };
 type Geometry = { contours: CadContour[]; spans: ReturnType<typeof trimSpan>[][]; transform: string };
 type ConicGeometry = TrimConic & { localCenter: CadPoint; transform: string };
 type TrimHit = { source: TLShape; distance: number; position: number } &
-  ({ type: 'cad-bezier'; geometry: Geometry; contour: number } | { type: 'cad-arc'; circle: ConicGeometry });
+  ({ type: 'cad-bezier'; geometry: Geometry; contour: number } | { type: 'cad-arc'; conic: ConicGeometry });
 export type TrimIssue = 'protected' | 'filled' | 'unbounded' | 'limit' | 'changed';
 export type SegmentTrimReview = {
   source: TLShape;
   scene: TLShape[];
   removed: string;
   transform: string;
-} & ({ type: 'cad-bezier'; contours: CadContour[] } | { type: 'cad-arc'; arcs: TrimArc[]; localCenter: CadPoint });
+} & ({ type: 'cad-bezier'; contours: CadContour[] } | { type: 'cad-arc'; arcs: CadArcGeometry[]; localCenter: CadPoint });
 
-const isTrimCircle = (shape: TLShape) => {
-  const size = shape.props as CadEllipseShape['props'];
-  return shape.type === 'cad-arc' || shape.type === 'cad-ellipse' && size.w === size.h;
-};
+const isTrimConic = (shape: TLShape) => shape.type === 'cad-arc' || shape.type === 'cad-ellipse';
 const isTrimVector = (shape: TLShape) =>
   ['cad-path', 'cad-bezier'].includes(shape.type) || shape.type === 'line' && (shape.props as { spline?: string }).spline === 'line';
 
@@ -70,18 +68,18 @@ export class DrawingSegmentTrim {
   }
 
   private conicGeometry(shape: TLShape): ConicGeometry {
-    let circle = this.conics.get(shape);
-    if (!circle) {
+    let conic = this.conics.get(shape);
+    if (!conic) {
       const matrix = this.editor.getShapePageTransform(shape);
       const frame = snapEllipseFrame(shape, matrix);
       const arc = shape.type === 'cad-arc' ? (shape as CadArcShape).props : null;
       const bounds = arc ? getCadShapePageBounds(this.editor, shape) ?? frame : frame;
       const localCenter = { x: frame.cx, y: frame.cy };
-      circle = { bounds, localCenter, ellipse: { ...frame, start: arc?.startAngle ?? 0, end: arc?.endAngle ?? 360 },
+      conic = { bounds, localCenter, ellipse: { ...frame, start: arc?.startAngle ?? 0, end: arc?.endAngle ?? 360 },
         transform: `${matrix.toCssString()} translate(${localCenter.x} ${localCenter.y})` };
-      this.conics.set(shape, circle);
+      this.conics.set(shape, conic);
     }
-    return circle;
+    return conic;
   }
 
   private references(scene: TLShape[], bounds: TrimBounds, source: TLShape, contourIndex?: number, seed: TrimReference[] = []) {
@@ -117,7 +115,7 @@ export class DrawingSegmentTrim {
     let result: IntersectionReview;
     try {
       if (target.type === 'cad-arc') {
-        result = { contacts: circularTrimIntersections(target.circle, this.references(scene, target.circle.bounds, target.source)) };
+        result = { contacts: conicTrimIntersections(target.conic, this.references(scene, target.conic.bounds, target.source)) };
       } else {
         const contour = target.geometry.contours[target.contour], spans = target.geometry.spans[target.contour];
         const bounds = spans.reduce((box, { bounds: b }) => ({
@@ -148,15 +146,19 @@ export class DrawingSegmentTrim {
     let checks = 0;
     for (let index = scene.length - 1; index >= 0; index--) {
       const shape = scene[index];
-      const circular = isTrimCircle(shape);
-      if ((!circular && !isTrimVector(shape)) || !this.visible(shape)) continue;
-      if (circular) {
-        const circle = this.conicGeometry(shape), { ellipse } = circle;
-        if (!trimBoundsOverlap(circle.bounds, box, margin)) continue;
-        const radius = Math.hypot(point.x - ellipse.center.x, point.y - ellipse.center.y);
-        const distance = Math.abs(radius - ellipse.rx), position = circularTrimPosition(ellipse, point);
-        if (radius > 0 && position <= ellipse.end - ellipse.start + 1e-8 && accept(distance))
-          best = { type: 'cad-arc', source: shape, circle, position, distance };
+      const conic = isTrimConic(shape);
+      if ((!conic && !isTrimVector(shape)) || !this.visible(shape)) continue;
+      if (conic) {
+        const conic = this.conicGeometry(shape), { ellipse } = conic;
+        if (!trimBoundsOverlap(conic.bounds, box, margin)) continue;
+        if (++checks > 512) return { issue: 'limit' };
+        const x = point.x - ellipse.center.x, y = point.y - ellipse.center.y;
+        if (!x && !y) continue;
+        const c = Math.cos(ellipse.rotation), s = Math.sin(ellipse.rotation);
+        const { angle, distance } = closestArcParameter({ x: c * x + s * y, y: -s * x + c * y }, {
+          radius: ellipse.rx, radiusY: ellipse.ry, startAngle: ellipse.start, endAngle: ellipse.end,
+        });
+        if (accept(distance)) best = { type: 'cad-arc', source: shape, conic, position: angle - ellipse.start, distance };
         continue;
       }
       if (!this.editor.getShapePageBounds(shape)?.containsPoint(point, margin)) continue;
@@ -184,8 +186,8 @@ export class DrawingSegmentTrim {
     const intersections = this.contacts(scene, best);
     if ('issue' in intersections) return intersections;
     if (best.type === 'cad-arc') {
-      const { ellipse, localCenter, transform } = best.circle;
-      const result = trimCircularInterval(ellipse, intersections.contacts, position);
+      const { ellipse, localCenter, transform } = best.conic;
+      const result = conicTrimInterval(ellipse, intersections.contacts, position);
       if (!result) return { issue: 'unbounded' };
       if (this.editor.getCurrentPageShapeIds().size + result.retained.length - 1 > this.editor.options.maxShapesPerPage)
         return { issue: 'limit' };

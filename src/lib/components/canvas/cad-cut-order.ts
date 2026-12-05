@@ -10,6 +10,7 @@
  * "inside" when its box sits inside a closed contour's box — safe for signage
  * letters, holes and frames; never reported as true geometric nesting.
  */
+import { dxfEllipseBounds, dxfEllipsePoint } from './cad-dxf-ellipse';
 import { curveBounds } from './cad-curves';
 import { operationForLayer } from './cad-cut-estimate';
 import type { DxfEntity } from './cad-dxf';
@@ -30,7 +31,10 @@ export function entityEndpoints(entity: DxfEntity): { start: CadPoint; end: CadP
       return { start, end: entity.closed ? start : entity.points[entity.points.length - 1] };
     }
     case 'circle': { const p = polar(entity.center, entity.radius, 0); return { start: p, end: p }; }
-    case 'ellipse': { const p = { x: entity.center.x + entity.major.x, y: entity.center.y + entity.major.y }; return { start: p, end: p }; }
+    case 'ellipse': {
+      const start = dxfEllipsePoint(entity, entity.interval?.[0] ?? 0);
+      return { start, end: entity.interval ? dxfEllipsePoint(entity, entity.interval[1]) : start };
+    }
     case 'arc': return { start: polar(entity.center, entity.radius, entity.start), end: polar(entity.center, entity.radius, entity.end) };
     case 'spline': {
       const nodes = entity.contour.nodes, first = { x: nodes[0].x, y: nodes[0].y };
@@ -51,10 +55,7 @@ export function entityBox(entity: DxfEntity): Box {
       const { center: c, radius: r } = entity;
       return { minX: c.x - r, minY: c.y - r, maxX: c.x + r, maxY: c.y + r };
     }
-    case 'ellipse': {
-      const dx = Math.hypot(entity.major.x, entity.major.y * entity.ratio), dy = Math.hypot(entity.major.y, entity.major.x * entity.ratio);
-      return { minX: entity.center.x - dx, minY: entity.center.y - dy, maxX: entity.center.x + dx, maxY: entity.center.y + dy };
-    }
+    case 'ellipse': return dxfEllipseBounds(entity);
     case 'spline': {
       const b = curveBounds([entity.contour]);
       return { minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h };
@@ -63,7 +64,7 @@ export function entityBox(entity: DxfEntity): Box {
 }
 
 export function isClosedEntity(entity: DxfEntity): boolean {
-  return entity.type === 'circle' || entity.type === 'ellipse' ||
+  return entity.type === 'circle' || entity.type === 'ellipse' && !entity.interval ||
     (entity.type === 'polyline' && entity.closed) || (entity.type === 'spline' && entity.contour.closed);
 }
 

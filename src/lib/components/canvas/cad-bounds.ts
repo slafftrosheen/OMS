@@ -1,8 +1,7 @@
 import { Box, type Editor, type TLShape } from '@tldraw/tldraw';
 
 import { curveBounds, mapContours } from './cad-curves';
-
-const normalize = (angle: number) => ((angle % 360) + 360) % 360;
+import { arcExtrema, arcPoint, type CadArcGeometry } from './cad-arc-geometry';
 
 /** Physical extents must not depend on the editor's sampled hit-test vertices. */
 export function getCadShapePageBounds(editor: Editor, shape: TLShape): Box | undefined {
@@ -18,10 +17,8 @@ export function getCadShapePageBounds(editor: Editor, shape: TLShape): Box | und
     return new Box(center.x - dx, center.y - dy, dx * 2, dy * 2);
   }
   if (shape.type === 'cad-arc') {
-    const center = matrix.point(), start = p.startAngle - matrix.rotation() * 180 / Math.PI;
-    const sweep = p.endAngle - p.startAngle;
-    const angles = [start, start + sweep, ...[0, 90, 180, 270].filter(a => normalize(a - start) <= sweep)];
-    return Box.FromPoints(angles.map(a => ({ x: center.x + p.radius * Math.cos(a * Math.PI / 180), y: center.y - p.radius * Math.sin(a * Math.PI / 180) })));
+    const arc = shape.props as CadArcGeometry;
+    return Box.FromPoints(arcExtrema(arc, matrix.rotation()).map(angle => matrix.applyToPoint(arcPoint(arc, angle))));
   }
   return editor.getShapePageBounds(shape);
 }

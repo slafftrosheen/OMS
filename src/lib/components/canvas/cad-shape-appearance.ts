@@ -1,4 +1,5 @@
 import type { TLShape } from '@tldraw/tldraw';
+import { arcExtrema, arcPoint, type CadArcGeometry } from './cad-arc-geometry';
 import { curveBounds, flattenContours, validContours } from './cad-curves';
 import { vectorPaint } from './cad-vector';
 import type { VectorPaint } from './cad-paint';
@@ -24,12 +25,10 @@ export function cadAppearanceGeometry(shape: TLShape) {
     return { bounds: { x: 0, y: 0, w: p.w, h: p.h }, closed: true };
   }
   if (shape.type === 'cad-arc') {
-    if (!finite(p.radius) || p.radius <= 0 || !finite(p.startAngle) || !finite(p.endAngle) ||
+    if (!finite(p.radius) || p.radius <= 0 || !finite(p.radiusY ?? p.radius) || (p.radiusY ?? p.radius) <= 0 || !finite(p.startAngle) || !finite(p.endAngle) ||
         p.endAngle <= p.startAngle || p.endAngle - p.startAngle >= 360) throw new Error('incompatible');
-    const angles = [p.startAngle, p.endAngle];
-    for (let a = Math.ceil(p.startAngle / 90) * 90; a < p.endAngle; a += 90) angles.push(a);
-    const xs = angles.map(a => p.radius * Math.cos(a * Math.PI / 180));
-    const ys = angles.map(a => -p.radius * Math.sin(a * Math.PI / 180));
+    const points = arcExtrema(p).map(angle => arcPoint(p, angle));
+    const xs = points.map(p => p.x), ys = points.map(p => p.y);
     return { bounds: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, closed: false };
   }
   throw new Error('incompatible');
@@ -50,10 +49,10 @@ export function cadPaintHasFill(paint: VectorPaint): boolean {
   return paint.fillOpacity > 0 && (paint.fill !== 'none' || !!paint.gradient || !!paint.raster);
 }
 
-export function cadArcPath({ radius, startAngle, endAngle }: { radius: number; startAngle: number; endAngle: number }) {
-  const start = startAngle * Math.PI / 180, end = endAngle * Math.PI / 180;
-  const large = endAngle - startAngle > 180 ? 1 : 0;
-  return `M${radius * Math.cos(start)},${-radius * Math.sin(start)} A${radius},${radius} 0 ${large} 0 ${radius * Math.cos(end)},${-radius * Math.sin(end)}`;
+export function cadArcPath(arc: CadArcGeometry) {
+  const { radius, radiusY = radius, startAngle, endAngle } = arc;
+  const start = arcPoint(arc, startAngle), end = arcPoint(arc, endAngle);
+  return `M${start.x},${start.y} A${radius},${radiusY} 0 ${endAngle - startAngle > 180 ? 1 : 0} 0 ${end.x},${end.y}`;
 }
 
 /** The exact native conic path is used by the canvas and SVG export. */

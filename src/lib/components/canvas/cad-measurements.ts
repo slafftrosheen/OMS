@@ -1,6 +1,7 @@
 import type { CubicSpline2d, Editor, TLShape } from '@tldraw/tldraw';
+import { arcBearingSweep, degreesToRadians, type CadArcGeometry } from './cad-arc-geometry';
 import { contourSegments } from './cad-curves';
-import { cubicLength, ellipseLength, type CurveLengthBudget } from './cad-curve-length';
+import { cubicLength, ellipseLength, ellipticArcLength, type CurveLengthBudget } from './cad-curve-length';
 import { cadShapeIsClipped, cadShapeHasCuttingClip, cadShapeHasNonCuttingRaster } from './cad-dxf';
 import { shapeCadLocalContours } from './cad-editing';
 import { cadMmPerPixel, type CadSettings } from './cad-settings';
@@ -22,9 +23,14 @@ function localLengths(editor: Editor, shape: TLShape, tolerance: number, budget:
   const p = shape.props as Record<string, any>;
   const result: ShapeMeasurement = emptyLengths();
   if (shape.type === 'cad-arc') {
-    const sweep = p.endAngle - p.startAngle;
-    if (!(p.radius > 0 && sweep > 0 && sweep < 360)) throw new Error('measurement-invalid');
-    return { ...result, openLength: p.radius * sweep * Math.PI / 180, open: 1, radius: p.radius, sweep };
+    const arc = shape.props as CadArcGeometry;
+    const { radius, radiusY = radius, startAngle, endAngle } = arc;
+    const sweep = endAngle - startAngle, circular = radiusY === radius;
+    if (!(radius > 0 && radiusY > 0 && sweep > 0 && sweep < 360)) throw new Error('measurement-invalid');
+    const length = circular ? radius * sweep * degreesToRadians
+      : ellipticArcLength(radius, radiusY, startAngle * degreesToRadians, endAngle * degreesToRadians, tolerance, budget);
+    return { ...result, openLength: length, open: 1, openLengthApproximate: !circular,
+      radius: circular ? radius : undefined, sweep: circular ? sweep : arcBearingSweep(arc) };
   }
   if (shape.type === 'cad-ellipse' || shape.type === 'geo' && p.geo === 'ellipse' && !p.text?.trim()) {
     const native = shape.type === 'geo';

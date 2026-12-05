@@ -1,3 +1,4 @@
+import { arcPoint, closestArcParameter } from './cad-arc-geometry';
 import { atom, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { isCadSnapSuppressed, readCadSnapSettings, type CadSnapSettings } from './cad-snap-settings';
@@ -203,11 +204,11 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         for (const tangent of ellipseTangentPoints(localAnchor, { x: cx, y: cy }, rx, ry, start, end)) offerLocal(tangent, 'tangent');
       }
       if (settings.nearest) nearestEdges.push({ project: () => {
-        let nearest = world(at(start)), value = start;
-        for (let i = 1; i <= 48; i++) { const angle = start + (end - start) * i / 48, q = world(at(angle)); if (distance(point, q) < distance(point, nearest)) { nearest = q; value = angle; } }
-        let lo = Math.max(start, value - (end - start) / 48), hi = Math.min(end, value + (end - start) / 48);
-        for (let i = 0; i < 40; i++) { const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3; if (distance(point, world(at(a))) < distance(point, world(at(b)))) hi = b; else lo = a; }
-        const q = world(at((lo + hi) / 2)); return distance(point, q) < distance(point, nearest) ? q : nearest;
+        const local = matrix.clone().invert().applyToPoint(point);
+        const geometry = { radius: rx, radiusY: ry, startAngle: start, endAngle: end };
+        const nearest = closestArcParameter({ x: local.x - cx, y: local.y - cy }, geometry);
+        const candidate = arcPoint(geometry, nearest.angle);
+        return world({ x: candidate.x + cx, y: candidate.y + cy });
       } });
     } else if (shape.type === 'geo' && ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star'].includes(p.geo)) {
       const geometry = editor.getShapeGeometry(shape) as any;

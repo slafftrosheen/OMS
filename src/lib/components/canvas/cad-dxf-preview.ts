@@ -1,3 +1,4 @@
+import { dxfEllipsePoint, wrapEllipseParameter } from './cad-dxf-ellipse';
 import { curvePathData, mapContours } from './cad-curves';
 import type { DxfEntity } from './cad-dxf';
 import { entityEndpoints } from './cad-cut-order';
@@ -32,7 +33,13 @@ function pathFor(entity: DxfEntity, project: ProjectPoint): string {
   }
   if (entity.type === 'spline') return curvePathData(mapContours([entity.contour], project));
   if (entity.type === 'circle') return ellipsePath(entity.center, { x: entity.radius, y: 0 }, 1, project);
-  if (entity.type === 'ellipse') return ellipsePath(entity.center, entity.major, entity.ratio, project);
+  if (entity.type === 'ellipse') {
+    if (!entity.interval) return ellipsePath(entity.center, entity.major, entity.ratio, project);
+    const [start, end] = entity.interval, radius = Math.hypot(entity.major.x, entity.major.y);
+    const angle = -Math.atan2(entity.major.y, entity.major.x) * 180 / Math.PI;
+    const large = wrapEllipseParameter(end - start) > Math.PI ? 1 : 0;
+    return `M${coord(project(dxfEllipsePoint(entity, start)))} A${radius},${radius * entity.ratio} ${angle} ${large} 0 ${coord(project(dxfEllipsePoint(entity, end)))}`;
+  }
   const { center, radius, start, end } = entity;
   const origin = project(center);
   const at = (angle: number) => {

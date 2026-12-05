@@ -1,4 +1,5 @@
 import { Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
+import { arcBearingSweep, arcPoint, type CadArcGeometry } from './cad-arc-geometry';
 import { getCadShapePageBounds } from './cad-bounds';
 import { validCadPoint, type CadPoint } from './cad-settings';
 
@@ -48,8 +49,9 @@ export function makeDimensionLink(sources: TLShape[], kind: CadDimensionKind): C
 /** Return analytic local points. An arc's bearing stays in the visible sweep as its angles change. */
 export function circularDimensionPoints(source: TLShape): { center: CadPoint; rim: CadPoint } | null {
   if (source.type === 'cad-arc') {
-    const { radius, startAngle, endAngle } = source.props as { radius: number; startAngle: number; endAngle: number };
+    const arc = source.props as CadArcGeometry, { radius, startAngle, endAngle } = arc;
     const sweep = endAngle - startAngle;
+    if (arc.radiusY !== undefined && arc.radiusY !== radius) return null;
     if (!(radius > 0 && sweep > 0 && sweep < 360)) return null;
     const angle = (startAngle + sweep / 2) * Math.PI / 180;
     const rim = { x: radius * Math.cos(angle), y: -radius * Math.sin(angle) };
@@ -106,14 +108,15 @@ export function angularDimensionPoints(editor: Editor, sources: TLShape[]): Endp
     const source = sources[0];
     const transform = editor.getShapePageTransform(source);
     if (source.type === 'cad-arc') {
-      const { radius, startAngle, endAngle } = source.props as { radius: number; startAngle: number; endAngle: number };
+      const arc = source.props as CadArcGeometry, { radius, startAngle, endAngle } = arc;
       const sweep = (endAngle - startAngle) * Math.PI / 180;
       if (!(radius > 0 && sweep >= 1e-8 && sweep < 2 * Math.PI)) return null;
-      const angle = startAngle * Math.PI / 180;
+      const bearing = arc.radiusY === undefined || arc.radiusY === radius ? sweep : arcBearingSweep(arc) * Math.PI / 180;
+      if (!(bearing > 1e-8 && bearing < 2 * Math.PI)) return null;
       return {
         start: transform.applyToPoint({ x: 0, y: 0 }),
-        end: transform.applyToPoint({ x: radius * Math.cos(angle), y: -radius * Math.sin(angle) }),
-        angleSweep: -sweep,
+        end: transform.applyToPoint(arcPoint(arc, startAngle)),
+        angleSweep: -bearing,
       };
     }
     const points = straightPathVertices(source);

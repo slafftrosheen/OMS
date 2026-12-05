@@ -167,11 +167,11 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
   </div>;
 }
 
-type GeometryKind = 'rectangle' | 'ellipse' | 'circle' | 'line' | 'arc' | 'polyline';
+type GeometryKind = 'rectangle' | 'ellipse' | 'circle' | 'line' | 'arc' | 'ellipseArc' | 'polyline';
 function GeometryForm({ settings, disabled }: { settings: CadSettings | null; disabled: boolean }) {
   const editor = useEditor(); const { label } = useCadText();
   const [kind, setKind] = useState<GeometryKind>('rectangle');
-  const [values, setValues] = useState({ x: '0', y: '0', width: '100', height: '50', radius: '25', length: '100', angle: '0', rotation: '0', startAngle: '0', endAngle: '90' });
+  const [values, setValues] = useState({ x: '0', y: '0', width: '100', height: '50', radius: '25', radiusY: '15', length: '100', angle: '0', rotation: '0', startAngle: '0', endAngle: '90' });
   const [vertices, setVertices] = useState('0,0\n100,0\n100,50');
   const previousUnit = useRef(settings?.unit ?? 'mm');
   useEffect(() => {
@@ -179,17 +179,21 @@ function GeometryForm({ settings, disabled }: { settings: CadSettings | null; di
     previousUnit.current = unit;
     if (factor === 1) return;
     const convert = (text: string) => Number.isFinite(numeric(text)) ? String(Number((numeric(text) * factor).toPrecision(14))) : text;
-    setValues(current => ({ ...current, ...Object.fromEntries(['x', 'y', 'width', 'height', 'radius', 'length'].map(key => [key, convert(current[key as keyof typeof current])])) }));
+    setValues(current => ({ ...current, ...Object.fromEntries(['x', 'y', 'width', 'height', 'radius', 'radiusY', 'length'].map(key => [key, convert(current[key as keyof typeof current])])) }));
     setVertices(current => current.split('\n').map(line => { const pair = line.split(','); return pair.length === 2 ? pair.map(convert).join(',') : line; }).join('\n'));
   }, [settings?.unit]);
   const [closed, setClosed] = useState(false);
   const [message, setMessage] = useState<CadLabel | ''>('');
   const errorId = useId();
-  const fields: (keyof typeof values)[] = kind === 'polyline' ? [] : ['x', 'y', ...(kind === 'line' ? ['length', 'angle'] as const : kind === 'arc' ? ['radius', 'startAngle', 'endAngle'] as const : kind === 'circle' ? ['radius'] as const : ['width', 'height', 'rotation'] as const)];
+  const elliptic = kind === 'ellipseArc';
+  const arc = elliptic || kind === 'arc';
+  const fields: (keyof typeof values)[] = kind === 'polyline' ? [] : ['x', 'y', ...(kind === 'line' ? ['length', 'angle'] as const :
+    elliptic ? ['radius', 'radiusY', 'rotation', 'startAngle', 'endAngle'] as const :
+    arc ? ['radius', 'startAngle', 'endAngle'] as const : kind === 'circle' ? ['radius'] as const : ['width', 'height', 'rotation'] as const)];
   const points = parsePoints(vertices, closed);
-  const isPositive = (field: string) => ['width', 'height', 'length', 'radius'].includes(field);
+  const isPositive = (field: string) => ['width', 'height', 'length', 'radius', 'radiusY'].includes(field);
   const valid = kind === 'polyline' ? !!points : fields.every(field => Number.isFinite(numeric(values[field])) && Math.abs(numeric(values[field])) <= 1_000_000 && (!isPositive(field) || numeric(values[field]) > 0)) &&
-    (kind !== 'arc' || numeric(values.endAngle) - numeric(values.startAngle) > 0 && numeric(values.endAngle) - numeric(values.startAngle) < 360);
+    (!arc || numeric(values.endAngle) - numeric(values.startAngle) > 0 && numeric(values.endAngle) - numeric(values.startAngle) < 360);
   return <details className="drawing-cad-section">
     <summary>{label('create')}</summary>
     <form onSubmit={event => {
@@ -198,16 +202,17 @@ function GeometryForm({ settings, disabled }: { settings: CadSettings | null; di
       let input: CadGeometryInput;
       if (kind === 'polyline') input = { kind, points: points!, closed };
       else if (kind === 'line') input = { kind, x: n('x'), y: n('y'), length: n('length'), angle: n('angle') };
-      else if (kind === 'arc') input = { kind, x: n('x'), y: n('y'), radius: n('radius'), startAngle: n('startAngle'), endAngle: n('endAngle') };
+      else if (kind === 'arc' || kind === 'ellipseArc') input = { kind: 'arc', x: n('x'), y: n('y'), radius: n('radius'),
+        ...(elliptic ? { radiusY: n('radiusY'), rotation: n('rotation') } : {}), startAngle: n('startAngle'), endAngle: n('endAngle') };
       else if (kind === 'circle') input = { kind: 'ellipse', x: n('x') - n('radius'), y: n('y') - n('radius'), width: n('radius') * 2, height: n('radius') * 2 };
       else input = { kind, x: n('x'), y: n('y'), width: n('width'), height: n('height'), rotation: n('rotation') };
       setMessage(createCadGeometry(editor, input, settings) ? 'created' : 'failed');
     }}>
       <fieldset className="drawing-cad-fields" disabled={disabled || !settings} aria-describedby={errorId}>
         <Field label={label('kind')}><select value={kind} onChange={event => { setKind(event.target.value as GeometryKind); setMessage(''); }}>
-          {(['rectangle', 'ellipse', 'circle', 'line', 'arc', 'polyline'] as const).map(value => <option key={value} value={value}>{label(value)}</option>)}
+          {(['rectangle', 'ellipse', 'circle', 'line', 'arc', 'ellipseArc', 'polyline'] as const).map(value => <option key={value} value={value}>{label(value)}</option>)}
         </select></Field>
-        {fields.map(field => <Field key={field} label={`${label(field)}${['angle', 'rotation', 'startAngle', 'endAngle'].includes(field) ? '' : ` (${settings?.unit ?? 'mm'})`}`}>
+        {fields.map(field => <Field key={field} label={`${label(arcFieldLabel(field, elliptic))}${['angle', 'rotation', 'startAngle', 'endAngle'].includes(field) ? '' : ` (${settings?.unit ?? 'mm'})`}`}>
           <input type="number" step="any" required value={values[field]} min={isPositive(field) ? 0.000001 : undefined} aria-invalid={!Number.isFinite(numeric(values[field])) || isPositive(field) && numeric(values[field]) <= 0}
             onChange={event => { setValues(previous => ({ ...previous, [field]: event.target.value })); setMessage(''); }} />
         </Field>)}
@@ -218,7 +223,7 @@ function GeometryForm({ settings, disabled }: { settings: CadSettings | null; di
         <button type="submit" disabled={!valid} data-testid="drawing-cad-create">{label('createObject')}</button>
       </fieldset>
       <p id={errorId} className={`drawing-help${settings && !valid ? ' is-error' : ''}`} role={settings && !valid ? 'alert' : undefined}>
-        {kind === 'polyline' ? label(valid ? 'pointsHelp' : 'invalidPoints') : label(valid ? 'geometryHelp' : 'invalidGeometry')}
+        {kind === 'polyline' ? label(valid ? 'pointsHelp' : 'invalidPoints') : label(valid ? elliptic ? 'ellipseArcHelp' : 'geometryHelp' : 'invalidGeometry')}
       </p>
       <Message text={message ? label(message) : ''} error={message === 'failed'} />
     </form>
@@ -256,32 +261,48 @@ function PathVertices({ settings, disabled }: { settings: CadSettings | null; di
   </details>;
 }
 
+function arcFieldLabel(field: CadLabel, elliptic: boolean): CadLabel {
+  if (!elliptic) return field;
+  if (field === 'radius') return 'radiusX';
+  if (field === 'startAngle') return 'startParameter';
+  if (field === 'endAngle') return 'endParameter';
+  return field;
+}
+
 function ArcFields({ settings, disabled }: { settings: CadSettings | null; disabled: boolean }) {
   const editor = useEditor(); const { label } = useCadText(); const errorId = useId();
   const selected = useValue('cad selected arc', () => settings ? getCadArc(editor, settings) : null, [editor, settings]);
   const selectedId = useValue('cad arc selection', () => editor.getOnlySelectedShape()?.id ?? '', [editor]);
   const signature = JSON.stringify([selectedId, selected]);
-  const [values, setValues] = useState({ x: '', y: '', radius: '', startAngle: '', endAngle: '' });
+  const [values, setValues] = useState({ x: '', y: '', radius: '', radiusY: '', rotation: '', startAngle: '', endAngle: '' });
   const [message, setMessage] = useState<CadLabel | ''>('');
   useEffect(() => {
-    if (selected) setValues({ x: String(Number(selected.x.toPrecision(14))), y: String(Number(selected.y.toPrecision(14))), radius: String(Number(selected.radius.toPrecision(14))), startAngle: String(selected.startAngle), endAngle: String(selected.endAngle) });
+    const field = (value: number | undefined) => value === undefined ? '' : String(Number(value.toPrecision(14)));
+    if (selected) setValues({ x: field(selected.x), y: field(selected.y), radius: field(selected.radius), radiusY: field(selected.radiusY),
+      rotation: field(selected.rotation), startAngle: field(selected.startAngle), endAngle: field(selected.endAngle) });
     setMessage('');
   }, [signature]);
-  const valid = Object.values(values).every(value => Number.isFinite(numeric(value))) && numeric(values.radius) > 0 && numeric(values.endAngle) - numeric(values.startAngle) > 0 && numeric(values.endAngle) - numeric(values.startAngle) < 360;
+  const elliptic = selected?.radiusY !== undefined;
+  const fields = elliptic ? ['x', 'y', 'radius', 'radiusY', 'rotation', 'startAngle', 'endAngle'] as const : ['x', 'y', 'radius', 'startAngle', 'endAngle'] as const;
+  const isRadius = (key: string) => key === 'radius' || key === 'radiusY';
+  const valid = fields.every(key => Number.isFinite(numeric(values[key])) && (!isRadius(key) || numeric(values[key]) > 0)) &&
+    numeric(values.endAngle) - numeric(values.startAngle) > 0 && numeric(values.endAngle) - numeric(values.startAngle) < 360;
   return <details className="drawing-cad-section">
     <summary>{label('arcEdit')}</summary>
     {!selected ? <p className="drawing-help">{label('noArc')}</p> : <form onSubmit={event => {
       event.preventDefault(); if (!valid || !settings) return;
-      setMessage(updateCadArc(editor, { x: numeric(values.x), y: numeric(values.y), radius: numeric(values.radius), startAngle: numeric(values.startAngle), endAngle: numeric(values.endAngle) }, settings) ? 'arcUpdated' : 'failed');
+      setMessage(updateCadArc(editor, { x: numeric(values.x), y: numeric(values.y), radius: numeric(values.radius),
+        ...(elliptic ? { radiusY: numeric(values.radiusY), rotation: numeric(values.rotation) } : {}),
+        startAngle: numeric(values.startAngle), endAngle: numeric(values.endAngle) }, settings) ? 'arcUpdated' : 'failed');
     }}>
-      <fieldset className="drawing-cad-fields" disabled={disabled || !settings} aria-describedby={!valid ? errorId : undefined}>
-        {(['x', 'y', 'radius', 'startAngle', 'endAngle'] as const).map(key => <Field key={key} label={`${label(key)}${['x', 'y', 'radius'].includes(key) ? ` (${settings?.unit})` : ''}`}>
-          <input type="number" value={values[key]} required step="any" min={key === 'radius' ? 0.000001 : undefined} aria-invalid={!Number.isFinite(numeric(values[key])) || key === 'radius' && numeric(values.radius) <= 0}
+      <fieldset className="drawing-cad-fields" disabled={disabled || !settings} aria-describedby={errorId}>
+        {fields.map(key => <Field key={key} label={`${label(arcFieldLabel(key, elliptic))}${key === 'x' || key === 'y' || isRadius(key) ? ` (${settings?.unit})` : ''}`}>
+          <input type="number" value={values[key]} required step="any" min={isRadius(key) ? 0.000001 : undefined} aria-invalid={!Number.isFinite(numeric(values[key])) || isRadius(key) && numeric(values[key]) <= 0}
             onChange={event => { setValues(previous => ({ ...previous, [key]: event.target.value })); setMessage(''); }} />
         </Field>)}
         <button type="submit" disabled={!valid}>{label('updateArc')}</button>
       </fieldset>
-      {!valid && <p id={errorId} className="drawing-help is-error" role="alert">{label('invalidGeometry')}</p>}
+      {(!valid || elliptic) && <p id={errorId} className={`drawing-help${valid ? '' : ' is-error'}`} role={valid ? undefined : 'alert'}>{label(valid ? 'ellipseArcHelp' : 'invalidGeometry')}</p>}
       <Message text={message ? label(message) : ''} error={message === 'failed'} />
     </form>}
   </details>;

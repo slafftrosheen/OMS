@@ -69,13 +69,14 @@ export function shapeCadLocalContours(editor: Editor, shape: TLShape, toleranceC
     const sourceSeam = preserveNativeTraversal && shape.type === 'cad-ellipse';
     contours = [arcContour(w / 2, h / 2, w / 2, h / 2, sourceSeam ? Math.PI : 0, (sourceSeam ? -1 : 1) * Math.PI * 2, step)];
   } else if (shape.type === 'cad-arc') {
-    const step = Math.min(Math.PI / 2, Math.pow((toleranceCanvas / p.radius) * 10000, 1 / 6));
+    const ry = p.radiusY ?? p.radius;
+    const step = Math.min(Math.PI / 2, Math.pow((toleranceCanvas / Math.max(p.radius, ry)) * 10000, 1 / 6));
     contours = [
       arcContour(
         0,
         0,
         p.radius,
-        -p.radius,
+        -ry,
         (p.startAngle * Math.PI) / 180,
         ((p.endAngle - p.startAngle) * Math.PI) / 180,
         step,

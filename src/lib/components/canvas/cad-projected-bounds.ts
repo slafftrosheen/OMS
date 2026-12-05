@@ -89,9 +89,10 @@ export function getCadShapePageProjection(
       const sweep = (p.endAngle - p.startAngle) * Math.PI / 180;
       // Legacy zero, reversed and full-turn SVG arcs do not have the same
       // center/sweep interpretation as the editable analytic arc contract.
-      if (![p.radius, p.startAngle, p.endAngle].every(Number.isFinite) || p.radius <= 0 || sweep <= 0 || sweep >= turn) return undefined;
+      const ry = p.radiusY ?? p.radius;
+      if (![p.radius, ry, p.startAngle, p.endAngle].every(Number.isFinite) || p.radius <= 0 || ry <= 0 || sweep <= 0 || sweep >= turn) return undefined;
       consume(1);
-      const start = normalizeAngle(p.startAngle * Math.PI / 180), a = p.radius * dx, b = -p.radius * dy;
+      const start = normalizeAngle(p.startAngle * Math.PI / 180), a = p.radius * dx, b = -ry * dy;
       const at = (angle: number) => a * Math.cos(angle) + b * Math.sin(angle);
       add(at(start)); add(at(start + sweep));
       const critical = Math.atan2(b, a);

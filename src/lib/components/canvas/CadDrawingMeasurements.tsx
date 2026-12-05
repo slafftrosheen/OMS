@@ -31,12 +31,14 @@ function drawingMeasurement(editor: Editor, measureCurve: ReturnType<typeof crea
   if (!bounds) return null;
   const settings = readCadSettings(editor) ?? DEFAULT_CAD_SETTINGS;
   const format = (size: number) => canvasLengthToUnit(size, settings).toFixed(settings.precision);
-  const props = shape?.props as { radius?: number; w?: number; h?: number; points?: Array<{ x: number; y: number }> } | undefined;
+  const props = shape?.props as { radius?: number; radiusY?: number; w?: number; h?: number; points?: Array<{ x: number; y: number }> } | undefined;
   // Keep the integration error below the displayed precision. The budget bounds work per pointer sample.
   const tolerance = unitLengthToCanvas(.01 * 10 ** -settings.precision, settings);
   let detail: { label: MeasurementReadoutKey; value?: string } | null = null;
   let text = `${format(bounds.w)} × ${format(bounds.h)} ${settings.unit}`;
-  if (shape?.type === 'cad-arc' && props?.radius) text = `R ${format(props.radius)} ${settings.unit}`;
+  if (shape?.type === 'cad-arc' && props?.radius) text = props.radiusY !== undefined && props.radiusY !== props.radius
+    ? `Rₓ ${format(props.radius)} × Rᵧ ${format(props.radiusY)} ${settings.unit}`
+    : `R ${format(props.radius)} ${settings.unit}`;
   if (shape?.type === 'cad-ellipse' && props?.w && props.h) {
     const circle = props.w === props.h;
     try {

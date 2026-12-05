@@ -1,3 +1,4 @@
+import { dxfEllipseBounds, ellipseTurn, wrapEllipseParameter, type DxfEllipseGeometry } from './cad-dxf-ellipse';
 import { productionDxfNames, productionLayerId, readProductionLayers } from './cad-production-layers';
 import { dxfLineweightForMm, validDxfLineweight } from './cad-dxf-lineweight';
 import { validVectorPaint, type VectorPaint } from './cad-paint';
@@ -6,7 +7,7 @@ export { cadShapeHasCuttingClip } from './cad-vector-clip';
 import { dxfColor } from './cad-dxf-geometry';
 import { buildDxfCommonLines, DxfCommonLineLimitError } from './cad-dxf-common-lines';
 import { measureDxfCutLengths, type DxfCutLengths } from './cad-dxf-cut-lengths';
-import { optimiseCutOrder } from './cad-cut-order';
+import { isClosedEntity, optimiseCutOrder } from './cad-cut-order';
 import { buildDxfPreview, type DxfPreview, type DxfPreviewSource } from './cad-dxf-preview';
 import { vectorPaint } from './cad-vector';
 import { nativeCubicContour } from './cad-native-cubic';
@@ -39,7 +40,7 @@ export type DxfEntity = (
   { type: 'spline'; contour: CadContour } |
   { type: 'polyline'; points: CadPoint[]; closed: boolean } |
   { type: 'circle'; center: CadPoint; radius: number } |
-  { type: 'ellipse'; center: CadPoint; major: CadPoint; ratio: number } |
+  ({ type: 'ellipse' } & DxfEllipseGeometry) |
   { type: 'arc'; center: CadPoint; radius: number; start: number; end: number }) & { rgb?: string; lineweight?: number; commonLine?: true; productionLayer?: string };
 const MAX_ENTITIES = 4000, MAX_VERTICES = 100_000, MAX_MM = 100_000_000;
 
@@ -135,8 +136,18 @@ export function cadShapeDxfGeometry(editor: Editor, shape: TLShape, settings: Ca
     const sweep = p.endAngle - p.startAngle;
     if (!Number.isFinite(sweep) || sweep <= 0 || sweep >= 360 || !Number.isFinite(p.startAngle)) return { reason: 'invalid' };
     const center = convert({ x: 0, y: 0 });
+    const rx = positive(p.radius * factor), ry = positive((p.radiusY ?? p.radius) * factor);
+    if (rx !== ry) {
+      // The DXF parameter origin lies on the major axis. When the original
+      // local Y radius is longer, its upward axis is +90° in CAD coordinates.
+      const transposed = ry > rx;
+      const endpoint = convert(transposed ? { x: 0, y: -(p.radiusY ?? p.radius) } : { x: p.radius, y: 0 });
+      const start = wrapEllipseParameter((p.startAngle - (transposed ? 90 : 0)) * Math.PI / 180);
+      return { entity: { type: 'ellipse', center, major: { x: endpoint.x - center.x, y: endpoint.y - center.y },
+        ratio: Math.min(rx, ry) / Math.max(rx, ry), interval: [start, wrapEllipseParameter(start + sweep * Math.PI / 180)] } };
+    }
     const angle = -matrix.rotation() * 180 / Math.PI;
-    return { entity: { type: 'arc', center, radius: positive(p.radius * factor), start: normAngle(p.startAngle + angle), end: normAngle(p.endAngle + angle) } };
+    return { entity: { type: 'arc', center, radius: rx, start: normAngle(p.startAngle + angle), end: normAngle(p.endAngle + angle) } };
   }
   if (shape.type === 'geo' || shape.type === 'cad-ellipse') {
     if (shape.type === 'geo' && String(p.text ?? '').trim()) return { reason: 'text' };
@@ -284,7 +295,7 @@ export function buildCadDxf(editor: Editor, scope: DxfExportScope, settings: Cad
     cutOrder = { beforeMm: ordered.before, afterMm: ordered.after, reordered: ordered.reordered };
   }
   const dxf = serializeCadDxf(output.entities, options);
-  const closedContours = output.entities.filter(e => e.type === 'circle' || e.type === 'ellipse' || e.type === 'polyline' && e.closed || e.type === 'spline' && e.contour.closed).length;
+  const closedContours = output.entities.filter(isClosedEntity).length;
   return { ...dxf, ...layerReport, entities: output.entities.length, closedContours, openContours: output.entities.length - closedContours, omitted,
     sharedEdges: output.sharedEdges, passesRemoved: output.passesRemoved, ...(cutOrder ? { cutOrder } : {}) };
 }
@@ -386,10 +397,14 @@ export function serializeCadDxf(
     } else {
       validPoint(e.center); validPoint(e.major); positive(Math.hypot(e.major.x, e.major.y));
       if (!Number.isFinite(e.ratio) || e.ratio <= 0 || e.ratio > 1) throw new CadDxfError('invalid');
-      layer = startEntity('ELLIPSE', 'AcDbEllipse', true, original);
-      add(body, 10, e.center.x, 20, e.center.y, 30, 0, 11, e.major.x, 21, e.major.y, 31, 0, 40, e.ratio, 41, 0, 42, Math.PI * 2);
-      const dx = Math.hypot(e.major.x, e.major.y * e.ratio), dy = Math.hypot(e.major.y, e.major.x * e.ratio);
-      bound(e.center.x - dx, e.center.y - dy); bound(e.center.x + dx, e.center.y + dy);
+      const [start, end] = e.interval ?? [0, ellipseTurn];
+      if (!Number.isFinite(start) || !Number.isFinite(end) ||
+        e.interval && (Math.abs(end - start) >= ellipseTurn || !(wrapEllipseParameter(end - start) > 1e-12)))
+        throw new CadDxfError('invalid');
+      layer = startEntity('ELLIPSE', 'AcDbEllipse', !e.interval, original);
+      add(body, 10, e.center.x, 20, e.center.y, 30, 0, 11, e.major.x, 21, e.major.y, 31, 0, 40, e.ratio, 41, start, 42, end);
+      const { minX, minY, maxX, maxY } = dxfEllipseBounds(e);
+      bound(minX, minY); bound(maxX, maxY);
     }
     previewSources?.push({ entity: e, layer, rgb: original.productionLayer && preserveProductionColors ? original.rgb?.toUpperCase() : undefined });
   }
