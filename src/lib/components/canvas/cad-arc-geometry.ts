@@ -1,5 +1,6 @@
 import type { CadPoint } from './cad-settings';
 import type { VectorMatrix } from './cad-appearance';
+import { bernsteinRoots } from './cad-bernstein-roots';
 
 export interface CadArcGeometry {
   radius: number;
@@ -35,31 +36,70 @@ export function arcBearingSweep(arc: CadArcGeometry): number {
   return normalizeCadAngle((Math.atan2(-end.y, end.x) - Math.atan2(-start.y, start.x)) / degreesToRadians);
 }
 
-/** Refine the closest point on the visible ellipse in its own coordinates. */
+const QUARTER_HALF_TANGENT = Math.tan(Math.PI / 8);
+const NORMAL_ANGLE_EPSILON = 1e-10;
+const QUADRANTS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+
+/** Stationary distances to the original conic, including far-side normals.
+ * The point is in local canvas coordinates relative to the ellipse centre. */
+export function arcNormalParameters(point: CadPoint, arc: CadArcGeometry): number[] {
+  const { radius: rx, radiusY: ry = rx, startAngle, endAngle } = arc;
+  const sweep = endAngle - startAngle;
+  if (![point.x, point.y, rx, ry, startAngle, endAngle].every(Number.isFinite)
+    || rx <= 0 || ry <= 0 || sweep <= 0 || sweep > 360 + NORMAL_ANGLE_EPSILON) return [];
+
+  const results: number[] = [];
+  function offer(angle: number) {
+    let delta = normalizeCadAngle(angle - startAngle);
+    if (360 - delta <= NORMAL_ANGLE_EPSILON) delta = 0;
+    if (delta > sweep + NORMAL_ANGLE_EPSILON) return;
+    const visible = startAngle + Math.min(delta, sweep);
+    if (!results.some(other => Math.abs(visible - other) <= NORMAL_ANGLE_EPSILON)) results.push(visible);
+  }
+  if (rx === ry) {
+    if (Math.hypot(point.x, point.y) <= 64 * Number.EPSILON * rx) return [];
+    const angle = Math.atan2(-point.y, point.x) / degreesToRadians;
+    offer(angle);
+    offer(angle + 180);
+    return results;
+  }
+
+  // (ellipse - point) · ellipse' = q sin(θ) cos(θ) + a sin(θ) + b cos(θ).
+  const scale = Math.max(rx, ry, Math.abs(point.x), Math.abs(point.y));
+  const q = ((ry - rx) / scale) * (ry / scale + rx / scale);
+  const a = (rx / scale) * (point.x / scale), b = (ry / scale) * (point.y / scale);
+  const h = QUARTER_HALF_TANGENT;
+  for (const [quadrant, [c, s]] of QUADRANTS.entries()) {
+    const stretch = q * (c * c - s * s);
+    const sine = a * c - b * s, cosine = a * s + b * c;
+    // In a chart centred on this axis, let t = tan((θ - centre)/2).
+    // The quartic is cosine * (1 - t⁴) + 2(sine + stretch)t + 2(sine - stretch)t³.
+    // These are its Bernstein coefficients on [-tan(π/8), tan(π/8)].
+    const even = cosine * (1 - h ** 4), inner = cosine * (1 + h ** 4);
+    const linear = 2 * (sine + stretch) * h, cubic = 2 * (sine - stretch) * h ** 3;
+    const coefficients = [even - linear - cubic, inner - linear / 2 + cubic / 2, even,
+      inner + linear / 2 - cubic / 2, even + linear + cubic];
+    if (coefficients.every(value => value > 0) || coefficients.every(value => value < 0)) continue;
+    for (const root of bernsteinRoots(coefficients)) {
+      const t = h * (2 * root - 1);
+      offer(quadrant * 90 + 2 * Math.atan(t) / degreesToRadians);
+    }
+  }
+  return results;
+}
+
+/** Compare all interior distance extrema and both visible endpoints. */
 export function closestArcParameter(point: CadPoint, arc: CadArcGeometry): { angle: number; distance: number } {
-  const steps = 48, step = (arc.endAngle - arc.startAngle) / steps;
   const distance = (angle: number) => {
     const candidate = arcPoint(arc, angle);
     return Math.hypot(candidate.x - point.x, candidate.y - point.y);
   };
-  if ((arc.radiusY ?? arc.radius) === arc.radius) {
-    const param = normalizeCadAngle(Math.atan2(-point.y, point.x) / degreesToRadians - arc.startAngle);
-    if (param <= arc.endAngle - arc.startAngle) return { angle: arc.startAngle + param, distance: Math.abs(Math.hypot(point.x, point.y) - arc.radius) };
-    const start = distance(arc.startAngle), end = distance(arc.endAngle);
-    return start <= end ? { angle: arc.startAngle, distance: start } : { angle: arc.endAngle, distance: end };
-  }
   let angle = arc.startAngle, best = distance(angle);
-  for (let i = 1; i <= steps; i++) {
-    const candidate = arc.startAngle + i * step, measured = distance(candidate);
+  for (const candidate of [...arcNormalParameters(point, arc), arc.endAngle]) {
+    const measured = distance(candidate);
     if (measured < best) { angle = candidate; best = measured; }
   }
-  let lo = Math.max(arc.startAngle, angle - step), hi = Math.min(arc.endAngle, angle + step);
-  for (let i = 0; i < 40; i++) {
-    const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
-    if (distance(a) < distance(b)) hi = b; else lo = a;
-  }
-  const refined = (lo + hi) / 2, delta = distance(refined);
-  return delta < best ? { angle: refined, distance: delta } : { angle, distance: best };
+  return { angle, distance: best };
 }
 
 /** Recover principal axes from an affine image of u cos(t) + v sin(t).

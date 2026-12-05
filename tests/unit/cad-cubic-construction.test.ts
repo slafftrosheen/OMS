@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { cubicConstructionPoints, MAX_CUBIC_CONSTRUCTION_SOURCES } from '../../src/lib/components/canvas/cad-cubic-construction';
+import { cubicConstructionPoints, nearestCubicParameter, MAX_CUBIC_CONSTRUCTION_SOURCES } from '../../src/lib/components/canvas/cad-cubic-construction';
 import { cubicAt, nodeAt } from '../../src/lib/components/canvas/cad-curves';
 import { findCadSnap, cadSnapIndicator } from '../../src/lib/components/canvas/cad-snap';
 import { DEFAULT_CAD_SNAP_SETTINGS } from '../../src/lib/components/canvas/cad-snap-settings';
@@ -101,6 +101,25 @@ describe('cubic construction geometry',()=>{
         assert.ok(found.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<1e-7));
       }
     }
+  });
+
+  it('finds the closest point on a tight branch even when another branch wins the coarse samples', () => {
+    const points = [{ x: -277, y: -133 }, { x: -3, y: -243 }, { x: -274, y: 239 }, { x: -180, y: 42 }];
+    const t = .9708, target = cubicAt(points, t);
+    near(nearestCubicParameter(target, points), t, 1e-10);
+    const f = setup(points);
+    f.opts.tangent = false;
+    f.opts.nearest = true;
+    const hit = findCadSnap(f.editor, target, null);
+    assert.equal(hit?.kind, 'nearest');
+    pointNear(hit?.point, target);
+  });
+
+  it('includes stationary cusps and endpoints in the nearest point comparison', () => {
+    const cusp = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 0 }];
+    near(nearestCubicParameter({ x: 80, y: 1 }, cusp), .5);
+    assert.equal(nearestCubicParameter({ x: -3, y: -3 }, cusp), 0);
+    assert.equal(nearestCubicParameter({ x: 1.5, y: 1 }, parabola), 1);
   });
 });
 

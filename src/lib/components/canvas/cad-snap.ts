@@ -1,4 +1,4 @@
-import { arcPoint, closestArcParameter } from './cad-arc-geometry';
+import { arcNormalParameters, arcPoint, closestArcParameter } from './cad-arc-geometry';
 import { atom, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { isCadSnapSuppressed, readCadSnapSettings, type CadSnapSettings } from './cad-snap-settings';
@@ -10,10 +10,12 @@ import { nearestDrawingPageSnap } from './drawing-page-snap';
 import { cubicAt, splitCubic } from './cad-curves';
 import { cubicLength } from './cad-curve-length';
 import { ellipseTangentPoints, perpendicularSegmentPoint } from './cad-construction-snaps';
-import { cubicConstructionPoints, cubicGuideTangentPoints, MAX_CUBIC_CONSTRUCTION_SOURCES } from './cad-cubic-construction';
+import { cubicConstructionPoints, cubicGuideTangentPoints, nearestCubicParameter, MAX_CUBIC_CONSTRUCTION_SOURCES } from './cad-cubic-construction';
 import { MAX_SNAP_INTERSECTION_SOURCES, MAX_CUBIC_ELLIPSE_SNAP_PAIRS, MAX_NONCIRCULAR_SNAP_PAIRS, snapIntersections, type SnapIntersectionSource } from './cad-intersections';
 import { MAX_CUBIC_CUBIC_SNAP_PAIRS, MAX_CUBIC_CUBIC_SNAP_STEPS } from './cad-cubic-intersections';
 export { lineSnapIntersection } from './cad-intersections';
+
+const MAX_ELLIPSE_NORMAL_SOURCES = 64;
 
 export type CadSnapKind = 'endpoints' | 'midpoints' | 'centers' | 'quadrants' | 'intersections' | 'perpendicular' | 'tangent' | 'guidelines' | 'page' | 'nearest' | 'grid';
 export interface CadSnapResult { point: CadPoint; kind: CadSnapKind; edgeAngle?: number }
@@ -48,22 +50,6 @@ export function nearestLinePoint(point: CadPoint, a: CadPoint, b: CadPoint): Cad
   const t = size ? Math.max(0, Math.min(1, ((point.x - a.x) * d.x + (point.y - a.y) * d.y) / size)) : 0;
   return { x: a.x + d.x * t, y: a.y + d.y * t };
 }
-/** A point on the original cubic, with bounded search. Flattened drawing
- * vertices are never presented as endpoints or manufactured intersections. */
-export function nearestCubicParameter(point: CadPoint, points: CadPoint[]): number {
-  let bestDistance = distance(point, points[0]), bestT = 0;
-  for (let i = 1; i <= 48; i++) {
-    const p = cubicAt(points, i / 48), delta = distance(point, p);
-    if (delta < bestDistance) { bestDistance = delta; bestT = i / 48; }
-  }
-  let lo = Math.max(0, bestT - 1 / 48), hi = Math.min(1, bestT + 1 / 48);
-  for (let i = 0; i < 40; i++) {
-    const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
-    if (distance(point, cubicAt(points, a)) < distance(point, cubicAt(points, b))) hi = b; else lo = a;
-  }
-  const refined = (lo + hi) / 2;
-  return distance(point, cubicAt(points, refined)) < bestDistance ? refined : bestT;
-}
 export function nearestCubicPoint(point: CadPoint, points: CadPoint[]): CadPoint {
   return cubicAt(points, nearestCubicParameter(point, points));
 }
@@ -88,7 +74,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
   if (!Number.isFinite(tolerance) || tolerance <= 0) return null;
   let best: CadSnapResult | null = null, bestDistance = tolerance;
   const nearestEdges: Array<{ project: () => CadPoint; angle?: number }> = [], intersections: SnapIntersectionSource[] = [];
-  let constructionCubics = 0;
+  let constructionCubics = 0, constructionEllipses = 0;
   const offer = (candidate: CadPoint, kind: CadSnapKind, edgeAngle?: number) => {
     if (!validCadPoint(candidate)) return;
     const delta = distance(point, candidate);
@@ -178,8 +164,19 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
       const frame = snapEllipseFrame(shape, matrix);
       if (!nearSnapBounds(frame, point, tolerance)) continue;
       const { cx, cy, rx, ry, center, rotation } = frame;
+      const cos = Math.cos(rotation), sin = Math.sin(rotation);
+      const relative = (q: CadPoint) => {
+        const x = q.x - center.x, y = q.y - center.y;
+        return { x: x * cos + y * sin, y: -x * sin + y * cos };
+      };
       const start = arc ? p.startAngle : 0, end = arc ? p.endAngle : 360;
-      const at = (angle: number) => ({ x: cx + rx * Math.cos(angle * Math.PI / 180), y: cy - ry * Math.sin(angle * Math.PI / 180) });
+      const geometry = { radius: rx, radiusY: ry, startAngle: start, endAngle: end };
+      const place = (q: CadPoint) => ({ x: cx + q.x, y: cy + q.y });
+      const at = (angle: number) => place(arcPoint(geometry, angle));
+      const cursor = relative(point);
+      // Within tolerance in page space implies at most this much displacement
+      // in unit-circle space. Enclosing a cursor does not use a solver slot.
+      const nearOutline = Math.abs(Math.hypot(cursor.x / rx, cursor.y / ry) - 1) <= tolerance / Math.min(rx, ry) + 1e-12;
       if (settings.intersections && intersections.length < MAX_SNAP_INTERSECTION_SOURCES) {
         intersections.push({ kind: 'ellipse', ellipse: { center, rx, ry, rotation, start, end } });
       }
@@ -191,24 +188,29 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         // The extrema of the ellipse projected onto the guide normal are its
         // two parallel tangencies. Limit them to the visible sweep on arcs.
         const n = query.guideNormal;
-        const nx = n.x * Math.cos(rotation) + n.y * Math.sin(rotation);
-        const ny = -n.x * Math.sin(rotation) + n.y * Math.cos(rotation);
+        const nx = n.x * cos + n.y * sin;
+        const ny = -n.x * sin + n.y * cos;
         const first = Math.atan2(-ry * ny, rx * nx) * 180 / Math.PI;
         for (const angle of [first, first + 180]) {
           const delta = ((angle - start) % 360 + 360) % 360;
           if (delta <= end - start + 1e-9 || 360 - delta < 1e-9) offerLocal(at(angle), 'tangent');
         }
       }
-      if (settings.tangent && constructionAnchor) {
-        const localAnchor = matrix.clone().invert().applyToPoint(constructionAnchor);
-        for (const tangent of ellipseTangentPoints(localAnchor, { x: cx, y: cy }, rx, ry, start, end)) offerLocal(tangent, 'tangent');
+      if (nearOutline && constructionAnchor && (settings.perpendicular || settings.tangent)) {
+        const anchor = relative(constructionAnchor);
+        if (settings.perpendicular && (rx === ry || constructionEllipses++ < MAX_ELLIPSE_NORMAL_SOURCES)) {
+          for (const angle of arcNormalParameters(anchor, geometry)) {
+            const foot = arcPoint(geometry, angle);
+            if (distance(foot, anchor) >= 1e-6) offerLocal(place(foot), 'perpendicular');
+          }
+        }
+        if (settings.tangent)
+          for (const tangent of ellipseTangentPoints(anchor, { x: 0, y: 0 }, rx, ry, start, end))
+            offerLocal(place(tangent), 'tangent');
       }
-      if (settings.nearest) nearestEdges.push({ project: () => {
-        const local = matrix.clone().invert().applyToPoint(point);
-        const geometry = { radius: rx, radiusY: ry, startAngle: start, endAngle: end };
-        const nearest = closestArcParameter({ x: local.x - cx, y: local.y - cy }, geometry);
-        const candidate = arcPoint(geometry, nearest.angle);
-        return world({ x: candidate.x + cx, y: candidate.y + cy });
+      if (nearOutline && settings.nearest) nearestEdges.push({ project: () => {
+        const nearest = closestArcParameter(cursor, geometry);
+        return world(at(nearest.angle));
       } });
     } else if (shape.type === 'geo' && ['rectangle', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star'].includes(p.geo)) {
       const geometry = editor.getShapeGeometry(shape) as any;

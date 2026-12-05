@@ -6,7 +6,7 @@ import { convertedCurvePaint, shapeCadLocalContours } from './cad-editing';
 import { assertCadEditable, CadOperationError } from './cad-plans';
 import { cadArcPath, cadPaintHasFill, cadPaintHasStroke, cadShapePaint } from './cad-shape-appearance';
 import { isCadSnapTarget, isSnapEllipse, snapEllipseFrame } from './cad-snap-targets';
-import { nearestCubicParameter } from './cad-snap';
+import { nearestCubicParameter } from './cad-cubic-construction';
 import { isProductionLayerHidden, isProductionLayerProtected } from './cad-production-layers';
 import { retainCadSourceGroups } from './cad-source-groups';
 import { drawingTransaction } from './drawing-commands';

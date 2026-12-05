@@ -10,6 +10,7 @@ import { CadCircleTool, CadDimensionTool } from '../../src/lib/components/canvas
 import { polylineSession } from '../../src/lib/components/canvas/cad-polyline-draft';
 import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
 import { DEFAULT_CAD_SETTINGS, type CadPoint } from '../../src/lib/components/canvas/cad-settings';
+import { arcNormalParameters, arcPoint, closestArcParameter } from '../../src/lib/components/canvas/cad-arc-geometry';
 
 const close = (a: number, b: number, tolerance = 1e-8) => assert.ok(Math.abs(a - b) <= tolerance, `${a} != ${b}`);
 function pointClose(a: CadPoint | null | undefined, b: CadPoint) { assert.ok(a); close(a.x, b.x); close(a.y, b.y); }
@@ -46,6 +47,76 @@ describe('perpendicular construction', () => {
     const a = matrix.applyToPoint({ x: 0, y: 0 }), b = matrix.applyToPoint({ x: 100, y: 0 });
     close((anchor.x - foot.x) * (b.x - a.x) + (anchor.y - foot.y) * (b.y - a.y), 0);
     assert.equal(findCadSnap(f.editor, foot, null), null);
+  });
+});
+
+describe('conic perpendicular construction and projection', () => {
+  const ellipse = { radius: 100, radiusY: 40, startAngle: 0, endAngle: 360 };
+  const angles = (values: number[]) => values.slice().sort((a, b) => a - b).map(angle => Math.round(angle * 1e8) / 1e8);
+
+  it('finds four ellipse normals and filters both sides of a wrapped sweep', () => {
+    const anchor = { x: 42, y: 0 };
+    assert.deepEqual(angles(arcNormalParameters(anchor, ellipse)), [0, 60, 180, 300]);
+    assert.deepEqual(angles(arcNormalParameters(anchor, { ...ellipse, startAngle: 300, endAngle: 420 })), [300, 360, 420]);
+    assert.deepEqual(angles(arcNormalParameters(anchor, { ...ellipse, startAngle: 4, endAngle: 50 })), []);
+  });
+
+  it('finds circle normals on both sides and rejects an ambiguous centre', () => {
+    const circle = { ...ellipse, radiusY: 100 };
+    assert.deepEqual(angles(arcNormalParameters({ x: 120, y: 120 }, circle)), [135, 315]);
+    assert.deepEqual(arcNormalParameters({ x: 0, y: 0 }, circle), []);
+    assert.deepEqual(angles(arcNormalParameters({ x: 0, y: 0 }, ellipse)), [0, 90, 180, 270]);
+    assert.deepEqual(arcNormalParameters({ x: Infinity, y: 0 }, ellipse), []);
+    assert.deepEqual(arcNormalParameters({ x: 120, y: 0 }, { ...ellipse, radiusY: -1 }), []);
+  });
+
+  it('retains the double normal at the centre of curvature', () => {
+    const angle = 35, t = angle * Math.PI / 180, { radius: a, radiusY: b } = ellipse;
+    const anchor = { x: (a * a - b * b) / a * Math.cos(t) ** 3, y: (a * a - b * b) / b * Math.sin(t) ** 3 };
+    const normals = arcNormalParameters(anchor, ellipse);
+    assert.equal(normals.length, 3);
+    assert.ok(normals.some(candidate => Math.abs(candidate - angle) < 1e-8));
+  });
+
+  it('projects to the correct side of the seam on a narrow ellipse and to an endpoint on a cropped arc', () => {
+    const narrow = { ...ellipse, radiusY: 1 }, angle = 359.99995;
+    const expected = arcPoint(narrow, angle);
+    const anchor = { x: expected.x + expected.x / 100 ** 2 * 90_000, y: expected.y + expected.y * 90_000 };
+    const hit = closestArcParameter(anchor, narrow);
+    close(hit.angle, angle, 1e-9);
+    pointClose(arcPoint(narrow, hit.angle), expected);
+    const arc = { ...narrow, startAngle: 10, endAngle: 40 };
+    assert.equal(closestArcParameter(anchor, arc).angle, 10);
+  });
+
+  it('selects a normal on a rotated, wrapped arc and respects per-target opt-out and zoom', () => {
+    const f = setup();
+    f.editor.createShape({ id: 'shape:group', type: 'group', x: 135, y: 65, rotation: .57 });
+    const visibleArc = { ...ellipse, startAngle: 330, endAngle: 390 };
+    f.editor.createShape({ id: 'shape:arc', type: 'cad-arc', parentId: 'shape:group', x: 15, y: -15,
+      rotation: -.2, props: visibleArc });
+    const matrix = f.editor.getShapePageTransform(f.editor.getShape('shape:arc'));
+    const localFoot = arcPoint(visibleArc, 375), foot = matrix.applyToPoint(localFoot);
+    const anchor = matrix.applyToPoint({ x: localFoot.x * 2, y: localFoot.y * (1 + 100 ** 2 / 40 ** 2) });
+    const cursor = { x: foot.x + 2, y: foot.y + 1 };
+    const hit = findCadSnap(f.editor, cursor, null, anchor);
+    assert.equal(hit?.kind, 'perpendicular');
+    pointClose(hit?.point, foot);
+    f.state.zoom = 20;
+    assert.equal(findCadSnap(f.editor, cursor, null, anchor), null);
+    f.state.zoom = 1;
+    writeCadSnapSettings(f.editor, { perpendicular: false, tangent: false });
+    assert.equal(findCadSnap(f.editor, cursor, null, anchor), null);
+  });
+
+  it('finds the nearby normal through many enclosing ellipse bounds', () => {
+    const f = setup();
+    for (let i = 0; i < 80; i++) f.editor.createShape({ id: `shape:surround-${i}`, type: 'cad-ellipse',
+      x: -100 - i, y: -150 - i, props: { w: 400 + i * 2, h: 300 + i * 2 } });
+    f.editor.createShape({ id: 'shape:arc', type: 'cad-arc', props: { ...ellipse, startAngle: 330, endAngle: 390 } });
+    const result = findCadSnap(f.editor, { x: 98, y: 1 }, null, { x: 200, y: 0 });
+    assert.equal(result?.kind, 'perpendicular');
+    pointClose(result?.point, { x: 100, y: 0 });
   });
 });
 

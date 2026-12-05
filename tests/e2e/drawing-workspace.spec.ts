@@ -854,6 +854,52 @@ for (const mode of ['idea', 'order']) {
     await page.getByTestId('drawing-undo').click();
     await expect.poll(async () => (await scene(page)).shapes.filter((s: any) => s.type === 'cad-path').length).toBe(0);
   });
+  test(`${mode} draws a perpendicular to a rotated elliptical arc through Snap options`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    const reference = await page.evaluate(() => {
+      const fixture = (window as any).__drawingFixture;
+      fixture.emptyArea();
+      return fixture.conicTrimSample('ellipseArc');
+    });
+    await page.getByTestId('drawing-standard-snap').click();
+    await page.getByRole('menuitem', { name: 'Snap options…' }).click();
+    const options = page.getByTestId('drawing-snap-options');
+    await options.getByTestId('drawing-snap-master').check();
+    for (const target of ['grid', 'guidelines', 'page', 'endpoints', 'midpoints', 'centers', 'quadrants', 'intersections', 'tangent', 'nearest'])
+      await options.getByTestId(`drawing-snap-${target}`).uncheck();
+    await options.getByRole('checkbox', { name: 'Perpendicular to edges and curves' }).check();
+    await page.getByRole('button', { name: 'Close panel', exact: true }).click();
+    await page.getByRole('button', { name: 'More tools: Curves', exact: true }).click();
+    await page.getByTestId('drawing-flyout-cad-polyline').click();
+    const { start, near } = await page.evaluate(({ center, rotation }) => {
+      const fixture = (window as any).__drawingFixture;
+      const angle = 38 * Math.PI / 180, rx = 60, ry = 40;
+      const x = rx * Math.cos(angle), y = -ry * Math.sin(angle), cos = Math.cos(rotation), sin = Math.sin(rotation);
+      const screen = (a: number, b: number) => fixture.pagePoint({ x: center.x + a * cos - b * sin, y: center.y + a * sin + b * cos });
+      return { start: screen(x + x / rx ** 2 * 2800, y + y / ry ** 2 * 2800), near: screen(x + 3, y + 3) };
+    }, reference);
+    await page.mouse.click(start.x, start.y);
+    await page.mouse.move(near.x, near.y);
+    await expect(page.getByRole('status').filter({ hasText: 'Perpendicular to edges and curves' })).toBeVisible();
+    await page.mouse.click(near.x, near.y);
+    await page.keyboard.press('Enter');
+    const line = (await scene(page)).shapes.find((shape: any) => shape.type === 'cad-path' && !reference.cutters.includes(shape.id));
+    expect(line?.props.points).toHaveLength(2);
+    const cos = Math.cos(reference.rotation), sin = Math.sin(reference.rotation);
+    const [anchor, foot] = line.props.points.map((point: {x: number; y: number}) => {
+      const x = line.x + point.x - reference.center.x, y = line.y + point.y - reference.center.y;
+      return { x: x * cos + y * sin, y: -x * sin + y * cos };
+    });
+    expect((foot.x / 60) ** 2 + (foot.y / 40) ** 2).toBeCloseTo(1, 8);
+    const tangent = { x: 60 * foot.y / 40, y: -40 * foot.x / 60 };
+    const dx = anchor.x - foot.x, dy = anchor.y - foot.y;
+    expect((dx * tangent.x + dy * tangent.y) / (Math.hypot(dx, dy) * Math.hypot(tangent.x, tangent.y))).toBeCloseTo(0, 8);
+    await page.getByTestId('drawing-undo').click();
+    expect((await scene(page)).shapes.some((shape: any) => shape.id === line.id)).toBe(false);
+    expect((await scene(page)).shapes.some((shape: any) => shape.id === reference.target)).toBe(true);
+  });
   test(`${mode} uses shared drawing controls, numeric history and readonly guards`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`/drawing-workspace.html?mode=${mode}`);
