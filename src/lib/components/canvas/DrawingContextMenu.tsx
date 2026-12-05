@@ -25,6 +25,7 @@ export function DrawingContextMenu() {
   const editor = useEditor();
   const { Canvas } = useEditorComponents();
   const blockedPointer = useRef(false);
+  const keepPanelFocus = useRef(false);
   const idle = useValue('context menu interaction', () => editor.isIn('select.idle'), [editor]);
   const [open, setOpen] = useMenuIsOpen('context-menu');
   const protectedTarget = (target: EventTarget | null) => target instanceof Element &&
@@ -49,14 +50,20 @@ export function DrawingContextMenu() {
       // Radix also opens from a touch/pen long-press without a contextmenu
       // event. Guard that path before useMenuIsOpen can complete a CAD gesture.
       if (next && (blockedPointer.current || !editor.isIn('select.idle'))) return;
+      if (next) keepPanelFocus.current = false;
       setOpen(next);
     }}>
       <ContextMenu.Trigger disabled={!idle} dir="ltr">{Canvas ? <Canvas /> : null}</ContextMenu.Trigger>
       {open && <ContextMenu.Portal container={editor.getContainer()}>
         <ContextMenu.Content className="tlui-menu scrollable" data-testid="context-menu" alignOffset={-4} collisionPadding={4}
-          onContextMenu={event => event.preventDefault()}>
+          onContextMenu={event => event.preventDefault()}
+          onCloseAutoFocus={event => {
+            // The Objects docker focuses its reference picker; closing the menu
+            // must not send keyboard focus back to the canvas afterward.
+            if (keepPanelFocus.current) event.preventDefault();
+          }}>
           <TldrawUiMenuContextProvider type="context-menu" sourceId="context-menu">
-            <DrawingContextMenuContent />
+            <DrawingContextMenuContent handOffFocus={() => { keepPanelFocus.current = true; }} />
           </TldrawUiMenuContextProvider>
         </ContextMenu.Content>
       </ContextMenu.Portal>}
@@ -80,7 +87,7 @@ export function openDrawingContextMenu(editor: Editor): boolean {
   return true;
 }
 
-function DrawingContextMenuContent() {
+function DrawingContextMenuContent({ handOffFocus }: { handOffFocus: () => void }) {
   const editor = useEditor(), { label, tr } = useDrawingText();
   const workbench = useWorkbenchText(), arrange = useArrangeTaskText();
   const outline = useOutlineText(), outlineObject = useOutlineToObjectText();
@@ -108,7 +115,10 @@ function DrawingContextMenuContent() {
     // names keep Home, PageUp and the function keys readable as one key.
     const shortcut = kbd?.replace('$!', `${modifier}+Shift+`).replace('$', `${modifier}+`).replace('!', 'Shift+');
     return <ContextMenu.Item key={id} className="tlui-button tlui-button__menu" data-testid={`context-menu.oms-${id}`}
-      title={shortcut ? `${text} (${shortcut})` : text} onSelect={() => requestDrawingUi(editor, request)}>
+      title={shortcut ? `${text} (${shortcut})` : text} onSelect={() => {
+        if (request.kind === 'objects' && request.action === 'relative') handOffFocus();
+        requestDrawingUi(editor, request);
+      }}>
       <span className="tlui-button__label">{text}</span>
       {shortcut && <kbd className="drawing-context-shortcut" aria-hidden="true">{shortcut}</kbd>}
     </ContextMenu.Item>;
