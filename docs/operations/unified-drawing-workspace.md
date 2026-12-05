@@ -231,7 +231,7 @@ These construction candidates use existing polyline and dimension anchors. The B
 
 ### Production check and material-filled DXF paths
 
-File → Production check opens a read-only report for a captured selection or all page objects. It lists open paths, zero-length and conservatively short segments, matching paths, and export omissions. Locate selects the source object without editing it; document changes require a refreshed report.
+File → Production check opens a read-only report for a captured selection or all page objects. It lists open paths, zero-length and conservatively short segments, matching paths, and export omissions. Enable **Check between contours** to compare eligible paths in the reviewed scope, including separate contours inside a compound. **Locate** selects the participants and marks the point of contact. The review retains its export scope after Locate, and drawing edits require a fresh report.
 
 Matching recorded geometry is compared at 0.000001 mm precision, ignoring traversal direction and closed seam position. Different segmentations or converted conics can remain unmatched. The check is limited to 1,000 objects, 12,000 segments and 500 displayed findings. Open paths may be intentional for engraving/bending; this is not self-intersection, kerf or machine approval.
 

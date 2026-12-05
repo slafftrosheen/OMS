@@ -356,3 +356,73 @@ describe('production drawing check',()=>{
   }
  });
 });
+
+describe('between-contour production check', () => {
+  const scan = (f: ReturnType<typeof fixture>) => inspectDrawingPreflight(f.editor, settings, 'all', .1, true);
+  const hits = (result: ReturnType<typeof scan>) => result.issues.filter(issue => issue.kind === 'contourCrossing' || issue.kind === 'contourContact');
+  const circle = (id: string, x: number, y: number, diameter: number) => ({
+    ...make('cad-ellipse', id, { w: diameter, h: diameter, color: 'blue' }), x, y,
+  });
+
+  it('classifies line/conic crossings and tangency, with read-only point location', () => {
+    const f = fixture([circle('round', 25, 25, 50),
+      path('through', [{ x: 0, y: 50 }, { x: 100, y: 50 }], false),
+      path('tangent', [{ x: 0, y: 25 }, { x: 100, y: 25 }], false)]);
+    const before = JSON.stringify([...f.shapes.values()]);
+    assert.deepEqual(hits(inspect(f)), []);
+    const report = scan(f), findings = hits(report);
+    assert.deepEqual(findings.map(issue => issue.kind).sort(), ['contourContact', 'contourCrossing', 'contourCrossing']);
+    const crossing = findings.find(issue => issue.kind === 'contourCrossing')!;
+    assert.equal(locatePreflightIssue(f.editor, report, report.issues.indexOf(crossing)), true);
+    assert.deepEqual(f.selection(), ['shape:round', 'shape:through']);
+    const marker = readPreflightHighlight(f.editor)!;
+    assert.ok(Math.abs(marker.from.y - 50) < 1e-8);
+    assert.ok([25, 75].some(x => Math.abs(marker.from.x - x) < 1e-8));
+    assert.deepEqual(marker.from, marker.to);
+    assert.deepEqual(capturePreflightDxfScope(f.editor, report)?.shapeIds, ['shape:round', 'shape:through', 'shape:tangent']);
+    assert.equal(JSON.stringify([...f.shapes.values()]), before);
+  });
+
+  it('keeps wrapped and rotated arc contacts on their visible sweeps', () => {
+    const arc = make('cad-arc', 'arc', { radius: 30, radiusY: 10, startAngle: 300, endAngle: 420 });
+    arc.rotation = Math.PI / 2;
+    const line = path('line', [{ x: -40, y: 19 }, { x: 40, y: 19 }], false);
+    const hidden = path('hidden', [{ x: -40, y: -19 }, { x: 40, y: -19 }], false);
+    const report = scan(fixture([arc, line, hidden]));
+    assert.equal(report.contourContactsIncomplete, false);
+    const findings = hits(report);
+    assert.equal(findings.length, 2);
+    assert.ok(findings.every(issue => issue.kind === 'contourCrossing' && issue.otherId === line.id));
+    const expected = 10 * Math.sqrt(1 - (19 / 30) ** 2);
+    assert.ok(findings.every(issue => Math.abs(Math.abs(issue.crossingPoint!.x) - expected) < 1e-8));
+  });
+
+  it('compares separate cubic contours of a compound and deduplicates vertex contacts', () => {
+    const nodes = (p: number[][]) => p.map(([x, y]) => nodeAt({ x, y }));
+    const first = nodes([[0, 0], [100, 0]]);
+    first[0].outX = 25; first[0].outY = 40; first[1].inX = -25; first[1].inY = 40;
+    const second = nodes([[50, -20], [50, 80]]);
+    second[0].outX = -10; second[0].outY = 25; second[1].inX = 10; second[1].inY = -25;
+    const curve = make('cad-bezier', 'compound', { contours: [
+      { closed: false, nodes: first }, { closed: false, nodes: second },
+    ], color: 'blue' });
+    const results = hits(scan(fixture([curve])));
+    assert.equal(results.length, 1);
+    assert.equal(results[0].kind, 'contourCrossing');
+    assert.equal(results[0].id, results[0].otherId);
+    assert.deepEqual([results[0].contour, results[0].otherContour], [0, 1]);
+
+    const a = panel('plate', 0, 0, 30, 30), b = panel('corner', 30, 30, 20, 20);
+    const endpoints = hits(scan(fixture([a, b])));
+    assert.equal(endpoints.length, 1);
+    assert.equal(endpoints[0].kind, 'contourContact');
+  });
+
+  it('discloses a crowded contact scan without discarding other findings', () => {
+    const paths = Array.from({ length: 750 }, (_, i) => path('line-' + i, [{ x: 0, y: 5 }, { x: 100, y: 5 }], false));
+    const report = scan(fixture(paths));
+    assert.equal(report.contourContactsIncomplete, true);
+    assert.equal(report.open, paths.length);
+    assert.equal(report.truncated, true);
+  });
+});

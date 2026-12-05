@@ -1,5 +1,7 @@
 import { dxfPathLength } from './cad-dxf-cut-lengths';
 import { wrapEllipseParameter } from './cad-dxf-ellipse';
+import { cutBoundary } from './cad-cut-topology';
+import { visitContourContacts } from './preflight-contour-contacts';
 import { isClosedEntity } from './cad-cut-order';
 import { fitDrawingSelection } from './drawing-camera';
 import { atom, Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
@@ -14,7 +16,7 @@ import { cadMmPerPixel, cadPointToCanvas, validateCadSettings, type CadPoint, ty
 export const PREFLIGHT_MAX_SHAPES = 1000;
 export const PREFLIGHT_MAX_SEGMENTS = 12000;
 export const PREFLIGHT_MAX_ISSUES = 500;
-export type PreflightKind = 'open' | 'zero' | 'short' | 'crossing' | 'contact' | 'duplicate' | 'shared' | 'clipped' | 'invalid' | 'text' | 'unsupported';
+export type PreflightKind = 'open' | 'zero' | 'short' | 'crossing' | 'contact' | 'contourCrossing' | 'contourContact' | 'duplicate' | 'shared' | 'clipped' | 'invalid' | 'text' | 'unsupported';
 type SharedSegment = { from: CadPoint; to: CadPoint };
 export type PreflightIssue = {
   kind: PreflightKind; id: TLShapeId; name: string; contour?: number; segment?: number; otherId?: TLShapeId;
@@ -22,9 +24,9 @@ export type PreflightIssue = {
   sharedSegment?: SharedSegment; crossingPoint?: CadPoint; otherSegment?: number;
 };
 export interface DrawingPreflight {
-  revision: string; pageId: string; scope: 'selected' | 'all'; thresholdMm: number;
+  revision: string; pageId: string; scope: 'selected' | 'all'; thresholdMm: number; betweenContours: boolean;
   checked: number; omitted: number; open: number; closed: number; segments: number;
-  sharedEdges: number; duplicatePasses: number; crossingsIncomplete: boolean;
+  sharedEdges: number; duplicatePasses: number; crossingsIncomplete: boolean; contourContactsIncomplete: boolean;
   issues: PreflightIssue[]; issueCount: number; truncated: boolean; sourceIds: TLShapeId[];
 }
 export interface PreflightDxfScope extends DxfCapturedScope { revision: string }
@@ -90,17 +92,21 @@ function analyticKey(entity:DxfEntity):string|null {
   if(entity.type==='arc')return 'arc:'+point(entity.center)+':'+coordinate(entity.radius)+':'+entity.start.toFixed(9)+':'+entity.end.toFixed(9);
   return null;
 }
-export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope:'selected'|'all',thresholdMm=0.1):DrawingPreflight {
+export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope:'selected'|'all',thresholdMm=0.1,betweenContours=false):DrawingPreflight {
   if(!validateCadSettings(settings)||!['selected','all'].includes(scope)||!Number.isFinite(thresholdMm)||thresholdMm<=0||thresholdMm>100)throw new Error('settings');
   const ids=[...new Set(scope==='all'?[...editor.getCurrentPageShapeIds()]:[...editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])])];
   if(!ids.length)throw new Error('empty');
   if(ids.length>PREFLIGHT_MAX_SHAPES)throw new Error('limit');
-  const result:DrawingPreflight={revision:preflightRevision(editor),pageId:editor.getCurrentPageId(),scope,thresholdMm,checked:0,omitted:0,open:0,closed:0,segments:0,sharedEdges:0,duplicatePasses:0,crossingsIncomplete:false,issues:[],issueCount:0,truncated:false,sourceIds:ids};
+  const result:DrawingPreflight={revision:preflightRevision(editor),pageId:editor.getCurrentPageId(),scope,thresholdMm,betweenContours,checked:0,omitted:0,open:0,closed:0,segments:0,sharedEdges:0,duplicatePasses:0,crossingsIncomplete:false,contourContactsIncomplete:false,issues:[],issueCount:0,truncated:false,sourceIds:ids};
   const seen=new Map<string,{id:TLShapeId;name:string;contour?:number}>();
   const crossingBudget = { remaining: 250_000 };
   const lengthBudget = { remaining: 100_000 };
   const sharedCandidates: DxfEntity[] = [];
   const sharedSources: Array<{ id: TLShapeId; name: string; contour: number }> = [];
+  const boundaries: Array<{ id: TLShapeId; name: string; contour: number; key: string; boundary: ReturnType<typeof cutBoundary> }> = [];
+  const addBoundary = (entity: DxfEntity, key: string, id: TLShapeId, name: string, contour: number) => {
+    if (betweenContours) boundaries.push({ id, name, contour, key, boundary: cutBoundary(entity) });
+  };
   const issue=(value:PreflightIssue)=>{result.issueCount++;if(result.issues.length<PREFLIGHT_MAX_ISSUES)result.issues.push(value);else result.truncated=true;};
   const duplicate=(key:string,shape:TLShape,contour?:number)=>{
     const existing=seen.get(key),name=drawingObjectName(shape);
@@ -128,6 +134,7 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
       const open = !isClosedEntity(entity);
       if(open){result.open++;issue({kind:'open',id,name,contour:0});}else result.closed++;
       duplicate(analytic,shape,0);
+      addBoundary(entity,analytic,id,name,0);
       if (open) try {
         const lengthMm = dxfPathLength(entity, lengthBudget);
         if (lengthMm < thresholdMm) issue({ kind: 'short', id, name, contour: 0, segment: 0, lengthMm });
@@ -153,7 +160,11 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
       const contour=contours[ci],segments=[...contourSegments(contour)];
       result.segments+=segments.length;if(result.segments>PREFLIGHT_MAX_SEGMENTS)throw new Error('limit');
       if(contour.closed)result.closed++;else{result.open++;issue({kind:'open',id,name,contour:ci});}
-      if(!geometry.reason)duplicate(preflightContourKey(contour),shape,ci);
+      if (!geometry.reason) {
+        const key = preflightContourKey(contour);
+        duplicate(key, shape, ci);
+        addBoundary(entities[ci], key, id, name, ci);
+      }
       if (crossingBudget.remaining > 0) {
         const complete = visitSelfCrossings(segments, crossingBudget, (segment, otherSegment, location, kind) => {
           issue({ kind, id, name, contour: ci, segment, otherSegment, crossingPoint: cadPointToCanvas(location, modelSpace) });
@@ -195,6 +206,15 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
   } catch (error) {
     if (error instanceof RangeError) throw new Error('limit');
     throw error;
+  }
+  if (betweenContours) {
+    result.contourContactsIncomplete = !visitContourContacts(boundaries, (a, b, contact) => {
+      const first = boundaries[a], second = boundaries[b];
+      issue({ kind: contact.crossing ? 'contourCrossing' : 'contourContact',
+        id: first.id, name: first.name, contour: first.contour, segment: contact.first,
+        otherId: second.id, otherName: second.name, otherContour: second.contour, otherSegment: contact.second,
+        crossingPoint: cadPointToCanvas(contact.point, modelSpace) });
+    });
   }
   return result;
 }

@@ -522,3 +522,62 @@ for (const mode of ['idea', 'order']) {
   expect(entities[0].endAngle).toBeCloseTo(1.8, 10);
  });
 }
+
+for (const mode of ['idea', 'order']) {
+ test(`${mode} locates contact between imported contours and exports verified cut order`, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto(`/drawing-workspace.html?mode=${mode}`);
+  await page.getByTestId('drawing-tool-select').waitFor();
+  await page.getByTestId('drawing-cad-toggle').click();
+  await page.getByTestId('drawing-cad-apply').click();
+  const cad = page.getByTestId('drawing-cad-panel'), task = cad.getByTestId('drawing-cad-task');
+  await task.selectOption('files');
+  const intake = page.getByTestId('drawing-cad-import');
+  await intake.locator('summary').click();
+  const source = [
+   0, 'SECTION', 2, 'HEADER', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES',
+   0, 'LWPOLYLINE', 8, 'Concave panel', 90, 8, 70, 1,
+   ...[[0,0],[100,0],[100,100],[70,100],[70,30],[30,30],[30,100],[0,100]].flatMap(([x,y]) => [10,x,20,y]),
+   0, 'CIRCLE', 8, 'Hole', 10, 15, 20, 60, 40, 5,
+   0, 'CIRCLE', 8, 'Loose part', 10, 50, 20, 70, 40, 5,
+   0, 'CIRCLE', 8, 'Round reference', 10, 300, 20, 50, 40, 25,
+   0, 'LINE', 8, 'Secant', 10, 250, 20, 50, 11, 350, 21, 50,
+   0, 'LINE', 8, 'Tangent', 10, 250, 20, 75, 11, 350, 21, 75,
+   0, 'ENDSEC', 0, 'EOF', '',
+  ].join('\n');
+  await intake.getByLabel('DXF file', { exact: true }).setInputFiles({
+   name: 'cut-boundaries.dxf', mimeType: 'application/dxf', buffer: Buffer.from(source),
+  });
+  await intake.getByRole('button', { name: 'Prepare preview', exact: true }).click();
+  await intake.getByTestId('drawing-cad-apply-plan').click();
+  await task.selectOption('preflight');
+  const check = page.getByTestId('drawing-preflight');
+  await check.getByRole('checkbox', { name: 'Check between contours', exact: true }).check();
+  await check.getByRole('button', { name: 'Check drawing', exact: true }).click();
+  await check.getByRole('combobox', { name: 'Show', exact: true }).selectOption('contourContact');
+  const findings = check.getByRole('listitem');
+  await expect(findings).toHaveCount(1);
+  await expect(findings.first()).toContainText('Round reference');
+  await expect(findings.first()).toContainText('Tangent');
+  const scene = () => page.evaluate(() => (window as any).__drawingFixture.inspect());
+  const before = (await scene()).shapes;
+  await findings.first().getByRole('button', { name: 'Locate', exact: true }).click();
+  await expect(page.getByTestId('drawing-preflight-highlight').locator('path')).toBeAttached();
+  const located = await scene();
+  expect(located.selected).toHaveLength(2);
+  expect(located.shapes).toEqual(before);
+
+  await check.getByTestId('drawing-preflight-open-dxf').click();
+  await expect(cad.getByRole('combobox', { name: 'Export scope', exact: true })).toHaveValue('preflight');
+  await cad.getByTestId('drawing-cad-cut-order').check();
+  await cad.getByTestId('drawing-cad-review').click();
+  await expect(cad.getByTestId('drawing-cad-rapid')).toBeVisible();
+  const ready = page.waitForEvent('download');
+  await cad.getByTestId('drawing-cad-download').click();
+  const entities = new DxfParser().parseSync(readFileSync((await (await ready).path())!, 'utf8'))!.entities;
+  expect(entities).toHaveLength(6);
+  expect(entities.slice(0, 3).map(entity => entity.type)).toEqual(['CIRCLE', 'LWPOLYLINE', 'CIRCLE']);
+  expect(entities[0]).toMatchObject({ center: { x: 15, y: 60 } });
+  expect(entities[2]).toMatchObject({ center: { x: 50, y: 70 } });
+ });
+}

@@ -3,6 +3,7 @@ import {get} from 'svelte/store';
 import {locale} from 'svelte-i18n';
 const en={
  contact:'Tangential cut contact',withinSegment:'Loop within segment',crossing:'Self-crossing cut',crossingsIncomplete:'Only part of the drawing was checked for self-crossings. Check smaller selections to finish.',
+ betweenContours:'Check between contours',contourCrossing:'Separate contour crossing',contourContact:'Separate contour contact',meetsWith:'Meets',contourContactsIncomplete:'Some contour pairs could not be checked. Review smaller selections to finish.',
  openDxf:'Open DXF export',
  shared:'Shared straight cut',sharedEdges:'Shared sections',duplicatePasses:'Duplicate passes',overlapsWith:'Shares with',
  sharedLength:'Shared length',coveringContours:'Contours on this section',
@@ -16,6 +17,7 @@ const en={
 type Key=keyof typeof en;
 const ru:Record<Key,string>={
  contact:'Касание участков реза',withinSegment:'Петля внутри сегмента',crossing:'Самопересечение контура резки',crossingsIncomplete:'Самопересечения проверены только частично. Завершите проверку, выбирая меньше объектов за раз.',
+ betweenContours:'Проверить между контурами',contourCrossing:'Пересечение разных контуров',contourContact:'Касание разных контуров',meetsWith:'Пересекается или касается',contourContactsIncomplete:'Некоторые пары контуров не удалось проверить. Выберите меньшие группы для проверки.',
  openDxf:'Открыть экспорт DXF',
  shared:'Общий прямой рез',sharedEdges:'Общие участки',duplicatePasses:'Повторные проходы',overlapsWith:'Общий участок с',
  sharedLength:'Длина общего участка',coveringContours:'Контуров на этом участке',
@@ -28,6 +30,7 @@ const ru:Record<Key,string>={
 };
 const lv:Record<Key,string>={
  contact:'Griezuma posmu pieskāriens',withinSegment:'Cilpa segmentā',crossing:'Griešanas kontūras paškrustošanās',crossingsIncomplete:'Paškrustošanās pārbaude pabeigta tikai daļēji. Pārbaudiet mazākas objektu atlases.',
+ betweenContours:'Pārbaudīt starp kontūrām',contourCrossing:'Atsevišķu kontūru krustojums',contourContact:'Atsevišķu kontūru pieskāriens',meetsWith:'Saskaras ar',contourContactsIncomplete:'Dažus kontūru pārus neizdevās pārbaudīt. Pārbaudiet mazākas atlases.',
  openDxf:'Atvērt DXF eksportu',
  shared:'Kopīgs taisns griezums',sharedEdges:'Kopīgie posmi',duplicatePasses:'Atkārtotie griezumi',overlapsWith:'Kopīgs ar',
  sharedLength:'Kopīgā posma garums',coveringContours:'Kontūras šajā posmā',

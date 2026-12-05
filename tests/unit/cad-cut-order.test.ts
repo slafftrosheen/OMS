@@ -1,6 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { containmentDepths, entityEndpoints, optimiseCutOrder, rapidTravel } from '../../src/lib/components/canvas/cad-cut-order';
+import { nodeAt } from '../../src/lib/components/canvas/cad-curves';
 import { buildDxfPreview } from '../../src/lib/components/canvas/cad-dxf-preview';
 import type { DxfEntity } from '../../src/lib/components/canvas/cad-dxf';
 
@@ -74,5 +75,53 @@ describe('cut order · part by part', () => {
     const outline = rect(0, 0, 100, 100), inner = hole(99 - 5, 50, 4);
     const result = optimiseCutOrder([outline, inner]);
     assert.equal(result.entities[0], inner);
+  });
+});
+
+describe('geometric containment for cut order', () => {
+  const panel: DxfEntity = { type: 'polyline', closed: true, points: [
+    { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 70, y: 100 },
+    { x: 70, y: 30 }, { x: 30, y: 30 }, { x: 30, y: 100 }, { x: 0, y: 100 },
+  ] };
+
+  it('distinguishes a hole from a part in the notch and a path crossing the notch', () => {
+    const inner = hole(15, 60), separate = hole(50, 70);
+    const across: DxfEntity = { type: 'polyline', closed: false, points: [{ x: 20, y: 60 }, { x: 80, y: 60 }] };
+    assert.deepEqual(containmentDepths([panel, inner, separate, across]), [0, 1, 0, 0]);
+    const ordered = optimiseCutOrder([panel, inner, separate], { x: 20, y: 60 }).entities;
+    assert.deepEqual(ordered.slice(0, 2).map(entity => entity.type), ['circle', 'polyline']);
+    assert.equal(ordered[0], inner);
+    assert.equal(ordered[2], separate);
+  });
+
+  it('uses the visible arc extent and excludes touching conic boundaries', () => {
+    const outline = rect(70, 60, 45, 50);
+    const arc: DxfEntity = { type: 'arc', center: { x: 50, y: 50 }, radius: 60, start: 20, end: 60 };
+    assert.deepEqual(containmentDepths([outline, arc]), [0, 1]);
+    const circle = hole(0, 0, 10), touching = hole(3, 4, 5), corner = hole(8, 8, 0.5);
+    assert.deepEqual(containmentDepths([circle, touching, corner, hole(-2, -2, 1)]), [0, 0, 0, 1]);
+  });
+
+  it('rotates a Bézier boundary with the same containment result', () => {
+    assert.equal(panel.type, 'polyline');
+    const angle = Math.PI / 8;
+    const rotate = (p: { x: number; y: number }) => ({
+      x: 500 + Math.cos(angle) * p.x - Math.sin(angle) * p.y,
+      y: -70 + Math.sin(angle) * p.x + Math.cos(angle) * p.y,
+    });
+    const spline: DxfEntity = { type: 'spline', contour: { closed: true, nodes: panel.points.map(rotate).map(nodeAt) } };
+    // This bowed cubic occupies extra material above the bottom edge.
+    spline.contour.nodes[0].outY = -20;
+    spline.contour.nodes[1].inY = -20;
+    const inside = rotate({ x: 15, y: 60 }), outside = rotate({ x: 50, y: 70 });
+    assert.deepEqual(containmentDepths([spline, hole(inside.x, inside.y), hole(outside.x, outside.y)]), [0, 1, 0]);
+  });
+
+  it('preserves the input order when a crowded nesting scan runs out of budget', () => {
+    const drawing = Array.from({ length: 600 }, (_, i) => hole(0, 0, i + 1));
+    const review = optimiseCutOrder(drawing);
+    assert.equal(review.nestingIncomplete, true);
+    assert.equal(review.reordered, false);
+    assert.deepEqual(review.entities, drawing);
   });
 });

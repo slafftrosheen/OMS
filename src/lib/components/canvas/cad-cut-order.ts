@@ -1,22 +1,10 @@
-/**
- * Round 7 · cut order for DXF export.
- *
- * Machines cut entities in file order. A good order:
- *  1. engraving and scoring before cutting (parts are still held by the sheet),
- *  2. holes and inner contours before the outline that contains them
- *     (an outline cut first drops the part before its holes are done),
- *  3. the shortest rapid move to the next start point (nearest neighbour).
- * Pure and deterministic. Containment uses bounding boxes, so a contour counts as
- * "inside" when its box sits inside a closed contour's box — safe for signage
- * letters, holes and frames; never reported as true geometric nesting.
- */
-import { dxfEllipseBounds, dxfEllipsePoint } from './cad-dxf-ellipse';
-import { curveBounds } from './cad-curves';
+import { dxfEllipsePoint } from './cad-dxf-ellipse';
+import { boundsStrictlyInside, containsCutBoundary, cutBoundary, cutBounds, type CutBoundary } from './cad-cut-topology';
 import { operationForLayer } from './cad-cut-estimate';
 import type { DxfEntity } from './cad-dxf';
 import type { CadPoint } from './cad-settings';
 
-export interface Box { minX: number; minY: number; maxX: number; maxY: number }
+export { cutBounds as entityBox } from './cad-cut-topology';
 const EPS = 1e-6;
 const MAX_ORDERED = 4000;
 
@@ -44,37 +32,31 @@ export function entityEndpoints(entity: DxfEntity): { start: CadPoint; end: CadP
   }
 }
 
-export function entityBox(entity: DxfEntity): Box {
-  switch (entity.type) {
-    case 'polyline': {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const p of entity.points) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
-      return { minX, minY, maxX, maxY };
-    }
-    case 'circle': case 'arc': {
-      const { center: c, radius: r } = entity;
-      return { minX: c.x - r, minY: c.y - r, maxX: c.x + r, maxY: c.y + r };
-    }
-    case 'ellipse': return dxfEllipseBounds(entity);
-    case 'spline': {
-      const b = curveBounds([entity.contour]);
-      return { minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h };
-    }
-  }
-}
-
 export function isClosedEntity(entity: DxfEntity): boolean {
   return entity.type === 'circle' || entity.type === 'ellipse' && !entity.interval ||
     (entity.type === 'polyline' && entity.closed) || (entity.type === 'spline' && entity.contour.closed);
 }
 
-const inside = (a: Box, b: Box) => a.minX > b.minX + EPS && a.minY > b.minY + EPS && a.maxX < b.maxX - EPS && a.maxY < b.maxY - EPS;
 const dist = (a: CadPoint, b: CadPoint) => Math.hypot(b.x - a.x, b.y - a.y);
 
-/** How many closed contours hold this entity (0 = an outer outline or loose path). Used for reporting. */
+function findContainers(entities: readonly DxfEntity[], bounds: ReturnType<typeof cutBounds>[], rank?: number[]) {
+  const budget = { remaining: 250_000, exhausted: false };
+  const boundaries: Array<CutBoundary | undefined> = new Array(entities.length);
+  const closed = entities.flatMap((e, i) => isClosedEntity(e) ? [i] : []);
+  const containers: number[][] = entities.map(() => []);
+  const get = (i: number) => boundaries[i] ??= cutBoundary(entities[i]);
+  for (let i = 0; i < entities.length && !budget.exhausted; i++) {
+    for (const j of closed) {
+      if (i === j || rank && rank[i] !== rank[j] || !boundsStrictlyInside(bounds[i], bounds[j])) continue;
+      if (containsCutBoundary(get(i), get(j), budget)) containers[i].push(j);
+      if (budget.exhausted) break;
+    }
+  }
+  return { containers, exhausted: budget.exhausted };
+}
+
 export function containmentDepths(entities: readonly DxfEntity[]): number[] {
-  const boxes = entities.map(entityBox), closed = entities.map(isClosedEntity);
-  return boxes.map((box, i) => boxes.reduce((depth, other, j) => depth + (j !== i && closed[j] && inside(box, other) ? 1 : 0), 0));
+  return findContainers(entities, entities.map(cutBounds)).containers.map(outer => outer.length);
 }
 
 /** Rapid travel from home through every start / end pair in file order, in model mm. */
@@ -104,7 +86,7 @@ function startAt<T extends DxfEntity>(entity: T, index: number): T {
   return { ...entity, points: [...entity.points.slice(index), ...entity.points.slice(0, index)] };
 }
 
-export interface CutOrderResult<T extends DxfEntity> { entities: T[]; before: number; after: number; reordered: boolean }
+export interface CutOrderResult<T extends DxfEntity> { entities: T[]; before: number; after: number; reordered: boolean; nestingIncomplete?: true }
 
 /**
  * Engrave → score → cut. Within each step, nearest next start among the entities
@@ -119,21 +101,19 @@ export function optimiseCutOrder<T extends DxfEntity>(
     return { entities: [...entities], before: travel, after: travel, reordered: false };
   }
   const n = entities.length;
-  const boxes = entities.map(entityBox), closed = entities.map(isClosedEntity);
+  const boxes = entities.map(cutBounds);
   const origin = home ?? { x: Math.min(...boxes.map(b => b.minX)), y: Math.min(...boxes.map(b => b.minY)) };
   const before = rapidTravel(entities, origin);
   const rank = entities.map(entity => {
     const layer = entity.productionLayer ?? '';
     return OP_RANK[operationForLayer(productionNames?.get(layer) ?? layer)];
   });
-  // containers[i]: closed outlines (same operation) that hold i; waiting[j]: unfinished entities inside j.
-  const containers: number[][] = Array.from({ length: n }, () => []);
+  // Wait for every contained path of the same operation before cutting its outline.
+  const { containers, exhausted } = findContainers(entities, boxes, rank);
+  if (exhausted) return { entities: [...entities], before, after: before, reordered: false, nestingIncomplete: true };
   const waiting = new Array<number>(n).fill(0);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    if (i !== j && closed[j] && rank[i] === rank[j] && inside(boxes[i], boxes[j])) { containers[i].push(j); waiting[j]++; }
-  }
-  // The outermost outline of each entity: the part it belongs to (itself when loose or outer).
-  const part = entities.map((_, i) => containers[i].reduce((outer, j) => outer < 0 || inside(boxes[outer], boxes[j]) ? j : outer, -1));
+  for (const list of containers) for (const j of list) waiting[j]++;
+  const part = containers.map(list => list.reduce((outer, j) => outer < 0 || containers[j].length < containers[outer].length ? j : outer, -1));
   const partOf = (i: number) => part[i] < 0 ? i : part[i];
   const order: number[] = [], done = new Array<boolean>(n).fill(false), starts = new Array<number>(n).fill(0);
   let at = origin, focus = -1;
@@ -148,7 +128,7 @@ export function optimiseCutOrder<T extends DxfEntity>(
         const { d, index } = nearestStart(entities[i], at);
         if ((inFocus && !bestFocus) || (inFocus === bestFocus && d < bestD - EPS)) { best = i; bestD = d; bestFocus = inFocus; bestStart = index; }
       }
-      if (best < 0) break; // cannot happen: box containment is acyclic
+      if (best < 0) break; // cannot happen: strict containment is acyclic
       done[best] = true; order.push(best); starts[best] = bestStart; remaining--;
       focus = partOf(best) === best ? -1 : partOf(best);
       for (const j of containers[best]) waiting[j]--;

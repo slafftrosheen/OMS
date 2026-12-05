@@ -33,7 +33,7 @@ export interface CadDxfResult {
   preview?: DxfPreview;
   cutLengths?: DxfCutLengths;
   /** Round 7 · rapid travel in model mm before and after reordering (set only when cutOrder was requested). */
-  cutOrder?: { beforeMm: number; afterMm: number; reordered: boolean };
+  cutOrder?: { beforeMm: number; afterMm: number; reordered: boolean; nestingIncomplete?: true };
 }
 interface CadDxfLayer { name: string; rgb?: string; entities: number }
 export type DxfEntity = (
@@ -292,7 +292,7 @@ export function buildCadDxf(editor: Editor, scope: DxfExportScope, settings: Cad
     const productionNames = new Map(pageLayers.map(layer => [names.get(layer.id)!, layer.name]));
     const ordered = optimiseCutOrder(output.entities, undefined, productionNames);
     output = { ...output, entities: ordered.entities };
-    cutOrder = { beforeMm: ordered.before, afterMm: ordered.after, reordered: ordered.reordered };
+    cutOrder = { beforeMm: ordered.before, afterMm: ordered.after, reordered: ordered.reordered, ...(ordered.nestingIncomplete ? { nestingIncomplete: true } : {}) };
   }
   const dxf = serializeCadDxf(output.entities, options);
   const closedContours = output.entities.filter(isClosedEntity).length;

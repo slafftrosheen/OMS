@@ -506,6 +506,7 @@ function DxfExport({ settings, preflightScope, focusSequence }: {
         </dd></>}
         <dt>{label('omitted')}</dt><dd>{report.data.omitted.length}</dd>
       </dl>
+      {report.data.cutOrder?.nestingIncomplete && !stale && <p className="drawing-help" role="status">{label('dxfNestingIncomplete')}</p>}
       {!!report.data.filteredByLayer && report.data.productionFilter && <details>
         <summary>{label('productionFilterDetails')}</summary>
         <dl className="drawing-cad-values">
