@@ -1,5 +1,5 @@
 import type { TLShape } from '@tldraw/tldraw';
-import { arcExtrema, arcPoint, type CadArcGeometry } from './cad-arc-geometry';
+import { arcExtrema, arcPoint, degreesToRadians, type CadArcGeometry } from './cad-arc-geometry';
 import { curveBounds, flattenContours, validContours } from './cad-curves';
 import { vectorPaint } from './cad-vector';
 import type { VectorPaint } from './cad-paint';
@@ -49,10 +49,15 @@ export function cadPaintHasFill(paint: VectorPaint): boolean {
   return paint.fillOpacity > 0 && (paint.fill !== 'none' || !!paint.gradient || !!paint.raster);
 }
 
-export function cadArcPath(arc: CadArcGeometry) {
+export function cadArcPath(arc: CadArcGeometry, pose?: { x: number; y: number; rotation: number }) {
   const { radius, radiusY = radius, startAngle, endAngle } = arc;
-  const start = arcPoint(arc, startAngle), end = arcPoint(arc, endAngle);
-  return `M${start.x},${start.y} A${radius},${radiusY} 0 ${endAngle - startAngle > 180 ? 1 : 0} 0 ${end.x},${end.y}`;
+  const rotation = pose?.rotation ?? 0, c = Math.cos(rotation), s = Math.sin(rotation);
+  const at = (angle: number) => {
+    const { x, y } = arcPoint(arc, angle);
+    return pose ? { x: pose.x + c * x - s * y, y: pose.y + s * x + c * y } : { x, y };
+  };
+  const start = at(startAngle), end = at(endAngle);
+  return `M${start.x},${start.y} A${radius},${radiusY} ${rotation / degreesToRadians} ${endAngle - startAngle > 180 ? 1 : 0} 0 ${end.x},${end.y}`;
 }
 
 /** The exact native conic path is used by the canvas and SVG export. */

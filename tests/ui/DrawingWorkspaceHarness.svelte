@@ -5,6 +5,7 @@
   import TldrawWrapper from '../../src/lib/components/canvas/TldrawWrapper.svelte';
   import type { CanvasDxfRelease } from '../../src/lib/order/canvas-dxf-release';
   import type { OrderSeed } from '../../src/lib/components/canvas/templates/DraftOrderTemplate';
+  import { createCadDimension } from '../../src/lib/components/canvas/cad-geometry';
   import { nodeAt } from '../../src/lib/components/canvas/cad-curves';
   import { captureCanvasDocument } from '../../src/lib/components/canvas/canvas-document';
   import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
@@ -231,6 +232,14 @@
         const matrix = editor.getShapePageTransform(target);
         return { target, group, cutters, rotation: matrix.rotation(), center: matrix.applyToPoint(local), parentCenter: editor.getShapeLocalTransform(target).applyToPoint(local),
           click: editor.pageToScreen(matrix.applyToPoint(closed ? { x: 2 * radius, y: radiusY } : { x: 0, y: -radiusY })) };
+      },
+      selectArcForTransform: (id: string) => {
+        editor.updateShape({ id, type: 'cad-arc', props: { endAngle: 130 } });
+        editor.setSelectedShapes([id]);
+        if (!createCadDimension(editor, DEFAULT_CAD_SETTINGS, 'angular')) throw new Error('Angular dimension was not created');
+        const dimension = editor.getOnlySelectedShape().id;
+        editor.setSelectedShapes([id]);
+        return dimension;
       },
       segmentTrimSample: () => {
         const { x, y } = editor.getViewportPageBounds().center;

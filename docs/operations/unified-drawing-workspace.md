@@ -41,7 +41,9 @@ Snapping starts enabled for new users. All object, construction, guide, page and
 
 For a single editable object, **Properties** exposes its position, size and angle in the document units. It shares the reference point and proportional resize setting with the property bar. Enter or Tab applies a value. Escape discards the edit.
 
-Side-arrow skew supports CAD paths, Bézier curves, straight native lines, circular arcs, eligible ellipses and plain unlabeled native polygons. Ellipses keep their analytic shape. Skewing an arc produces an open Bézier curve with a conversion tolerance of 0.005 mm. Converted arcs and polygons keep their object IDs and Undo restores the original shape type. If an arc supplies a radius, diameter or angular dimension, choose **Keep original** in the Skew panel to transform a copy. Convert text to outlines before skewing it.
+Side-arrow skew supports CAD paths, Bézier curves, straight native lines, arcs, eligible ellipses and plain unlabeled native polygons. Arcs preview and remain editable as native geometry. Ellipses keep editable axes. Linked angular dimensions update after skew. For linked radii or diameters, use **Keep original** in the Skew panel to transform a copy. Plain polygons convert to curves with their IDs preserved.
+
+**Object → Transformations → Scale / size** accepts different page-axis widths and heights for rotated CAD ellipses and arcs. The chosen reference point stays fixed, and each additional copy applies the scale again. Closed dashed outlines may require proportional scaling to keep their dash seam. Native arcs still export as ARC or open ELLIPSE entities.
 
 The property bar follows the active tool and selection:
 
@@ -293,7 +295,7 @@ The operation transforms CAD polyline vertices and Bézier control points exactl
 
 Solid fills, opacity and fill rules are preserved. Linear and radial gradient coordinates receive the same transform as the curves. Outline widths and dash lengths stay at their original physical size. Convert an outline to an object first when its complete silhouette needs skewing.
 
-Native text, ordinary shapes, analytic circles and arcs must first be converted to curves. Clipped artwork, bindings, frame children, bitmap fills and material textures are explicitly rejected. Limits are 100 curve objects, 20,000 nodes, 500 records including group descendants, existing coordinate limits and the drawing's existing payload/page capacity. This is a numeric skew workflow; interactive Pick-tool skew handles are not introduced by this batch.
+Convert native text and unsupported shapes to curves before skewing. Clipped artwork, bindings, frame children, bitmap fills and material textures are explicitly rejected. Limits are 100 curve objects, 20,000 nodes, 500 records including group descendants, existing coordinate limits and the drawing's existing payload/page capacity. The Pick tool also offers interactive side handles for skew.
 
 ### Validation and local acceptance
 
@@ -357,7 +359,7 @@ Compound holes, supported solid/gradient paint, group hierarchy and IDs are pres
 ### Current scope
 
 - Rotate/skew uses an explicit mode button. CorelDRAW's ordinary second-click toggle and draggable custom rotation pivot are still absent; normal text/group double-click behavior remains available.
-- Direct skew uses the existing exact curve engine. Convert native text, ordinary shapes and analytic circles/arcs to curves first. Bitmap/material fills, clipped artwork, bindings and protected objects retain the numeric skew restrictions.
+- Direct skew uses the existing exact curve engine. Convert native text and unsupported shapes to curves first. Bitmap/material fills, clipped artwork, bindings and protected objects retain the numeric skew restrictions.
 - Guideline snapping applies to CAD creation, node editing and dimension endpoints. Ordinary Pick dragging does not yet snap to metadata guidelines. Use the docker's exact alignment actions for that placement.
 - Guidelines are horizontal/vertical and page-specific. Angled guides and shared master-page guides are not included.
 - DOM tests exercise actual editor event/history behavior. Browser pixel layout, production database persistence and machine output require separate acceptance checks.
@@ -419,7 +421,7 @@ Focus the center and use arrow keys to move it by the current physical nudge ste
 
 The custom center is temporary state for the current page and selected IDs. It stays at its page coordinate during transformations, ordinary movement and Undo while that selection remains active; changing the selection or page resets it. It is not saved with the drawing or restored after reload. This fixed-page lifetime is an explicit OMS behavior, not a claim of complete CorelDRAW pivot parity.
 
-Rotate/skew still targets supported editable curves and groups. Convert native text, ordinary shapes and analytic circles/arcs to curves first. Bitmap/material fills, clipped artwork, bindings and protected objects retain the existing curve-engine restrictions. Guidelines remain horizontal/vertical and page-specific; angled and shared master-page guides are outside this pass.
+Rotate/skew still targets supported editable curves and groups. Convert native text and unsupported shapes to curves first. Bitmap/material fills, clipped artwork, bindings and protected objects retain the existing curve-engine restrictions. Guidelines remain horizontal/vertical and page-specific; angled and shared master-page guides are outside this pass.
 
 ### Validation
 

@@ -1,4 +1,5 @@
 import type { CadPoint } from './cad-settings';
+import type { VectorMatrix } from './cad-appearance';
 
 export interface CadArcGeometry {
   radius: number;
@@ -93,4 +94,17 @@ export function cadArcBounds(arc: CadArcGeometry, center: CadPoint, rotation: nu
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
   const x = Math.min(...xs), y = Math.min(...ys);
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+/** Exact image of a CAD arc under an affine map from its local coordinates. */
+export function affineCadArc(arc: CadArcGeometry, [a, b, c, d, x, y]: VectorMatrix) {
+  const { radius, radiusY = radius } = arc;
+  const sweep = arc.endAngle - arc.startAngle;
+  if (!(radius > 0 && radiusY > 0 && sweep > 0 && sweep < 360)) return null;
+  const transformed = cadArcFromBasis({ x: a * radius, y: b * radius }, { x: -c * radiusY, y: -d * radiusY },
+    arc.startAngle * degreesToRadians, sweep * degreesToRadians);
+  if (!transformed) return null;
+  const { rotation, radius: rx, radiusY: ry, startAngle, endAngle } = transformed;
+  if (!(endAngle > startAngle && endAngle - startAngle < 360)) return null;
+  return { origin: { x, y }, rotation, props: { radius: rx, ...(arc.radiusY === undefined && rx === ry ? {} : { radiusY: ry }), startAngle, endAngle } };
 }

@@ -650,3 +650,70 @@ for (const mode of ['idea', 'order']) {
     expect((await scene(page)).shapes.find(item => item.id === shape.id)).toEqual(shape);
   });
 }
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} skews native arcs and exports unequal-scale copies without breaking angular dimensions`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    const sample = await page.evaluate(() => {
+      const fixture = (window as any).__drawingFixture;
+      fixture.emptyArea();
+      const sample = fixture.conicTrimSample('arc');
+      return { ...sample, dimension: fixture.selectArcForTransform(sample.target) };
+    });
+    const readShape = async (id: string) => (await scene(page)).shapes.find(shape => shape.id === id);
+    const original = await readShape(sample.target), annotation = await readShape(sample.dimension);
+    const linkedAngle = page.locator('[data-dimension-state="linked"][data-angular-dimension] text');
+    await expect(linkedAngle).toHaveText(/^130(?:[.,]0+)?°$/);
+    const initialAngle = await linkedAngle.textContent();
+
+    await page.locator('[data-drawing-menu="object"] > summary').click();
+    const submenu = page.locator('[data-drawing-menu="object"] [data-drawing-submenu="transformations"]');
+    await submenu.locator(':scope > summary').click();
+    await submenu.locator('[data-command="transform"]').click();
+    const task = page.getByTestId('drawing-transform-mode');
+    await task.selectOption('skew');
+    await page.getByTestId('drawing-skew-angle').fill('32');
+    await page.getByTestId('drawing-skew-preview').click();
+    await expect(page.getByRole('img', { name: 'Review skew' }).locator('path[stroke="var(--brand)"]')).toHaveAttribute('d', /^M.+ A/);
+    expect(await readShape(sample.target)).toEqual(original);
+    await page.getByTestId('drawing-skew-apply').click();
+    const skewed = await readShape(sample.target);
+    expect(skewed.type).toBe('cad-arc');
+    expect(skewed.parentId).toBe(sample.group);
+    expect(skewed.props.radiusY).toBeLessThan(skewed.props.radius);
+    await expect(linkedAngle).not.toHaveText(initialAngle!);
+    expect(await readShape(sample.dimension)).toEqual(annotation);
+    await page.getByTestId('drawing-undo').click();
+    expect(await readShape(sample.target)).toEqual(original);
+    await expect(linkedAngle).toHaveText(initialAngle!);
+
+    await task.selectOption('scale');
+    const transform = page.getByTestId('drawing-transform');
+    await transform.getByRole('checkbox', { name: 'Keep proportions' }).uncheck();
+    await transform.getByRole('spinbutton', { name: 'Width (%)', exact: true }).fill('160');
+    await transform.getByRole('spinbutton', { name: 'Height (%)', exact: true }).fill('70');
+    await transform.getByRole('spinbutton', { name: 'Additional copies' }).fill('1');
+    await transform.getByRole('button', { name: 'Review transformation', exact: true }).click();
+    await transform.getByRole('button', { name: 'Apply transformation', exact: true }).click();
+    await expect(transform.getByRole('status')).toHaveText('Transformation applied.');
+    const copy = (await scene(page)).shapes.find(shape => shape.type === 'cad-arc' && shape.id !== sample.target);
+    expect(copy.parentId).toBe(sample.group);
+    expect(copy.props.radiusY).toBeLessThan(copy.props.radius);
+    expect(await readShape(sample.target)).toEqual(original);
+    expect(await readShape(sample.dimension)).toEqual(annotation);
+
+    await page.getByTestId('drawing-cad-toggle').click();
+    await page.getByTestId('drawing-cad-task').selectOption('files');
+    await page.getByTestId('drawing-cad-review').click();
+    const ready = page.waitForEvent('download');
+    await page.getByTestId('drawing-cad-download').click();
+    const dxf = await readFile((await (await ready).path())!, 'utf8');
+    const entities = new DxfParser().parseSync(dxf)!.entities;
+    expect(entities.map(entity => entity.type).sort()).toEqual(['ARC', 'ELLIPSE']);
+    expect(entities.every(entity => entity.layer === 'OMS_OPEN')).toBe(true);
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    expect(await readShape(copy.id)).toEqual(copy);
+  });
+}

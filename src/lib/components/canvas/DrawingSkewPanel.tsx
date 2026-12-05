@@ -84,7 +84,7 @@ function SkewPreview({ plan, label }: { plan: SkewPlan; label: string }) {
   return <svg role="img" aria-label={label} viewBox={[minX - pad, minY - pad, width + 2 * pad, height + 2 * pad].join(' ')} style={{ width: '100%', height: 180 }}>
     <g fill="none" strokeWidth={1.5}>
       {plan.items.map(item => <path key={item.id + '-source'} d={curvePathData(item.source)} stroke="currentColor" strokeDasharray="4 3" opacity={.55} vectorEffect="non-scaling-stroke" />)}
-      {plan.items.map(item => <path key={item.id} d={curvePathData(item.result)} stroke="var(--brand)" vectorEffect="non-scaling-stroke" />)}
+      {plan.items.map(item => <path key={item.id} d={item.arcPath ?? curvePathData(item.result)} stroke="var(--brand)" vectorEffect="non-scaling-stroke" />)}
       <path d={`M${plan.anchor.x - arm},${plan.anchor.y}h${2 * arm}M${plan.anchor.x},${plan.anchor.y - arm}v${2 * arm}`}
         stroke="currentColor" vectorEffect="non-scaling-stroke" />
     </g>

@@ -4,6 +4,12 @@ import { arrangementRoots } from './drawing-arrange';
 import { assertCadEditable, cadRevision, CadOperationError } from './cad-plans';
 import { drawingTransaction } from './drawing-commands';
 import { validCadPoint, type CadPoint } from './cad-settings';
+import { affineCadArc, type CadArcGeometry } from './cad-arc-geometry';
+import { decomposeSkewEllipse } from './drawing-skew-ellipse';
+import { hasLinkedRadialDimension } from './cad-dimension-links';
+import { transformAppearance, type VectorMatrix } from './cad-appearance';
+import { validVectorPaint } from './cad-paint';
+import { paintMetadata } from './cad-vector';
 
 export const TRANSFORM_ANCHORS = ['top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right'] as const;
 export type TransformAnchor = typeof TRANSFORM_ANCHORS[number];
@@ -57,15 +63,60 @@ function pointAt(point: CadPoint, options: TransformOptions, bounds: Box, step: 
 function boxAt(box: Box, options: TransformOptions, bounds: Box, step: number): Box {
   return Box.FromPoints(corners(box).map(p=>pointAt(p,options,bounds,step)));
 }
-function canScale(editor: Editor, shapes: TLShape[], options: TransformOptions) {
+function needsAffineScale(shape: TLShape, rotation: number): boolean {
+  return shape.type === 'cad-arc' || shape.type === 'cad-ellipse' && Math.abs(Math.sin(2 * rotation)) > 1e-8;
+}
+
+function scaleConic(editor: Editor, shape: TLShape, scale: CadPoint, anchor: CadPoint) {
+  const page = editor.getShapePageTransform(shape), rotation = page.rotation();
+  const c = Math.cos(rotation), s = Math.sin(rotation), world = page.point();
+  const matrix: VectorMatrix = [scale.x * c, scale.y * s, -scale.x * s, scale.y * c,
+    anchor.x + (world.x - anchor.x) * scale.x, anchor.y + (world.y - anchor.y) * scale.y];
+  let props: Record<string, unknown>, meta = shape.meta;
+  let placement: { origin: CadPoint; rotation: number };
+  if (shape.type === 'cad-arc') {
+    const arc = affineCadArc(shape.props as CadArcGeometry, matrix);
+    if (!arc || !validCadPoint({ x: arc.props.radius, y: arc.props.radiusY ?? arc.props.radius }))
+      throw new CadOperationError('bounds');
+    placement = arc;
+    props = arc.props;
+  } else {
+    const { w, h } = shape.props as { w: number; h: number };
+    const ellipse = decomposeSkewEllipse(w, h, matrix), paint = meta.omsVectorPaint;
+    placement = ellipse;
+    props = { w: ellipse.w, h: ellipse.h };
+    if (paint !== undefined) {
+      // Reorienting the principal axes can move a closed dash pattern's seam.
+      if (!validVectorPaint(paint) || paint.dash.length) throw new CadOperationError('proportions');
+      const scaled = transformAppearance(paint, ellipse.paintMatrix);
+      if (!validVectorPaint(scaled)) throw new CadOperationError('bounds');
+      meta = { ...meta, omsVectorPaint: paintMetadata(scaled) };
+    }
+  }
+  const point = editor.getPointInParentSpace(shape, placement.origin);
+  if (!validCadPoint(placement.origin) || !validCadPoint(point)) throw new CadOperationError('bounds');
+  const angle = shape.rotation + placement.rotation - rotation;
+  return { id: shape.id, type: shape.type, x: point.x, y: point.y, rotation: Math.atan2(Math.sin(angle), Math.cos(angle)), props, meta };
+}
+
+function canScale(editor: Editor, shapes: TLShape[], options: TransformOptions, bounds: Box) {
   if (options.kind!=='scale') return;
   const uniform = Math.abs(options.x-options.y)<1e-10;
+  if (!uniform && !options.copies && hasLinkedRadialDimension(editor, shapes))
+    throw new CadOperationError('radialDimension');
+  const anchor = transformAnchorPoint(bounds, options.anchor);
   for (const shape of shapes) {
     const util = editor.getShapeUtil(shape);
     if (!util.canResize(shape)) throw new CadOperationError('unsupported');
-    // tldraw preserves oblique objects' proportions during page-axis resizing.
-    // Refuse that approximation; exact nonuniform scaling would require skew.
-    if (!uniform && (util.isAspectRatioLocked(shape) || Math.abs(Math.sin(2*editor.getShapePageTransform(shape).rotation()))>1e-8)) throw new CadOperationError('proportions');
+    if (uniform) continue;
+    const rotation = editor.getShapePageTransform(shape).rotation();
+    if (needsAffineScale(shape, rotation)) {
+      for (let step=1;step<=Math.max(1,options.copies);step++) {
+        scaleConic(editor, shape, {x:options.x**step,y:options.y**step}, anchor);
+      }
+    } else if (util.isAspectRatioLocked(shape) || Math.abs(Math.sin(2 * rotation)) > 1e-8) {
+      throw new CadOperationError('proportions');
+    }
   }
 }
 export function prepareTransformPlan(editor: Editor, options: TransformOptions): TransformPlan {
@@ -74,7 +125,6 @@ export function prepareTransformPlan(editor: Editor, options: TransformOptions):
       options.kind==='position' && typeof options.relative!=='boolean' ||
       options.kind==='scale' && (options.x<=0 || options.y<=0 || options.x>1000 || options.y>1000)) throw new CadOperationError('invalid');
   const {roots,shapes,leaves,bounds} = selection(editor);
-  canScale(editor,leaves,options);
   const generated = shapes.length*options.copies;
   if (generated>500 || generated+editor.getCurrentPageShapeIds().size>editor.options.maxShapesPerPage ||
       options.copies && editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length+JSON.stringify(shapes).length*options.copies>1_850_000) throw new CadOperationError('limit');
@@ -82,6 +132,7 @@ export function prepareTransformPlan(editor: Editor, options: TransformOptions):
   if (options.copies && Math.max(Math.abs(first.x-bounds.x),Math.abs(first.y-bounds.y),Math.abs(first.w-bounds.w),Math.abs(first.h-bounds.h))<1e-8) throw new CadOperationError('coincident');
   const results = Array.from({length:Math.max(1,options.copies)},(_,i)=>boxAt(bounds,options,bounds,i+1));
   if (results.some(b=>!validBox(b))) throw new CadOperationError('bounds');
+  canScale(editor,leaves,options,bounds);
   for (const shape of options.kind==='scale'?leaves:roots.map(id=>editor.getShape(id)!)) {
     const origin=editor.getShapePageTransform(shape).point();
     for (let step=1;step<=Math.max(1,options.copies);step++) {
@@ -116,6 +167,7 @@ export function applyTransformPlan(editor: Editor, plan: TransformPlan): boolean
         const leaves=[...editor.getShapeAndDescendantIds(targets)].map(id=>editor.getShape(id)!).filter(s=>s.type!=='group');
         const snapshots=leaves.map(shape=>({shape,transform:editor.getShapePageTransform(shape),localBounds:editor.getShapeGeometry(shape).bounds,
           expected:boxAt(getCadShapePageBounds(editor,shape)!,options,bounds,step)}));
+        const exact = new Map<TLShapeId, ReturnType<typeof scaleConic>>();
         if (options.kind==='position') {
           editor.updateShapes(targets.map(id=>{
             const shape=editor.getShape(id)!;
@@ -124,15 +176,34 @@ export function applyTransformPlan(editor: Editor, plan: TransformPlan): boolean
           }));
         } else {
           const scale={x:options.x**step,y:options.y**step}, anchor=transformAnchorPoint(bounds,options.anchor);
-          for (const snapshot of snapshots) editor.resizeShape(snapshot.shape.id,scale,{
-            initialShape:snapshot.shape,initialPageTransform:snapshot.transform,initialBounds:snapshot.localBounds,
-            scaleOrigin:anchor,scaleAxisRotation:0,mode:'scale_shape',isAspectRatioLocked:Math.abs(scale.x-scale.y)<1e-10
-          });
+          const uniform = Math.abs(options.x-options.y)<1e-10;
+          for (const snapshot of snapshots) {
+            if (!uniform && needsAffineScale(snapshot.shape, snapshot.transform.rotation())) {
+              const update = scaleConic(editor, snapshot.shape, scale, anchor);
+              exact.set(update.id, update);
+              editor.updateShapes([update]);
+            } else {
+              editor.resizeShape(snapshot.shape.id,scale,{
+                initialShape:snapshot.shape,initialPageTransform:snapshot.transform,initialBounds:snapshot.localBounds,
+                scaleOrigin:anchor,scaleAxisRotation:0,mode:'scale_shape',isAspectRatioLocked:Math.abs(scale.x-scale.y)<1e-10
+              });
+            }
+          }
         }
         for (const snapshot of snapshots) {
           const actual=editor.getShape(snapshot.shape.id), box=actual && getCadShapePageBounds(editor,actual);
-          if (!validBox(box) || !['x','y','w','h'].every(key=>close(box[key as 'x'],snapshot.expected[key as 'x'])) ||
-              Math.abs(Math.sin((editor.getShapePageTransform(actual!).rotation()-snapshot.transform.rotation())/2))>1e-8) throw new Error('Transform was adjusted');
+          if (!actual || !validBox(box) || !['x','y','w','h'].every(key=>close(box[key as 'x'],snapshot.expected[key as 'x'])))
+            throw new Error('Transform was adjusted');
+          const target = exact.get(actual.id);
+          if (target) {
+            const props = actual.props as Record<string, unknown>;
+            if (!close(actual.x, target.x) || !close(actual.y, target.y) ||
+                Math.abs(Math.sin((actual.rotation-target.rotation)/2))>1e-8 ||
+                !Object.entries(target.props).every(([key, value]) => props[key] === value) ||
+                JSON.stringify(actual.meta) !== JSON.stringify(target.meta)) throw new Error('Conic transform was adjusted');
+          } else if (Math.abs(Math.sin((editor.getShapePageTransform(actual).rotation()-snapshot.transform.rotation())/2))>1e-8) {
+            throw new Error('Transform was adjusted');
+          }
         }
       }
       if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length>1_900_000) throw new Error('Document limit');

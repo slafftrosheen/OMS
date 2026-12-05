@@ -14,8 +14,10 @@ import { paintMetadata } from './cad-vector';
 import { convertedCurvePaint, shapeCadLocalContours } from './cad-editing';
 import { retainCadSourceGroups } from './cad-source-groups';
 import { affineEllipseBounds, decomposeSkewEllipse } from './drawing-skew-ellipse';
-import { cadAppearanceGeometry } from './cad-shape-appearance';
-import type { CadDimensionLink } from './cad-dimension-links';
+import { affineCadArc, cadArcBounds } from './cad-arc-geometry';
+import type { CadArcShape } from './shapes/CadShapes';
+import { cadAppearanceGeometry, cadArcPath } from './cad-shape-appearance';
+import { hasLinkedRadialDimension } from './cad-dimension-links';
 
 export const MAX_SKEW_ANGLE = 80;
 const MAX_SKEW_STRETCH = 1 + Math.tan(MAX_SKEW_ANGLE * Math.PI / 180);
@@ -34,6 +36,7 @@ export interface SkewItem {
   bounds: SkewBounds;
   source: CadContour[];
   result: CadContour[];
+  arcPath?: string;
   props: Record<string, unknown>;
   meta: TLShape['meta'];
 }
@@ -231,14 +234,8 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
     throw new CadOperationError('invalid');
   if (Math.abs(options.angle) < 1e-9) throw new CadOperationError('unchanged');
   const { roots, shapes, leaves, bounds } = selection(editor);
-  if (!options.keepOriginal) {
-    const arcs = new Set(leaves.filter(({ shape }) => shape.type === 'cad-arc').map(({ shape }) => shape.id));
-    if (arcs.size && editor.getCurrentPageShapesSorted().some(shape => {
-      if (shape.type !== 'cad-dimension') return false;
-      const { link } = shape.props as { link?: CadDimensionLink };
-      return link && ['angular', 'radius', 'diameter'].includes(link.kind) && link.sourceIds.some(id => arcs.has(id as TLShapeId));
-    })) throw new CadOperationError('arcDimension');
-  }
+  if (!options.keepOriginal && hasLinkedRadialDimension(editor, leaves.map(leaf => leaf.shape)))
+    throw new CadOperationError('radialDimension');
   const anchor = transformAnchorPoint(bounds, options.anchor);
   const factor = Math.tan(options.angle * Math.PI / 180);
   const shear: VectorMatrix = options.axis === 'horizontal'
@@ -260,6 +257,7 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
       if (['x', 'y', 'inX', 'inY', 'outX', 'outY'].some(key => Math.abs(a[key as 'x'] - b[key as 'x']) > 1e-8)) changed = true;
     }
     const ellipse = ellipseSize(shape);
+    let arcPath: string | undefined;
     let pose: SkewItem['pose'], type = shape.type, resultBounds: SkewBounds;
     let paintMatrix = matrix;
     let props: Record<string, unknown>, meta = structuredClone(shape.meta);
@@ -273,7 +271,21 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
       props = { ...shape.props, w: conic.w, h: conic.h };
       paintMatrix = conic.paintMatrix;
       resultBounds = affineEllipseBounds(ellipse.w, ellipse.h, multiplyMatrix(shear, forward));
-    } else if (shape.type === 'geo' || shape.type === 'cad-arc') {
+    } else if (shape.type === 'cad-arc') {
+      const arc = affineCadArc((shape as CadArcShape).props, matrix);
+      if (!arc || !validCadPoint({ x: arc.props.radius, y: arc.props.radiusY ?? arc.props.radius }))
+        throw new CadOperationError('bounds');
+      const c = Math.cos(shape.rotation), s = Math.sin(shape.rotation);
+      pose = { x: shape.x + c * arc.origin.x - s * arc.origin.y, y: shape.y + s * arc.origin.x + c * arc.origin.y,
+        rotation: shape.rotation + arc.rotation };
+      if (!validCadPoint(pose)) throw new CadOperationError('bounds');
+      props = { ...shape.props, ...arc.props };
+      const pagePose = { ...transform.applyToPoint(arc.origin), rotation: transform.rotation() + arc.rotation };
+      resultBounds = cadArcBounds(arc.props, pagePose, pagePose.rotation);
+      if (!validCadPoint(resultBounds) || !validCadPoint({ x: resultBounds.x + resultBounds.w, y: resultBounds.y + resultBounds.h }))
+        throw new CadOperationError('bounds');
+      arcPath = cadArcPath(arc.props, pagePose);
+    } else if (shape.type === 'geo') {
       type = 'cad-bezier';
       props = { color: (shape.props as { color?: string }).color, fillRule: 'evenodd', contours: next };
       meta = { ...meta, omsVectorPaint: paintMetadata(convertedCurvePaint(editor, shape)) };
@@ -297,7 +309,7 @@ export function prepareSkewPlan(editor: Editor, options: SkewOptions): SkewPlan 
     // its curve. Solid paint, physical stroke width and dashes are retained.
     const nextPaint = validVectorPaint(paint) && paint.gradient ? transformAppearance(paint, paintMatrix) : undefined;
     if (nextPaint && !validVectorPaint(nextPaint)) throw new CadOperationError('bounds');
-    return { id: shape.id, type, pose, bounds: resultBounds, source: pageContours, result, props,
+    return { id: shape.id, type, pose, bounds: resultBounds, source: pageContours, result, arcPath, props,
       meta: nextPaint ? { ...meta, omsVectorPaint: paintMetadata(nextPaint) } : meta };
   });
   if (!changed) throw new CadOperationError('unchanged');
@@ -311,7 +323,7 @@ function sameValues(actual: object, expected: object) {
     Object.entries(expected).every(([key, value]) => JSON.stringify((actual as Record<string, unknown>)[key]) === JSON.stringify(value));
 }
 
-/** Keep source identity and stacking when a polygon or arc becomes a curve. Copy mode
+/** Keep source identity and stacking when a polygon becomes a curve. Copy mode
  * makes one complete hierarchy above its originals. */
 export function applySkewPlan(editor: Editor, plan: SkewPlan): boolean {
   const finishes: Array<(committed: boolean) => void> = [];

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { applySkewPlan, prepareSkewPlan, readSkewSelection, skewPoint, type SkewOptions } from '../../src/lib/components/canvas/drawing-skew';
 import { TRANSFORM_ANCHORS, transformAnchorPoint } from '../../src/lib/components/canvas/drawing-transform';
 import { contourSegments, cubicAt, mapContours, nodeAt, type CadContour } from '../../src/lib/components/canvas/cad-curves';
+import { arcPoint } from '../../src/lib/components/canvas/cad-arc-geometry';
+import { angularDimensionPoints } from '../../src/lib/components/canvas/cad-dimension-links';
 import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
 
 const near = (a: number, b: number, epsilon = 1e-7) => assert.ok(Math.abs(a - b) < epsilon, `${a} ≠ ${b}`);
@@ -308,35 +310,30 @@ describe('Skew transactions and protected selections', () => {
       { meta: { omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, dash: [10, 8] } } });
     assert.equal(readSkewSelection(canvas([dashed]).editor).error, 'curves');
   });
-  it('skews rotated arcs into open curves within the physical tolerance, preserving endpoints, paint and Undo', () => {
+  it('keeps skewed arcs exact in a rotated group, with an analytic preview and one undo', () => {
     const radius = 1300, startAngle = -37, endAngle = 246;
-    const paint = { ...VECTOR_DEFAULT_PAINT, fill: '#eeaa22', stroke: '#ff4533', strokeWidth: 2.2, dash: [7, 3], dashOffset: 1 };
+    const paint = { ...VECTOR_DEFAULT_PAINT, stroke: '#ff4533', strokeWidth: 2.2, dash: [7, 3], dashOffset: 1 };
     for (const axis of ['horizontal', 'vertical'] as const) {
-      const arc = base('arc', 'cad-arc', { radius, startAngle, endAngle, color: 'black' }, {
-        x: 95, y: 50, rotation: .34, index: 'a3', opacity: .6, meta: { omsVectorPaint: paint, label: 'Cut 2' },
+      const arc = base('arc', 'cad-arc', { radius, ...(axis === 'vertical' ? { radiusY: 680 } : {}), startAngle, endAngle, color: 'black' }, {
+        x: 95, y: 50, rotation: .34, index: 'a3', opacity: .6, meta: { omsVectorPaint: paint, label: 'Cut 2' }, parentId: 'shape:g',
       });
-      const c = canvas([arc]); c.page.meta.omsCad.scale = 10000;
+      const parent = group('g', { x: 45, y: 32, rotation: .41 });
+      const c = canvas([parent, arc], [arc.id]); c.page.meta.omsCad.scale = 10000;
       const plan = prepareSkewPlan(c.editor, options({ axis, angle: 80, anchor: 'top-left' }));
-      const pose = c.editor.getShapePageTransform(arc);
-      const ref = (degrees: number) => pose.applyToPoint({ x: radius * Math.cos(degrees * Math.PI / 180), y: -radius * Math.sin(degrees * Math.PI / 180) });
-      const expected = (degrees: number) => skewPoint(ref(degrees), plan.anchor, axis, 80);
-      const contour = plan.items[0].result[0];
-      assert.equal(contour.closed, false);
-      samePoint(contour.nodes[0], expected(startAngle));
-      samePoint(contour.nodes.at(-1)!, expected(endAngle));
-      const center = pose.point();
-      for (const segment of contourSegments(contour)) for (let i = 0; i <= 20; i++) {
-        const point = cubicAt(segment, i / 20);
-        const original = skewPoint(point, plan.anchor, axis, -80);
-        const angle = (pose.rotation() - Math.atan2(original.y - center.y, original.x - center.x)) * 180 / Math.PI;
-        const target = expected(angle);
-        assert.ok(Math.hypot(point.x - target.x, point.y - target.y) * 10000 * 25.4 / 96 <= .005);
-      }
+      const origin = c.editor.getShapePageTransform(arc);
+      assert.match(plan.items[0].arcPath!, /^M.+ A/);
       assert.equal(applySkewPlan(c.editor, plan), true);
-      const next = c.get('arc');
-      assert.equal(next.type, 'cad-bezier'); assert.equal(next.id, arc.id); assert.equal(next.index, arc.index);
-      assert.equal(next.opacity, arc.opacity); assert.equal(next.meta.label, 'Cut 2');
-      assert.deepEqual(next.meta.omsVectorPaint, { ...paint, fill: 'none' });
+      const next = c.get('arc'), result = c.editor.getShapePageTransform(next);
+      assert.equal(next.type, 'cad-arc'); assert.equal(next.id, arc.id); assert.equal(next.index, arc.index);
+      assert.equal(next.parentId, arc.parentId);
+      assert.equal(next.opacity, arc.opacity);
+      assert.deepEqual(next.meta, arc.meta);
+      for (const f of [0, .14, .3, .5, .82, 1]) {
+        const point = origin.applyToPoint(arcPoint(arc.props, startAngle + (endAngle - startAngle) * f));
+        const actual = result.applyToPoint(arcPoint(next.props, next.props.startAngle + (next.props.endAngle - next.props.startAngle) * f));
+        samePoint(actual, skewPoint(point, plan.anchor, axis, 80));
+      }
+      assert.deepEqual(c.get('g'), parent);
       assert.deepEqual(c.editor.getSelectedShapeIds(), [arc.id]);
       c.editor.undo(); assert.deepEqual(c.get('arc'), arc);
     }
@@ -351,21 +348,27 @@ describe('Skew transactions and protected selections', () => {
     for (const shape of [arc(0, 0), arc(0, 360), arc(80, 50), arc(5, 80, 0)])
       assert.equal(readSkewSelection(canvas([shape]).editor).error, 'curves');
   });
-  it('protects circular dimensions during in-place skew and allows a separate curved copy', () => {
+  it('keeps angular dimensions linked and uses copy mode for circle-only dimensions', () => {
     const arc = base('arc', 'cad-arc', { radius: 30, startAngle: 10, endAngle: 225, color: 'black' });
     for (const kind of ['radius', 'diameter', 'angular', 'horizontal']) {
       const dimension = base('dim', 'cad-dimension', { link: { kind, sourceIds: [arc.id] } }, { index: 'a2' });
       const c = canvas([arc, dimension], [arc.id]);
-      if (kind === 'horizontal') {
+      if (kind === 'horizontal' || kind === 'angular') {
+        const before = angularDimensionPoints(c.editor, [arc])!;
         assert.equal(applySkewPlan(c.editor, prepareSkewPlan(c.editor, options())), true);
         assert.deepEqual(c.get('dim'), dimension);
+        assert.notEqual(angularDimensionPoints(c.editor, [c.get('arc')])!.angleSweep, before.angleSweep);
       } else {
-        assert.throws(() => prepareSkewPlan(c.editor, options()), /arcDimension/);
+        assert.throws(() => prepareSkewPlan(c.editor, options()), /radialDimension/);
         assert.equal(applySkewPlan(c.editor, prepareSkewPlan(c.editor, options({ keepOriginal: true }))), true);
         assert.deepEqual(c.get('arc'), arc); assert.deepEqual(c.get('dim'), dimension);
-        assert.equal(c.all().filter(shape => shape.type === 'cad-bezier').length, 1);
+        const copy = c.all().find(shape => shape.type === 'cad-arc' && shape.id !== arc.id);
+        assert.ok(copy?.props.radiusY < copy?.props.radius);
       }
     }
+    const circle = base('circle', 'cad-ellipse', { w: 70, h: 70, color: 'black' });
+    const radius = base('radius', 'cad-dimension', { link: { kind: 'radius', sourceIds: [circle.id] } }, { index: 'a2' });
+    assert.throws(() => prepareSkewPlan(canvas([circle, radius], [circle.id]).editor, options()), /radialDimension/);
   });
   it('rejects frames, bindings, masks and production forms', () => {
     for (const extra of [{ bound: true }, { masked: [{}] }]) assert.throws(() => prepareSkewPlan(canvas([path('a', extra)]).editor, options()), /unsupported/);

@@ -1,5 +1,7 @@
 import {describe,it} from 'vitest';
 import assert from 'node:assert/strict';
+import { arcPoint } from '../../src/lib/components/canvas/cad-arc-geometry';
+import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
 import {Box} from '@tldraw/tldraw';
 import {prepareTransformPlan,applyTransformPlan,transformAnchorPoint,type TransformOptions} from '../../src/lib/components/canvas/drawing-transform';
 
@@ -105,6 +107,60 @@ describe('Whole-selection transformations',()=>{
   it('uses exact analytic ellipse bounds for a rotated selection',()=>{
     const c=canvas([shape('a',0,0,100,20,{type:'cad-ellipse',rotation:Math.PI/4})]),p=prepareTransformPlan(c.editor,scale());
     near(p.source.w,Math.sqrt(5200));near(p.results[0].w,Math.sqrt(5200)*2);assert.equal(applyTransformPlan(c.editor,p),true);
+  });
+  it('scales a nested arc along the page axes and creates cumulative native copies', () => {
+    const group = shape('g', 70, 30, 0, 0, { type: 'group', rotation: .38 });
+    const arc = shape('a', 5, 14, 0, 0, { type: 'cad-arc', rotation: .55, parentId: 'g',
+      props: { radius: 65, radiusY: 30, startAngle: 300, endAngle: 490, color: 'blue' } });
+    const c = canvas([group, arc], ['a']);
+    const source = c.editor.getShapePageTransform(arc);
+    const plan = prepareTransformPlan(c.editor, scale({ x: 1.5, y: .6, anchor: 'bottom-left', copies: 2 }));
+    const anchor = transformAnchorPoint(plan.source, 'bottom-left');
+    assert.equal(applyTransformPlan(c.editor, plan), true);
+    assert.deepEqual(c.get('a'), arc);
+    assert.deepEqual(c.get('g'), group);
+    const copies = c.all().filter(s => s.id !== arc.id && s.type === 'cad-arc');
+    assert.equal(copies.length, 2);
+    assert.equal(c.stats().resizeCalls, 0);
+    for (const [i, copy] of copies.entries()) {
+      assert.equal(copy.parentId, group.id);
+      const pose = c.editor.getShapePageTransform(copy);
+      for (const f of [0,.16,.34,.8,1]) {
+        const p = source.applyToPoint(arcPoint(arc.props, 300 + 190 * f));
+        const q = pose.applyToPoint(arcPoint(copy.props, copy.props.startAngle + (copy.props.endAngle - copy.props.startAngle) * f));
+        near(q.x, anchor.x + (p.x - anchor.x) * 1.5**(i+1));
+        near(q.y, anchor.y + (p.y - anchor.y) * .6**(i+1));
+      }
+    }
+  });
+  it('keeps a rotated ellipse and rebases its gradient when changing width and height independently', () => {
+    const gradient = { type: 'linear', matrix: [1,0,0,1,1,2], start: [0,0], end: [70,20], r0: 0, r1: 0,
+      stops: [{ offset: 0, color: '#000000' }, { offset: 1, color: '#ffffff' }] };
+    const ellipse = shape('a', 30, 50, 70, 20, { type: 'cad-ellipse', rotation: .76,
+      meta: { omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, gradient } } });
+    const c = canvas([ellipse]), before = c.editor.getShapePageTransform(ellipse);
+    const plan = prepareTransformPlan(c.editor, scale({ x: .75, y: 2 }));
+    const anchor = transformAnchorPoint(plan.source,'center');
+    assert.equal(applyTransformPlan(c.editor,plan),true);
+    const result = c.get('a'), pose = c.editor.getShapePageTransform(result);
+    assert.equal(result.type,'cad-ellipse');
+    near(result.props.w * result.props.h, 70 * 20 * .75 * 2);
+    near(plan.results[0].h, plan.source.h * 2);
+    const p = before.applyToPoint({ x: 1, y: 2 });
+    const m = result.meta.omsVectorPaint.gradient.matrix;
+    const q = pose.applyToPoint({ x: m[4], y: m[5] });
+    near(q.x, anchor.x + (p.x - anchor.x) * .75);
+    near(q.y, anchor.y + (p.y - anchor.y) * 2);
+  });
+  it('protects radius and diameter references when stretching their source', () => {
+    const arc = shape('a', 10, 10, 0, 0, { type: 'cad-arc', props: { radius: 30, startAngle: 10, endAngle: 150 } });
+    const dimension = shape('d', 0, 0, 0, 0, { type: 'cad-dimension', props: { link: { kind: 'diameter', sourceIds: ['a'] } } });
+    const c = canvas([arc, dimension], ['a']);
+    assert.throws(() => prepareTransformPlan(c.editor, scale({ y: 3 })), /radialDimension/);
+    const copy = prepareTransformPlan(c.editor, scale({ y: 3, copies: 1 }));
+    assert.equal(applyTransformPlan(c.editor, copy), true);
+    assert.deepEqual(c.get('a'), arc);
+    assert.deepEqual(c.get('d'), dimension);
   });
   it('rejects stale selection and document edits',()=>{
     const c=canvas([shape('a'),shape('b')],['a']),p=prepareTransformPlan(c.editor,move());c.select(['b']);assert.equal(applyTransformPlan(c.editor,p),false);

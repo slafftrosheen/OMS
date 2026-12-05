@@ -286,13 +286,16 @@ for (const mode of ['idea', 'order']) {
     const before = await artwork(page);
     await page.getByTestId('drawing-skew-mode').click();
     const handle = await center(page.getByTestId('drawing-skew-handle-top'));
-    const opposite = await center(page.getByTestId('drawing-skew-handle-bottom'));
-    const delta = Math.abs(opposite.y - handle.y) * Math.tan(18 * Math.PI / 180);
+    const bounds = await page.getByTestId('drawing-pick-skew').locator('.drawing-pick-skew-bounds').boundingBox();
+    if (!bounds) throw new Error('The skew bounds are unavailable');
+    // The arrows sit outside the object. The skew angle uses the geometry span.
+    const delta = bounds.height * Math.tan(18 * Math.PI / 180);
     await page.mouse.move(handle.x, handle.y);
     await page.mouse.down();
     await page.mouse.move(handle.x + delta, handle.y, { steps: 8 });
     await expect(page.getByTestId('drawing-pick-skew-preview')).toBeVisible();
     expect(await artwork(page)).toEqual(before);
+    await expect.poll(async () => Number.parseFloat((await page.getByTestId('drawing-pick-skew-angle').textContent()) ?? '')).toBeCloseTo(18, 0);
     await page.keyboard.down('Shift');
     await expect(page.getByTestId('drawing-pick-skew-angle')).toContainText('15');
     await page.mouse.up();

@@ -30,6 +30,15 @@ type DimensionSource = TLShape & {
   props: { endX: number; endY: number; linearAxis?: CadDimensionAxis | null; link?: CadDimensionLink | null; radialKind?: CadRadialDimensionKind | null; angleSweep?: number | null; angleReflex?: boolean | null };
 };
 
+export function hasLinkedRadialDimension(editor: Editor, sources: TLShape[]): boolean {
+  const circular = new Set(sources.filter(circularDimensionPoints).map(shape => shape.id));
+  return circular.size > 0 && editor.getCurrentPageShapesSorted().some(shape => {
+    if (shape.type !== 'cad-dimension') return false;
+    const link = (shape as DimensionSource).props.link;
+    return !!link && !!radialDimensionKind(link.kind) && link.sourceIds.some(id => circular.has(id as TLShapeId));
+  });
+}
+
 export function dimensionSources(editor: Editor, ids: TLShapeId[]): TLShape[] {
   return [...editor.getShapeAndDescendantIds(ids)].flatMap(id => {
     const source = editor.getShape(id);
