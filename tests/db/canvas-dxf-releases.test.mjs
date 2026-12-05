@@ -8,7 +8,16 @@ const order = '22222222-2222-4222-8222-222222222222';
 const otherOrder = '33333333-3333-4333-8333-333333333333';
 const file = '44444444-4444-8444-8444-444444444444';
 const second = '55555555-5555-8555-8555-555555555555';
-const release = { reviewId: '66666666-6666-4666-8666-666666666666', revision: 'e'.repeat(64) };
+const release = {
+  reviewId: '66666666-6666-4666-8666-666666666666', revision: 'e'.repeat(64),
+  pageId: 'page:sheet', pageName: 'Sheet', scope: 'preflight', curves: 'spline', toleranceMm: null,
+  colorLayers: false, commonLines: false, omitted: 0,
+  preflight: {
+    scope: 'all', checked: 8, omitted: 0, issueCount: 3, thresholdMm: .1, crossingsIncomplete: false, truncated: false,
+    contourPairs: { crossings: 2, contacts: 1, incomplete: false },
+  },
+  cutOrder: { status: 'reordered', beforeMm: 420, afterMm: 250 },
+};
 const migration = new URL('../../supabase/migrations/20261122000003_canvas_dxf_releases.sql', import.meta.url);
 
 test('DXF registration is replayable, honors caller policies and rolls back a denied attachment link', async () => {
@@ -45,6 +54,9 @@ test('DXF registration is replayable, honors caller policies and rolls back a de
     assert.deepEqual(saved.metadata.canvas_dxf_release, release);
     assert.deepEqual(replay, saved);
     await assert.rejects(register(order, file, key(order, second), { ...release, revision: 'f'.repeat(64) }), { code: '23505' });
+    await assert.rejects(register(order, file, key(order, second), {
+      ...release, cutOrder: { ...release.cutOrder, afterMm: 260 },
+    }), { code: '23505' });
     await assert.rejects(register(otherOrder, second, key(otherOrder, second)), { code: '42501' });
     assert.deepEqual((await db.query('SELECT id FROM files')).rows, [{ id: file }]);
     assert.deepEqual((await db.query('SELECT file_id FROM order_files')).rows, [{ file_id: file }]);

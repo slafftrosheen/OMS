@@ -7,7 +7,12 @@ const en = {
   preview: 'DXF drawing preview', pocket: 'Production file pocket', general: 'General attachments', laser: 'Laser', cnc: 'CNC', bender: 'Bender', visuals: 'Visuals',
   empty: 'No files in this pocket.', unavailable: 'Files could not be loaded. Check access or retry.', retry: 'Retry', add: 'Add files', download: 'Download',
   placementFailed: 'The file remains in attachments, but its canvas card could not be placed. Check canvas limits and locked objects.',
-  reviewedDxf: 'Reviewed DXF', sourcePage: 'Source page', sourceRevision: 'Drawing revision', scope: 'Review scope', selected: 'Selection', all: 'Whole page', preflight: 'Production check', curveMode: 'Curve export', cuttingLayers: 'Cutting layers', byColor: 'By colour', standard: 'Standard', sharedCuts: 'Shared cuts', enabled: 'On', disabled: 'Off', omissions: 'Omitted objects', enabledProductionLayers: 'All enabled production layers', filteredByLayer: 'Objects excluded by layer', objectColors: 'Object colors'
+  reviewedDxf: 'Reviewed DXF', sourcePage: 'Source page', sourceRevision: 'Drawing revision', scope: 'Review scope', selected: 'Selection', all: 'Whole page', preflight: 'Production check', curveMode: 'Curve export', cuttingLayers: 'Cutting layers', byColor: 'By colour', standard: 'Standard', sharedCuts: 'Shared cuts', enabled: 'On', disabled: 'Off', omissions: 'Omitted objects', enabledProductionLayers: 'All enabled production layers', filteredByLayer: 'Objects excluded by layer', objectColors: 'Object colors',
+  checkScope: 'Drawing check scope', checkObjects: 'Objects checked', checkSkipped: 'Objects skipped during check', findings: 'Drawing findings', checkThreshold: 'Short segment threshold',
+  betweenContours: 'Check between contours', contourCrossings: 'Crossings between contours', contourContacts: 'Contacts between contours',
+  checkLimits: 'Check limits', selfCheckIncomplete: 'Partial self-crossing check', contourCheckIncomplete: 'Partial between-contour check',
+  findingsTruncated: 'Finding list capped', cutOrder: 'Cut order', pathsReordered: 'Paths reordered', drawingOrder: 'Original order kept',
+  nestingLimited: 'Original order kept · nesting check reached its limit', rapidTravel: 'Tool travel before and after',
 };
 const ru: typeof en = {
   fileSizeLimit: 'Выберите непустой файл размером до 25 МиБ.', unsupportedFile: 'Этот формат файла не поддерживается.',
@@ -18,7 +23,12 @@ const ru: typeof en = {
   preview: 'Предпросмотр чертежа DXF', pocket: 'Карман производственных файлов', general: 'Общие вложения', laser: 'Лазер', cnc: 'ЧПУ', bender: 'Бендер', visuals: 'Визуализации',
   empty: 'В этом кармане пока нет файлов.', unavailable: 'Не удалось загрузить файлы. Проверьте доступ или повторите попытку.', retry: 'Повторить', add: 'Добавить файлы', download: 'Скачать',
   placementFailed: 'Файл остался во вложениях, но его карточку не удалось разместить на холсте. Проверьте границы холста и блокировки объектов.',
-  reviewedDxf: 'Проверенный DXF', sourcePage: 'Исходная страница', sourceRevision: 'Версия чертежа', scope: 'Область проверки', selected: 'Выбранные объекты', all: 'Вся страница', preflight: 'Производственная проверка', curveMode: 'Экспорт кривых', cuttingLayers: 'Слои реза', byColor: 'По цвету', standard: 'Стандартные', sharedCuts: 'Общие резы', enabled: 'Вкл.', disabled: 'Выкл.', omissions: 'Пропущенные объекты', enabledProductionLayers: 'Все включённые производственные слои', filteredByLayer: 'Объекты вне слоёв экспорта', objectColors: 'Цвета объектов'
+  reviewedDxf: 'Проверенный DXF', sourcePage: 'Исходная страница', sourceRevision: 'Версия чертежа', scope: 'Область проверки', selected: 'Выбранные объекты', all: 'Вся страница', preflight: 'Производственная проверка', curveMode: 'Экспорт кривых', cuttingLayers: 'Слои реза', byColor: 'По цвету', standard: 'Стандартные', sharedCuts: 'Общие резы', enabled: 'Вкл.', disabled: 'Выкл.', omissions: 'Пропущенные объекты', enabledProductionLayers: 'Все включённые производственные слои', filteredByLayer: 'Объекты вне слоёв экспорта', objectColors: 'Цвета объектов',
+  checkScope: 'Область проверки чертежа', checkObjects: 'Проверено объектов', checkSkipped: 'Пропущено при проверке', findings: 'Замечания к чертежу', checkThreshold: 'Порог короткого сегмента',
+  betweenContours: 'Проверка между контурами', contourCrossings: 'Пересечений между контурами', contourContacts: 'Касаний между контурами',
+  checkLimits: 'Ограничения проверки', selfCheckIncomplete: 'Самопересечения проверены частично', contourCheckIncomplete: 'Контуры сопоставлены частично',
+  findingsTruncated: 'Список замечаний ограничен', cutOrder: 'Порядок резки', pathsReordered: 'Порядок изменён', drawingOrder: 'Сохранён исходный порядок',
+  nestingLimited: 'Сохранён исходный порядок · достигнут предел проверки вложенности', rapidTravel: 'Перемещение инструмента до и после',
 };
 const lv: typeof en = {
   fileSizeLimit: 'Izvēlieties failu, kas nav tukšs un nepārsniedz 25 MiB.', unsupportedFile: 'Šis faila formāts netiek atbalstīts.',
@@ -29,6 +39,11 @@ const lv: typeof en = {
   preview: 'DXF rasējuma priekšskatījums', pocket: 'Ražošanas failu kabata', general: 'Vispārīgi pielikumi', laser: 'Lāzers', cnc: 'CNC', bender: 'Liekšana', visuals: 'Vizualizācijas',
   empty: 'Šajā kabatā nav failu.', unavailable: 'Neizdevās ielādēt failus. Pārbaudiet piekļuvi vai mēģiniet vēlreiz.', retry: 'Mēģināt vēlreiz', add: 'Pievienot failus', download: 'Lejupielādēt',
   placementFailed: 'Fails paliek pielikumos, bet tā kartīti neizdevās novietot uz audekla. Pārbaudiet audekla robežas un objektu bloķēšanu.',
-  reviewedDxf: 'Pārbaudīts DXF', sourcePage: 'Avota lapa', sourceRevision: 'Rasējuma versija', scope: 'Pārbaudes tvērums', selected: 'Atlase', all: 'Visa lapa', preflight: 'Ražošanas pārbaude', curveMode: 'Līkņu eksports', cuttingLayers: 'Griešanas slāņi', byColor: 'Pēc krāsas', standard: 'Standarta', sharedCuts: 'Kopīgie griezumi', enabled: 'Ieslēgti', disabled: 'Izslēgti', omissions: 'Izlaistie objekti', enabledProductionLayers: 'Visi ieslēgtie ražošanas slāņi', filteredByLayer: 'Pēc slāņa izlaistie objekti', objectColors: 'Objektu krāsas'
+  reviewedDxf: 'Pārbaudīts DXF', sourcePage: 'Avota lapa', sourceRevision: 'Rasējuma versija', scope: 'Pārbaudes tvērums', selected: 'Atlase', all: 'Visa lapa', preflight: 'Ražošanas pārbaude', curveMode: 'Līkņu eksports', cuttingLayers: 'Griešanas slāņi', byColor: 'Pēc krāsas', standard: 'Standarta', sharedCuts: 'Kopīgie griezumi', enabled: 'Ieslēgti', disabled: 'Izslēgti', omissions: 'Izlaistie objekti', enabledProductionLayers: 'Visi ieslēgtie ražošanas slāņi', filteredByLayer: 'Pēc slāņa izlaistie objekti', objectColors: 'Objektu krāsas',
+  checkScope: 'Rasējuma pārbaudes apgabals', checkObjects: 'Pārbaudītie objekti', checkSkipped: 'Pārbaudē izlaistie objekti', findings: 'Rasējuma atradumi', checkThreshold: 'Īsa segmenta slieksnis',
+  betweenContours: 'Pārbaude starp kontūrām', contourCrossings: 'Krustojumi starp kontūrām', contourContacts: 'Pieskārieni starp kontūrām',
+  checkLimits: 'Pārbaudes ierobežojumi', selfCheckIncomplete: 'Paškrustošanās pārbaudīta daļēji', contourCheckIncomplete: 'Kontūru pāri pārbaudīti daļēji',
+  findingsTruncated: 'Atradumu saraksts ir ierobežots', cutOrder: 'Griešanas secība', pathsReordered: 'Secība mainīta', drawingOrder: 'Saglabāta sākotnējā secība',
+  nestingLimited: 'Saglabāta sākotnējā secība · sasniegts ietveres pārbaudes limits', rapidTravel: 'Instrumenta pārvietojums pirms un pēc',
 };
 export function filePreviewCopy(locale: unknown) { return locale === 'ru' ? ru : locale === 'lv' ? lv : en; }

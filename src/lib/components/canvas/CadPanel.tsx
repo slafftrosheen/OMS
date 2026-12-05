@@ -2,6 +2,7 @@ import { productionDxfNames, readProductionLayers } from './cad-production-layer
 import sha256 from 'crypto-js/sha256.js';
 import { createUuid } from '$lib/utils/id';
 import type { CanvasDxfRelease } from '$lib/order/canvas-dxf-release';
+import { canvasDxfCutOrderRows, canvasDxfPreflightRows } from '$lib/order/canvas-dxf-review-rows';
 import { DrawingPageSetup } from './DrawingPageSetup';
 import { CadDimensionControls } from './CadDimensionControls';
 import {ProductionSaveButton} from './ProductionSaveButton';
@@ -320,7 +321,7 @@ const dxfExportErrorLabels: Partial<Record<CadDxfError['code'], CadLabel>> = {
 function DxfExport({ settings, preflightScope, focusSequence }: {
   settings: CadSettings | null; preflightScope?: PreflightDxfScope; focusSequence?: number;
 }) {
-  const editor = useEditor(); const { label } = useCadText();
+  const editor = useEditor(); const { label, language } = useCadText();
   const preflightLabel = usePreflightText();
   const details = useRef<HTMLDetailsElement>(null);
   const [scope, setScope] = useState<DxfScopeChoice>('selected');
@@ -367,6 +368,7 @@ function DxfExport({ settings, preflightScope, focusSequence }: {
     : scope === 'all' ? !!editor.getCurrentPageShapeIds().size : !!preflightScope?.shapeIds.length, [editor, scope, preflightScope]);
   const captureStale = scope === 'preflight' && preflightScope?.revision !== revision;
   const stale = !!report && (report.revision !== revision || report.selectionKey !== selectionKey || report.source !== source || report.optionsKey !== optionsKey);
+  const reviewedCutOrder = stale ? undefined : report?.release.cutOrder;
   const reasonLabels: Record<string, CadLabel> = { unsupported: 'unsupported', text: 'annotation', annotation: 'annotation', form: 'form', invalid: 'invalid', curved: 'curved', clipped: 'clipped', empty: 'empty' };
   const cutLengths = !stale && !captureStale ? report?.data.cutLengths : undefined;
   const cutLengthLabel = (length: number | null) =>
@@ -397,6 +399,11 @@ function DxfExport({ settings, preflightScope, focusSequence }: {
         pageName: page.name.slice(0, 80).trim() || page.id.slice(0, 80),
         scope, curves, toleranceMm: curves === 'spline' ? null : toleranceMm,
         colorLayers, commonLines, omitted: data.omitted.length,
+        ...(scope === 'preflight' && preflightScope ? { preflight: preflightScope.preflight } : {}),
+        ...(data.cutOrder ? { cutOrder: {
+          status: data.cutOrder.nestingIncomplete ? 'incomplete' : data.cutOrder.reordered ? 'reordered' : 'kept',
+          beforeMm: data.cutOrder.beforeMm, afterMm: data.cutOrder.afterMm,
+        } } : {}),
         ...(production ? { productionLayers: {
           layerName: productionLayer?.name ?? null, filtered: data.filteredByLayer ?? 0,
           ...(production.preserveColors ? { preserveColors: true } : {}),
@@ -499,14 +506,24 @@ function DxfExport({ settings, preflightScope, focusSequence }: {
         </>}
         <dt>{label('dimensions')}</dt><dd>{format(report.data.widthMm, 4)} × {format(report.data.heightMm, 4)}</dd>
         {cutLengths && <><dt>{label('dxfCutLength')}</dt><dd>{cutLengthLabel(cutLengths.totalMm)}</dd></>}
-        {report.data.cutOrder && !stale && <><dt>{label('dxfRapid')}</dt><dd data-testid="drawing-cad-rapid">
-          {label('dxfRapidSaved').replace('{before}', format(report.data.cutOrder.beforeMm / 1000, 2) + ' m').replace('{after}', format(report.data.cutOrder.afterMm / 1000, 2) + ' m')}
-          {report.data.cutOrder.beforeMm > 0 && report.data.cutOrder.afterMm < report.data.cutOrder.beforeMm &&
-            <span className="drawing-cad-saving"> −{Math.round((1 - report.data.cutOrder.afterMm / report.data.cutOrder.beforeMm) * 100)}%</span>}
-        </dd></>}
+        {reviewedCutOrder && canvasDxfCutOrderRows(reviewedCutOrder, language).map(row => <React.Fragment key={row.label}>
+          <dt>{row.label}</dt><dd data-testid={row.kind === 'travel' ? 'drawing-cad-rapid' : undefined}>
+            {row.value}
+            {row.kind === 'travel' && reviewedCutOrder.beforeMm > 0 && reviewedCutOrder.afterMm < reviewedCutOrder.beforeMm &&
+              <span className="drawing-cad-saving"> −{Math.round((1 - reviewedCutOrder.afterMm / reviewedCutOrder.beforeMm) * 100)}%</span>}
+          </dd>
+        </React.Fragment>)}
         <dt>{label('omitted')}</dt><dd>{report.data.omitted.length}</dd>
       </dl>
       {report.data.cutOrder?.nestingIncomplete && !stale && <p className="drawing-help" role="status">{label('dxfNestingIncomplete')}</p>}
+      {report.release.preflight && !stale && <details>
+        <summary>{preflightLabel('title')}</summary>
+        <dl className="drawing-cad-values">
+          {canvasDxfPreflightRows(report.release.preflight, language).map(row => <React.Fragment key={row.label}>
+            <dt>{row.label}</dt><dd>{row.value}</dd>
+          </React.Fragment>)}
+        </dl>
+      </details>}
       {!!report.data.filteredByLayer && report.data.productionFilter && <details>
         <summary>{label('productionFilterDetails')}</summary>
         <dl className="drawing-cad-values">

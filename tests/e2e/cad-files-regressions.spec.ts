@@ -365,6 +365,12 @@ test('saves the reviewed DXF to CNC with provenance and reuses the review after 
   });
   await intake.getByRole('button', { name: 'Prepare preview', exact: true }).click();
   await intake.getByTestId('drawing-cad-apply-plan').click();
+  await page.getByTestId('drawing-cad-task').selectOption('preflight');
+  const check = page.getByTestId('drawing-preflight');
+  await check.getByRole('checkbox', { name: 'Check between contours', exact: true }).check();
+  await check.getByRole('button', { name: 'Check drawing', exact: true }).click();
+  await check.getByTestId('drawing-preflight-open-dxf').click();
+  await page.getByTestId('drawing-cad-cut-order').check();
   await page.getByTestId('drawing-cad-review').click();
   const download = page.waitForEvent('download');
   await page.getByTestId('drawing-cad-download').click();
@@ -379,7 +385,14 @@ test('saves the reviewed DXF to CNC with provenance and reuses the review after 
   await release.click();
   await expect.poll(() => uploads.length).toBe(2);
   expect(uploads[0].review).toEqual(uploads[1].review);
-  expect(uploads[1].review).toMatchObject({ scope: 'selected', curves: 'spline', toleranceMm: null, omitted: 0 });
+  expect(uploads[1].review).toMatchObject({
+    scope: 'preflight', curves: 'spline', toleranceMm: null, omitted: 0,
+    preflight: {
+      scope: 'selected', checked: expect.any(Number), thresholdMm: .1,
+      contourPairs: { crossings: expect.any(Number), contacts: expect.any(Number), incomplete: false },
+    },
+    cutOrder: { status: expect.stringMatching(/^(kept|reordered)$/), beforeMm: expect.any(Number), afterMm: expect.any(Number) },
+  });
   expect(uploads[1].review.revision).toMatch(/^[0-9a-f]{64}$/);
   expect(uploads[1].body.includes(exported)).toBe(true);
 
@@ -391,6 +404,9 @@ test('saves the reviewed DXF to CNC with provenance and reuses the review after 
   await expect(provenance).toBeInViewport();
   await provenance.click();
   await expect(pocket.getByText(uploads[1].review.revision.slice(0, 12), { exact: true })).toBeVisible();
+  await expect(pocket.locator('dt', { hasText: 'Drawing check scope' }).locator('+ dd')).toHaveText('Selection');
+  await expect(pocket.locator('dt', { hasText: 'Drawing findings' }).locator('+ dd')).toHaveText(String(uploads[1].review.preflight.issueCount));
+  await expect(pocket.locator('dt', { hasText: 'Tool travel before and after' }).locator('+ dd')).toContainText(' → ');
 });
 
 for (const mode of ['idea', 'order']) {
@@ -572,6 +588,9 @@ for (const mode of ['idea', 'order']) {
   await cad.getByTestId('drawing-cad-cut-order').check();
   await cad.getByTestId('drawing-cad-review').click();
   await expect(cad.getByTestId('drawing-cad-rapid')).toBeVisible();
+  await cad.locator('summary').getByText('Production check', { exact: true }).click();
+  await expect(cad.locator('dt', { hasText: 'Crossings between contours' }).locator('+ dd')).toHaveText('2');
+  await expect(cad.locator('dt', { hasText: 'Contacts between contours' }).locator('+ dd')).toHaveText('1');
   const ready = page.waitForEvent('download');
   await cad.getByTestId('drawing-cad-download').click();
   const entities = new DxfParser().parseSync(readFileSync((await (await ready).path())!, 'utf8'))!.entities;

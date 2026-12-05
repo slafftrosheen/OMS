@@ -379,7 +379,12 @@ describe('between-contour production check', () => {
     assert.ok(Math.abs(marker.from.y - 50) < 1e-8);
     assert.ok([25, 75].some(x => Math.abs(marker.from.x - x) < 1e-8));
     assert.deepEqual(marker.from, marker.to);
-    assert.deepEqual(capturePreflightDxfScope(f.editor, report)?.shapeIds, ['shape:round', 'shape:through', 'shape:tangent']);
+    const captured = capturePreflightDxfScope(f.editor, report);
+    assert.deepEqual(captured?.shapeIds, ['shape:round', 'shape:through', 'shape:tangent']);
+    assert.deepEqual(captured?.preflight, {
+      scope: 'all', checked: 3, omitted: 0, issueCount: 5, thresholdMm: .1, crossingsIncomplete: false, truncated: false,
+      contourPairs: { crossings: 2, contacts: 1, incomplete: false },
+    });
     assert.equal(JSON.stringify([...f.shapes.values()]), before);
   });
 
@@ -420,9 +425,13 @@ describe('between-contour production check', () => {
 
   it('discloses a crowded contact scan without discarding other findings', () => {
     const paths = Array.from({ length: 750 }, (_, i) => path('line-' + i, [{ x: 0, y: 5 }, { x: 100, y: 5 }], false));
-    const report = scan(fixture(paths));
+    const f = fixture(paths);
+    const report = scan(f);
     assert.equal(report.contourContactsIncomplete, true);
     assert.equal(report.open, paths.length);
     assert.equal(report.truncated, true);
+    const captured = capturePreflightDxfScope(f.editor, report)?.preflight;
+    assert.ok(captured && captured.issueCount > report.issues.length);
+    assert.equal(captured.contourPairs?.incomplete, true);
   });
 });

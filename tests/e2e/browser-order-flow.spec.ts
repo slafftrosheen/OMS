@@ -44,6 +44,39 @@ test('local HTTP actions, private multipart uploads, and manager deletion', asyn
   expect(errors).toEqual([]);
 });
 
+test('order attachments show the production check and tool travel saved with a reviewed DXF', async ({ page }) => {
+  const file = { mimeType: 'application/dxf', size: 575, uploadedAt: '2026-11-05T10:00:00Z' };
+  await page.route('**/api/auth', route => route.fulfill({
+    json: { user: { id: 'manager', username: 'boss', displayName: 'Boss', role: 'Boss', stations: [] } },
+  }));
+  await page.route('**/api/files?*', route => route.fulfill({
+    headers: { 'X-Total-Count': '2' },
+    json: [
+      { ...file, id: 'reviewed', originalName: 'Reviewed panel.dxf', canvasDxfRelease: {
+        reviewId: '66666666-6666-4666-8666-666666666666', revision: 'e'.repeat(64),
+        pageId: 'page:sheet', pageName: 'Panel', scope: 'preflight', curves: 'spline', toleranceMm: null,
+        colorLayers: false, commonLines: false, omitted: 0,
+        preflight: {
+          scope: 'all', checked: 8, omitted: 0, issueCount: 620, thresholdMm: .1, crossingsIncomplete: false, truncated: true,
+          contourPairs: { crossings: 2, contacts: 1, incomplete: true },
+        },
+        cutOrder: { status: 'incomplete', beforeMm: 875, afterMm: 875 },
+      } },
+      { ...file, id: 'manual', originalName: 'Manual panel.dxf' },
+    ],
+  }));
+  await page.goto('/order-flow.html');
+  const receipt = page.locator('summary').filter({ hasText: 'Reviewed DXF' });
+  await expect(receipt).toHaveCount(1);
+  await receipt.click();
+  const details = receipt.locator('..');
+  await expect(details.locator('dt', { hasText: 'Drawing findings' }).locator('+ dd')).toHaveText('620');
+  await expect(details.locator('dt', { hasText: 'Check limits' }).locator('+ dd')).toHaveText('Partial between-contour check · Finding list capped');
+  await expect(details.locator('dt', { hasText: 'Cut order' }).locator('+ dd')).toHaveText('Original order kept · nesting check reached its limit');
+  await expect(details.locator('dt', { hasText: 'Tool travel before and after' }).locator('+ dd')).toHaveText('875 mm → 875 mm');
+  await expect(page.getByRole('link', { name: /Download · Manual panel.dxf/ })).toHaveAttribute('href', '/api/files/manual/download');
+});
+
 for(const role of ['Operator','StationHead']) test(`${role} has no delete control`,async({page})=>{
   await page.route('**/api/auth',route=>route.fulfill({json:{user:{id:'operator',username:'operator',displayName:'Operator',role,stations:[]}}}));
   await page.route('**/api/files?*',route=>route.fulfill({json:[],headers:{'X-Total-Count':'0'}}));

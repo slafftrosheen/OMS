@@ -11,6 +11,7 @@ import {base} from '$app/paths';
 import {fetchAllOrderFiles, watchOrderFilesChanged} from '$lib/order/order-files-client';
 import {filePocket, frameFilePocket, PRODUCTION_FILE_POCKETS, type ProductionFilePocket, type CanvasOrderAttachment} from '$lib/order/file-pockets';
 import {filePreviewCopy} from '$lib/order/file-preview-copy';
+import {canvasDxfReviewRows} from '$lib/order/canvas-dxf-review-rows';
 import {readCanvasDxfRelease, type CanvasDxfRelease} from '$lib/order/canvas-dxf-release';
 import {uploadOrderCanvasFiles} from './asset-uploader';
 import {getOrderBridge} from './state-bridge';
@@ -71,7 +72,7 @@ export function OrderFilePocketsProvider({orderId,local,attachments=noAttachment
 const subscribe=(notify:()=>void)=>locale.subscribe(()=>notify());
 const snapshot=()=>get(locale);
 function PocketList({editor,shape,pocket}:{editor:Editor;shape?:TLFrameShape;pocket:ProductionFilePocket}) {
-  const context=useContext(Context),copy=filePreviewCopy(useSyncExternalStore(subscribe,snapshot,snapshot));
+  const context=useContext(Context),language=useSyncExternalStore(subscribe,snapshot,snapshot),copy=filePreviewCopy(language);
   const layoutScale=readOrderCanvasScale(shape);
   const input=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null);
   const state=useValue('production pocket documents',()=>({
@@ -125,17 +126,9 @@ function PocketList({editor,shape,pocket}:{editor:Editor;shape?:TLFrameShape;poc
             {release && <details>
               <summary>{copy.reviewedDxf}</summary>
               <dl className="drawing-cad-values">
-                <dt>{copy.sourcePage}</dt><dd>{release.pageName}</dd>
-                <dt>{copy.sourceRevision}</dt><dd><code title={release.revision}>{release.revision.slice(0, 12)}</code></dd>
-                <dt>{copy.scope}</dt><dd>{copy[release.scope]}</dd>
-                <dt>{copy.curveMode}</dt><dd>{release.curves === 'spline' ? 'SPLINE' : `LWPOLYLINE · ${release.toleranceMm} mm`}</dd>
-                <dt>{copy.cuttingLayers}</dt><dd>{release.productionLayers
-                  ? release.productionLayers.layerName ?? copy.enabledProductionLayers
-                  : release.colorLayers ? copy.byColor : copy.standard}</dd>
-                {release.productionLayers?.preserveColors && <><dt>{copy.objectColors}</dt><dd>RGB (R2004)</dd></>}
-                {release.productionLayers && <><dt>{copy.filteredByLayer}</dt><dd>{release.productionLayers.filtered}</dd></>}
-                <dt>{copy.sharedCuts}</dt><dd>{release.commonLines ? copy.enabled : copy.disabled}</dd>
-                <dt>{copy.omissions}</dt><dd>{release.omitted}</dd>
+                {canvasDxfReviewRows(release,language).map(({ label, value, title }) => <React.Fragment key={label}>
+                  <dt>{label}</dt><dd>{title ? <code title={title}>{value}</code> : value}</dd>
+                </React.Fragment>)}
               </dl>
             </details>}
           </li>;

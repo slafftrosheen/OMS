@@ -47,8 +47,11 @@ an export does not convert text or silently remove the format's restrictions.
 
 A DXF prepared in CAD Review records its source page, drawing revision digest,
 scope, curve mode, tolerance, cutting layer settings, shared-edge setting and
-acknowledged omission count. Expand **Reviewed DXF** in the pocket to inspect
-these details. A retry from the same review, with the same file and destination,
+acknowledged omission count. Exports from Production check also record the
+drawing findings and any scan limits. When cut-order optimisation is requested,
+the file records the resulting order status and tool travel before and after.
+Expand **Reviewed DXF** in the pocket or Order Files to inspect these details.
+A retry from the same review, with the same file and destination,
 reuses the attachment. This also applies to retries when saving a queued draft.
 Existing manual uploads and earlier export attachments use the usual download
 flow. Apply migration `20261122000003_canvas_dxf_releases.sql` before deploying

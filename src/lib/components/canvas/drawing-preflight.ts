@@ -1,3 +1,4 @@
+import type { CanvasDxfPreflight } from '$lib/order/canvas-dxf-release';
 import { dxfPathLength } from './cad-dxf-cut-lengths';
 import { wrapEllipseParameter } from './cad-dxf-ellipse';
 import { cutBoundary } from './cad-cut-topology';
@@ -27,9 +28,10 @@ export interface DrawingPreflight {
   revision: string; pageId: string; scope: 'selected' | 'all'; thresholdMm: number; betweenContours: boolean;
   checked: number; omitted: number; open: number; closed: number; segments: number;
   sharedEdges: number; duplicatePasses: number; crossingsIncomplete: boolean; contourContactsIncomplete: boolean;
+  contourCrossings: number; contourContacts: number;
   issues: PreflightIssue[]; issueCount: number; truncated: boolean; sourceIds: TLShapeId[];
 }
-export interface PreflightDxfScope extends DxfCapturedScope { revision: string }
+export interface PreflightDxfScope extends DxfCapturedScope { revision: string; preflight: CanvasDxfPreflight }
 
 function createPreflightHighlight() {
   return atom<{ pageId: string; revision: string; segment: SharedSegment } | null>('drawing preflight highlight', null);
@@ -97,7 +99,7 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
   const ids=[...new Set(scope==='all'?[...editor.getCurrentPageShapeIds()]:[...editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])])];
   if(!ids.length)throw new Error('empty');
   if(ids.length>PREFLIGHT_MAX_SHAPES)throw new Error('limit');
-  const result:DrawingPreflight={revision:preflightRevision(editor),pageId:editor.getCurrentPageId(),scope,thresholdMm,betweenContours,checked:0,omitted:0,open:0,closed:0,segments:0,sharedEdges:0,duplicatePasses:0,crossingsIncomplete:false,contourContactsIncomplete:false,issues:[],issueCount:0,truncated:false,sourceIds:ids};
+  const result:DrawingPreflight={revision:preflightRevision(editor),pageId:editor.getCurrentPageId(),scope,thresholdMm,betweenContours,checked:0,omitted:0,open:0,closed:0,segments:0,sharedEdges:0,duplicatePasses:0,crossingsIncomplete:false,contourContactsIncomplete:false,contourCrossings:0,contourContacts:0,issues:[],issueCount:0,truncated:false,sourceIds:ids};
   const seen=new Map<string,{id:TLShapeId;name:string;contour?:number}>();
   const crossingBudget = { remaining: 250_000 };
   const lengthBudget = { remaining: 100_000 };
@@ -210,6 +212,7 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
   if (betweenContours) {
     result.contourContactsIncomplete = !visitContourContacts(boundaries, (a, b, contact) => {
       const first = boundaries[a], second = boundaries[b];
+      if (contact.crossing) result.contourCrossings++; else result.contourContacts++;
       issue({ kind: contact.crossing ? 'contourCrossing' : 'contourContact',
         id: first.id, name: first.name, contour: first.contour, segment: contact.first,
         otherId: second.id, otherName: second.name, otherContour: second.contour, otherSegment: contact.second,
@@ -242,5 +245,11 @@ export function locatePreflightIssue(editor:Editor,report:DrawingPreflight,index
 /** Export the objects from the check, even after Locate changes the selection. */
 export function capturePreflightDxfScope(editor: Editor, report: DrawingPreflight): PreflightDxfScope | null {
   if (!report.checked || report.pageId !== editor.getCurrentPageId() || report.revision !== preflightRevision(editor)) return null;
-  return { pageId: report.pageId, shapeIds: [...report.sourceIds], revision: report.revision };
+  const { scope, checked, omitted, issueCount, thresholdMm, crossingsIncomplete, truncated } = report;
+  return { pageId: report.pageId, shapeIds: [...report.sourceIds], revision: report.revision, preflight: {
+    scope, checked, omitted, issueCount, thresholdMm, crossingsIncomplete, truncated,
+    ...(report.betweenContours ? { contourPairs: {
+      crossings: report.contourCrossings, contacts: report.contourContacts, incomplete: report.contourContactsIncomplete,
+    } } : {}),
+  } };
 }

@@ -16,6 +16,8 @@
   import { adjacentAttachment, nextPagedAttachment, type AttachmentDirection } from '$lib/files/attachment-navigation';
   import { filePreviewKind } from '$lib/files/file-preview';
   import { ORDER_FILE_ACCEPT, orderFileProblem } from './file-limits';
+  import { readCanvasDxfRelease } from './canvas-dxf-release';
+  import { canvasDxfReviewRows } from './canvas-dxf-review-rows';
   import { filePreviewCopy } from './file-preview-copy';
   import { fetchOrderFilePage, announceOrderFilesChanged, watchOrderFilesChanged, ORDER_FILE_PAGE_SIZE } from './order-files-client';
 
@@ -43,6 +45,7 @@
     category: string;
     uploadedBy: string | null;
     uploadedAt: string;
+    canvasDxfRelease?: unknown;
   };
 
   let files = $state<OrderFile[]>([]);
@@ -329,6 +332,7 @@
       </div>
     {:else}
       {#each files as file (file.id)}
+        {@const release = readCanvasDxfRelease(file.canvasDxfRelease)}
         {@const kind = filePreviewKind(file.originalName, file.mimeType)}
         {@const IconComponent = kind === 'image' ? ImageIcon : kind === 'pdf' ? FileText : FileIcon}
         <div class="file-item">
@@ -345,6 +349,17 @@
             <span class="file-meta">
               {formatSize(file.size)} • {file.uploadedBy || 'Unknown'} • {formatDate(file.uploadedAt)}
             </span>
+            {#if release}
+              <details class="file-review">
+                <summary>{copy.reviewedDxf}</summary>
+                <dl>
+                  {#each canvasDxfReviewRows(release, $locale) as { label, value, title } (label)}
+                    <dt>{label}</dt>
+                    <dd>{#if title}<code {title}>{value}</code>{:else}{value}{/if}</dd>
+                  {/each}
+                </dl>
+              </details>
+            {/if}
           </div>
           <div class="file-actions">
             {#if onAnalyze && ['application/pdf','image/jpeg','image/png','image/webp'].includes(file.mimeType ?? '')}
@@ -387,6 +402,11 @@
 {/if}
 
 <style>
+  .file-review { margin-top: 4px; font-size: 0.8rem; }
+  .file-review summary { cursor: pointer; color: var(--accent-1); }
+  .file-review dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px; margin: 8px 0 0; overflow-wrap: anywhere; }
+  .file-review dt { color: var(--muted); }
+  .file-review dd { margin: 0; }
   .preview-link { align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; color: var(--accent-1); font: inherit; text-align: start; cursor: pointer; }
   .preview-link:hover { text-decoration: underline; }
   .load-more {margin: 0 16px 12px;padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);color:var(--text);cursor:pointer}
