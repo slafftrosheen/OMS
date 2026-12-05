@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import DxfParser, { type IArcEntity } from 'dxf-parser';
 import { expect, test, type Page } from '@playwright/test';
 
 const scene = (page: Page) => page.evaluate(() => (window as any).__drawingFixture.inspect());
@@ -486,4 +487,79 @@ for (const mode of ['idea', 'order']) {
     await expect(overlay).toHaveCount(0);
     expect((await scene(page)).shapes.find(shape => shape.id === target)).toEqual(after);
   });
+}
+
+for (const mode of ['idea', 'order']) {
+  for (const kind of ['circle', 'arc'] as const) {
+    test(`${mode} trims ${kind === 'arc' ? 'an arc' : 'a circle'} into native circular arcs and exports exact DXF`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 950 });
+      await page.goto(`/drawing-workspace.html?mode=${mode}`);
+      await page.getByTestId('drawing-tool-select').waitFor();
+      const sample = await page.evaluate(kind => {
+        const fixture = (window as any).__drawingFixture;
+        fixture.emptyArea();
+        return fixture.circularTrimSample(kind);
+      }, kind);
+      const before = (await scene(page)).shapes;
+      const source = before.find(shape => shape.id === sample.target);
+      const tools = page.locator('[data-drawing-menu="tools"]');
+      await tools.locator(':scope > summary').click();
+      const family = tools.locator('details').filter({ has: page.locator('[data-drawing-tool="cad-segment-trim"]') });
+      await family.locator(':scope > summary').click();
+      await family.getByRole('button', { name: 'Virtual segment delete', exact: true }).click();
+
+      const preview = page.getByTestId('drawing-segment-trim-preview');
+      await page.mouse.move(sample.click.x, sample.click.y);
+      await expect(preview).toHaveAttribute('d', /^M.+ A60,60 /);
+      expect((await scene(page)).shapes).toEqual(before);
+      await page.mouse.click(sample.click.x, sample.click.y);
+      const arcs = async () => (await scene(page)).shapes.filter(shape => shape.type === 'cad-arc' && shape.parentId === sample.group)
+        .sort((a, b) => a.index < b.index ? -1 : 1);
+      const after = await arcs();
+      const angles = kind === 'circle' ? [[60, 300]] : [[0, 60], [120, 180]];
+      expect(after).toHaveLength(angles.length);
+      expect(after[0]).toMatchObject({ id: source.id, index: source.index, parentId: sample.group,
+        rotation: source.rotation, opacity: source.opacity, meta: source.meta });
+      for (const [i, arc] of after.entries()) {
+        expect(arc).toMatchObject({ rotation: source.rotation, opacity: source.opacity, meta: source.meta });
+        expect(arc.x).toBeCloseTo(sample.parentCenter.x, 8);
+        expect(arc.y).toBeCloseTo(sample.parentCenter.y, 8);
+        expect(arc.props.radius).toBe(60);
+        expect(arc.props.startAngle).toBeCloseTo(angles[i][0], 8);
+        expect(arc.props.endAngle).toBeCloseTo(angles[i][1], 8);
+      }
+      const references = (shapes: typeof before) => shapes.filter(shape => sample.cutters.includes(shape.id) || shape.id === sample.group);
+      expect(references((await scene(page)).shapes)).toEqual(references(before));
+      await page.getByTestId('drawing-undo').click();
+      expect((await scene(page)).shapes.find(shape => shape.id === source.id)).toEqual(source);
+      await expect.poll(async () => (await arcs()).length).toBe(kind === 'circle' ? 0 : 1);
+      await page.getByTestId('drawing-redo').click();
+      expect(await arcs()).toEqual(after);
+      await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+      expect(await arcs()).toEqual(after);
+
+      await page.getByTestId('drawing-cad-toggle').click();
+      await page.getByTestId('drawing-cad-task').selectOption('files');
+      const panel = page.getByTestId('drawing-cad-panel');
+      await panel.getByRole('combobox', { name: 'Export scope', exact: true }).selectOption('all');
+      await page.getByTestId('drawing-cad-review').click();
+      const omissions = panel.getByRole('checkbox', { name: 'I have reviewed and accept the listed omissions.' });
+      if (mode === 'order') await omissions.check();
+      const ready = page.waitForEvent('download');
+      await page.getByTestId('drawing-cad-download').click();
+      const dxf = await readFile((await (await ready).path())!, 'utf8');
+      const entities = new DxfParser().parseSync(dxf)?.entities ?? [];
+      const exported = entities.filter((entity): entity is IArcEntity => entity.type === 'ARC');
+      expect(exported).toHaveLength(angles.length);
+      for (const arc of exported) {
+        expect(arc.radius).toBeCloseTo(60 * 25.4 / 96, 7);
+        expect(arc.center.x).toBeCloseTo(sample.center.x * 25.4 / 96, 7);
+        expect(arc.center.y).toBeCloseTo(-sample.center.y * 25.4 / 96, 7);
+      }
+      const worldAngle = (local: number) => ((local * Math.PI / 180 - sample.rotation) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      for (const [start, end] of angles) expect(exported.some(arc =>
+        Math.abs(arc.startAngle - worldAngle(start)) < 1e-8 && Math.abs(arc.endAngle - worldAngle(end)) < 1e-8)).toBe(true);
+      expect(entities.some(entity => entity.type === 'CIRCLE' || entity.type === 'SPLINE')).toBe(false);
+    });
+  }
 }

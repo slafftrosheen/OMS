@@ -2,7 +2,7 @@ import {snapCadHandle} from '../cad-snap';
 import { vectorPaint, paintMetadata, validVectorPaint, type VectorPaint } from '../cad-vector';
 import { transformAppearance, type VectorMatrix } from '../cad-appearance';
 import { VectorPathArtwork } from '../VectorArtwork';
-import { cadAnalyticPath, cadShapePaint, cadPaintHasFill, cadPaintClipTest } from '../cad-shape-appearance';
+import { cadAnalyticPath, cadArcPath, cadShapePaint, cadPaintHasFill, cadPaintClipTest } from '../cad-shape-appearance';
 import React from 'react';
 import { ShapeUtil, SVGContainer, Polyline2d, Polygon2d, Ellipse2d, Group2d, Box, Vec, T,
   DefaultColorStyle, getDefaultColorTheme, getIndices, resizeBox, useValue, type Editor, type TLBaseShape,
@@ -135,10 +135,6 @@ export function cadArcPoints(props: CadArcShape['props']): CadPoint[] {
     const angle = degrees * Math.PI / 180;
     return { x: props.radius * Math.cos(angle), y: -props.radius * Math.sin(angle) };
   });
-}
-export function cadArcPath(props: CadArcShape['props']): string {
-  const a = props.startAngle * Math.PI / 180, b = props.endAngle * Math.PI / 180;
-  return `M${props.radius * Math.cos(a)},${-props.radius * Math.sin(a)} A${props.radius},${props.radius} 0 ${props.endAngle - props.startAngle > 180 ? 1 : 0} 0 ${props.radius * Math.cos(b)},${-props.radius * Math.sin(b)}`;
 }
 export class CadArcShapeUtil extends ShapeUtil<CadArcShape> {
   static override type = 'cad-arc' as const;

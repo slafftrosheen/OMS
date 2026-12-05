@@ -50,6 +50,12 @@ export function cadPaintHasFill(paint: VectorPaint): boolean {
   return paint.fillOpacity > 0 && (paint.fill !== 'none' || !!paint.gradient || !!paint.raster);
 }
 
+export function cadArcPath({ radius, startAngle, endAngle }: { radius: number; startAngle: number; endAngle: number }) {
+  const start = startAngle * Math.PI / 180, end = endAngle * Math.PI / 180;
+  const large = endAngle - startAngle > 180 ? 1 : 0;
+  return `M${radius * Math.cos(start)},${-radius * Math.sin(start)} A${radius},${radius} 0 ${large} 0 ${radius * Math.cos(end)},${-radius * Math.sin(end)}`;
+}
+
 /** The exact native conic path is used by the canvas and SVG export. */
 export function cadAnalyticPath(shape: TLShape): string {
   cadAppearanceGeometry(shape);
@@ -59,10 +65,7 @@ export function cadAnalyticPath(shape: TLShape): string {
     const rx = p.w / 2, ry = p.h / 2;
     return `M0,${ry} A${rx},${ry} 0 1 0 ${p.w},${ry} A${rx},${ry} 0 1 0 0,${ry} Z`;
   }
-  if (shape.type === 'cad-arc') {
-    const a = p.startAngle * Math.PI / 180, b = p.endAngle * Math.PI / 180;
-    return `M${p.radius * Math.cos(a)},${-p.radius * Math.sin(a)} A${p.radius},${p.radius} 0 ${p.endAngle - p.startAngle > 180 ? 1 : 0} 0 ${p.radius * Math.cos(b)},${-p.radius * Math.sin(b)}`;
-  }
+  if (shape.type === 'cad-arc') return cadArcPath(p as Parameters<typeof cadArcPath>[0]);
   throw new Error('incompatible');
 }
 

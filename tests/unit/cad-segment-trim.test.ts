@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { contourSegments, nodeAt, splitCubic, type CadContour } from '../../src/lib/components/canvas/cad-curves';
-import { trimContourInterval, trimIntersections, trimSpan } from '../../src/lib/components/canvas/cad-segment-trim';
+import { circularTrimIntersections, circularTrimPosition, trimCircularInterval, trimContourInterval, trimIntersections, trimSpan } from '../../src/lib/components/canvas/cad-segment-trim';
 
 const path = (points: number[][], closed = false): CadContour => ({
   closed, nodes: points.map(([x, y]) => nodeAt({ x, y }))
@@ -82,5 +82,70 @@ describe('virtual segment trim', () => {
     const overlay = spans(path([[10, 0], [30, 0]]))[0];
     assert.deepEqual(trimIntersections(segments, [...segments, overlay], false), []);
     assert.equal(trimContourInterval(target, [], 0.5), null);
+  });
+});
+
+describe('virtual trim of circular geometry', () => {
+  const circle = { center: { x: 0, y: 0 }, rx: 60, ry: 60, rotation: 0, start: 0, end: 360 };
+  const bounds = { minX: -60, minY: -60, maxX: 60, maxY: 60 };
+  const chord = (x: number) => spans(path([[x, -100], [x, 100]]))[0];
+  const arcAt = (angle: number, rotation = 0) => {
+    const radians = angle * Math.PI / 180 - rotation;
+    return { x: 60 * Math.cos(radians), y: -60 * Math.sin(radians) };
+  };
+  const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} ≠ ${expected}`);
+
+  it('cuts across the circle seam and keeps one arc with the original radius', () => {
+    const contacts = circularTrimIntersections({ bounds, ellipse: circle }, [chord(30), chord(30)]);
+    assert.equal(contacts.length, 2);
+    near(contacts[0], 60);
+    near(contacts[1], 300);
+    const result = trimCircularInterval(circle, contacts, 0)!;
+    assert.equal(result.retained.length, 1);
+    assert.equal(result.retained[0].radius, 60);
+    near(result.retained[0].startAngle, 60);
+    near(result.retained[0].endAngle, 300);
+    near(result.removed.startAngle, 300);
+    near(result.removed.endAngle, 420);
+    assert.equal(trimCircularInterval(circle, contacts, contacts[0]), null);
+  });
+
+  it('splits an open rotated and wrapped sweep between exact ellipse contacts', () => {
+    const arc = { ...circle, start: 330, end: 540, rotation: Math.PI / 6 };
+    const reference = { ...circle, rx: 120, ry: 30, rotation: arc.rotation };
+    const contacts = circularTrimIntersections({ bounds, ellipse: arc }, [
+      { bounds: { minX: -120, minY: -120, maxX: 120, maxY: 120 }, ellipse: reference },
+    ]);
+    const first = Math.asin(Math.sqrt((1 / 60 ** 2 - 1 / 120 ** 2) / (1 / 30 ** 2 - 1 / 120 ** 2))) * 180 / Math.PI;
+    assert.equal(contacts.length, 3);
+    near(contacts[0], 30 - first);
+    near(contacts[1], 30 + first);
+    near(contacts[2], 210 - first);
+    const position = circularTrimPosition(arc, arcAt(90, arc.rotation));
+    const result = trimCircularInterval(arc, contacts, position)!;
+    near(result.removed.startAngle, first);
+    near(result.removed.endAngle, 180 - first);
+    assert.equal(result.retained.length, 2);
+    assert.equal(result.retained[0].startAngle, 330);
+    near(result.retained[0].endAngle, 360 + first);
+    near(result.retained[1].startAngle, 180 - first);
+    near(result.retained[1].endAngle, 180);
+  });
+
+  it('accepts a measured Bézier crossing and an arc endpoint, and refuses a single circle tangency', () => {
+    const arc = { ...circle, end: 180 };
+    const curve = path([[30, -110], [30, 0]]);
+    Object.assign(curve.nodes[0], { outY: 35 });
+    Object.assign(curve.nodes[1], { inY: -15 });
+    const contacts = circularTrimIntersections({ bounds, ellipse: arc }, spans(curve));
+    assert.equal(contacts.length, 1);
+    near(contacts[0], 60);
+    const result = trimCircularInterval(arc, contacts, 25)!;
+    near(result.removed.startAngle, 0);
+    near(result.removed.endAngle, 60);
+    assert.equal(result.retained[0].endAngle, 180);
+    const tangent = circularTrimIntersections({ bounds, ellipse: circle }, [chord(60)]);
+    assert.deepEqual(tangent, [0]);
+    assert.equal(trimCircularInterval(circle, tangent, 30), null);
   });
 });

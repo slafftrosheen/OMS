@@ -206,6 +206,30 @@
         return { exact, start: editor.pageToScreen({ x: x + 180, y: y + 100 }),
           near: editor.pageToScreen({ x: exact.x + 3, y: exact.y - 2 }) };
       },
+      circularTrimSample: (kind: 'circle' | 'arc') => {
+        const { x, y } = editor.getViewportPageBounds().center;
+        const drawingPage = editor.getCurrentPage();
+        editor.updatePage({ id: drawingPage.id, meta: { ...drawingPage.meta, omsCad: DEFAULT_CAD_SETTINGS } });
+        const target = 'shape:circular-trim-target', group = 'shape:circular-trim-group';
+        const radius = 60, center = kind === 'circle' ? radius : 0;
+        const pose = { x: x - center, y: y - center, rotation: Math.PI / 12 };
+        editor.createShape({ id: target, ...pose, opacity: .7, meta: { omsObjectName: 'Arched sign' },
+          ...(kind === 'circle' ? { type: 'cad-ellipse', props: { w: 2 * radius, h: 2 * radius, color: 'blue' } }
+            : { type: 'cad-arc', props: { radius, startAngle: 0, endAngle: 180, color: 'blue' } })
+        });
+        const cutters = (kind === 'circle' ? [30] : [-30, 30]).map((offset, index) => {
+          const id = `shape:circular-trim-cutter-${index}`;
+          editor.createShape({ id, type: 'cad-path', ...pose, props: { closed: false, color: 'black',
+            points: [{ x: center + offset, y: center - 85 }, { x: center + offset, y: center + 85 }] } });
+          return id;
+        });
+        editor.groupShapes([target, ...cutters], { groupId: group, select: false });
+        editor.updateShape({ id: group, type: 'group', opacity: .8, rotation: Math.PI / 6 });
+        for (const id of cutters) editor.updateShape({ id, type: 'cad-path', isLocked: true });
+        const local = { x: center, y: center }, matrix = editor.getShapePageTransform(target);
+        return { target, group, cutters, rotation: matrix.rotation(), center: matrix.applyToPoint(local), parentCenter: editor.getShapeLocalTransform(target).applyToPoint(local),
+          click: editor.pageToScreen(matrix.applyToPoint(kind === 'circle' ? { x: 2 * radius, y: radius } : { x: 0, y: -radius })) };
+      },
       segmentTrimSample: () => {
         const { x, y } = editor.getViewportPageBounds().center;
         const target = 'shape:virtual-trim-target', boundary = 'shape:virtual-trim-boundary', group = 'shape:virtual-trim-group';

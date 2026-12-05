@@ -118,7 +118,8 @@ function unitConicPolynomial(points: RationalPoint[]) {
  * Exact rational quadratic spans yield a quartic in Bernstein form. Refine
  * large spans locally before solving so a small reference cannot disappear
  * into polynomial roundoff. No sampled geometry becomes a snap target. */
-export function ellipseIntersections(a: SnapEllipse, b: SnapEllipse): CadPoint[] {
+export function ellipseIntersections(a: SnapEllipse, b: SnapEllipse, budget?: CubicIntersectionBudget): CadPoint[] {
+  const incomplete = () => { if (budget) budget.incomplete = true; return []; };
   if (!validEllipse(a) || !validEllipse(b)) return [];
   if (a.rx === a.ry && b.rx === b.ry) return circleIntersections(a, b);
   const center = normalizedPoint(a.center, b);
@@ -139,7 +140,7 @@ export function ellipseIntersections(a: SnapEllipse, b: SnapEllipse): CadPoint[]
     const source = [unit(start), unit(start + step / 2, Math.cos(step / 2)), unit(start + step)];
     const pending = [{ points: source.map(project), lo: 0, hi: 1 }];
     while (pending.length) {
-      if (--remaining < 0) return [];
+      if (--remaining < 0 || (budget && --budget.remaining < 0)) return incomplete();
       const { points, lo, hi } = pending.pop()!;
       // Positive weights keep the rational curve inside its Euclidean control hull.
       const missesAxis = (axis: 'x' | 'y') => points.every(p => p[axis] > p.w + ROUNDING) ||
@@ -149,7 +150,7 @@ export function ellipseIntersections(a: SnapEllipse, b: SnapEllipse): CadPoint[]
       if (magnitude > 4) {
         const [p, q, r] = points, pq = mixRational(p, q, .5), qr = mixRational(q, r, .5);
         const mid = (lo + hi) / 2, middle = mixRational(pq, qr, .5);
-        if (mid === lo || mid === hi) return [];
+        if (mid === lo || mid === hi) return incomplete();
         pending.push({ points: [middle, qr, r], lo: mid, hi }, { points: [p, pq, middle], lo, hi: mid });
         continue;
       }
@@ -168,7 +169,7 @@ export function ellipseIntersections(a: SnapEllipse, b: SnapEllipse): CadPoint[]
     }
   }
   // Distinct analytic conics have at most four isolated intersections.
-  return result.length <= 4 ? result.map(({ point }) => point) : [];
+  return result.length <= 4 ? result.map(({ point }) => point) : incomplete();
 }
 
 /** Intersect the original cubic with an analytic ellipse, retaining only the

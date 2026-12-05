@@ -1,13 +1,14 @@
 import { lineCubicContacts } from './cad-bezier-intersections';
 import { cubicCubicContacts, cubicLoopParameters } from './cad-cubic-intersections';
 import { cubicPoints, mix, nodeAt, splitCubic, type CadContour } from './cad-curves';
-import { cubicEllipseContacts, lineEllipseIntersections, lineSnapIntersection, type SnapEllipse } from './cad-intersections';
+import { cubicEllipseContacts, ellipseIntersections, lineEllipseIntersections, lineSnapIntersection, type SnapEllipse } from './cad-intersections';
 import { CadOperationError } from './cad-plans';
 import type { CadPoint } from './cad-settings';
 
 export type TrimSpan = { points: CadPoint[]; straight: boolean; bounds: TrimBounds };
-type TrimBounds = { minX: number; maxX: number; minY: number; maxY: number };
-export type TrimReference = TrimSpan | { ellipse: SnapEllipse; bounds: TrimBounds };
+export type TrimBounds = { minX: number; maxX: number; minY: number; maxY: number };
+export type TrimConic = { ellipse: SnapEllipse; bounds: TrimBounds };
+export type TrimReference = TrimSpan | TrimConic;
 const EDGE_EPSILON = 1e-8;
 
 export function trimSpan(points: CadPoint[]): TrimSpan {
@@ -135,19 +136,83 @@ function piece(contour: CadContour, from: number, to: number): CadContour {
   return { closed: false, nodes };
 }
 
-export function trimContourInterval(contour: CadContour, contacts: number[], position: number) {
-  const count = contour.nodes.length - (contour.closed ? 0 : 1);
-  // A click directly on a junction must not pick a side arbitrarily.
-  if (contacts.some(t => Math.abs(t - position) < EDGE_EPSILON || contour.closed && Math.abs(Math.abs(t - position) - count) < EDGE_EPSILON))
-    return null;
-  const boundaries = contour.closed ? contacts : contacts.filter(t => t > EDGE_EPSILON && t < count - EDGE_EPSILON);
-  if (boundaries.length < (contour.closed ? 2 : 1)) return null;
-  const before = boundaries.findLast(t => t < position) ?? (contour.closed ? boundaries.at(-1)! - count : 0);
-  const after = boundaries.find(t => t > position) ?? (contour.closed ? boundaries[0] + count : count);
-  const start = before < 0 ? before + count : before, end = before < 0 ? after + count : after;
-  const removed = piece(contour, start, end);
-  const retained = contour.closed
-    ? [piece(contour, end % count, end % count + count - (end - start))]
-    : [...(start > 0 ? [piece(contour, 0, start)] : []), ...(end < count ? [piece(contour, end, count)] : [])];
+const fullTurn = 360;
+const wrapTurn = (degrees: number) => ((degrees % fullTurn) + fullTurn) % fullTurn;
+
+export function circularTrimPosition(circle: SnapEllipse, point: CadPoint) {
+  const world = Math.atan2(circle.center.y - point.y, point.x - circle.center.x);
+  const position = wrapTurn((world + circle.rotation) * 180 / Math.PI - circle.start);
+  return fullTurn - position <= EDGE_EPSILON ? 0 : position;
+}
+
+/** All contacts lie on the source's actual visible sweep. Turn the contact
+ * points into distances in degrees from the start, preserving wrapped arcs. */
+export function circularTrimIntersections(target: TrimConic, references: TrimReference[]) {
+  const circle = target.ellipse;
+  const budget = { remaining: 16384, incomplete: false };
+  let curvePairs = 0;
+  const angles: number[] = [];
+  for (const reference of references) {
+    if (!trimBoundsOverlap(target.bounds, reference.bounds)) continue;
+    if (('ellipse' in reference || !reference.straight) && ++curvePairs > 128) throw new CadOperationError('limit');
+    const contacts = 'ellipse' in reference ? ellipseIntersections(circle, reference.ellipse, budget)
+      : reference.straight ? lineEllipseIntersections(reference.points[0], reference.points[3], circle)
+      : cubicEllipseContacts(reference.points, circle, budget).map(({ point }) => point);
+    if (budget.incomplete) throw new CadOperationError('limit');
+    for (const contact of contacts) {
+      const position = circularTrimPosition(circle, contact);
+      if (position <= circle.end - circle.start + EDGE_EPSILON) angles.push(position);
+    }
+  }
+  angles.sort((a, b) => a - b);
+  return angles.filter((value, i) => !i || value - angles[i - 1] > EDGE_EPSILON);
+}
+
+type Interval = [start: number, end: number];
+
+/** An open outline may use an existing end. A closed outline needs two
+ * isolated contacts and may wrap through its seam in either result. */
+function trimIntervals(length: number, closed: boolean, contacts: number[], position: number) {
+  if (!Number.isFinite(position) || position < 0 || position > length + EDGE_EPSILON ||
+      contacts.some(t => Math.abs(t - position) < EDGE_EPSILON ||
+        closed && Math.abs(Math.abs(t - position) - length) < EDGE_EPSILON)) return null;
+  const boundaries = closed ? contacts : contacts.filter(t => t > EDGE_EPSILON && t < length - EDGE_EPSILON);
+  if (boundaries.length < (closed ? 2 : 1)) return null;
+  const before = boundaries.findLast(t => t < position) ?? (closed ? boundaries.at(-1)! - length : 0);
+  const after = boundaries.find(t => t > position) ?? (closed ? boundaries[0] + length : length);
+  const removed: Interval = before < 0 ? [before + length, after + length] : [before, after];
+  const retained: Interval[] = closed ? [[after, before + length]] : [];
+  if (!closed && before > 0) retained.push([0, before]);
+  if (!closed && after < length) retained.push([after, length]);
   return { removed, retained };
+}
+
+export function trimContourInterval(contour: CadContour, contacts: number[], position: number) {
+  const length = contour.nodes.length - (contour.closed ? 0 : 1);
+  const interval = trimIntervals(length, contour.closed, contacts, position);
+  if (!interval) return null;
+  // Normalize the beginning of a wrapped contour. Its upper limit may still
+  // cross the seam, which piece() handles by traversing the original spans.
+  const contourPiece = ([start, end]: Interval) => {
+    const wraps = start >= length ? length : 0;
+    return piece(contour, start - wraps, end - wraps);
+  };
+  return { removed: contourPiece(interval.removed), retained: interval.retained.map(contourPiece) };
+}
+
+export interface TrimArc {
+  radius: number;
+  startAngle: number;
+  endAngle: number;
+}
+
+export function trimCircularInterval(circle: SnapEllipse, contacts: number[], position: number) {
+  const sweep = circle.end - circle.start;
+  const interval = trimIntervals(sweep, sweep === fullTurn, contacts, position);
+  if (!interval) return null;
+  const arc = ([start, end]: Interval): TrimArc => {
+    const startAngle = wrapTurn(circle.start + start);
+    return { radius: circle.rx, startAngle, endAngle: startAngle + (end - start) };
+  };
+  return { removed: arc(interval.removed), retained: interval.retained.map(arc) };
 }
