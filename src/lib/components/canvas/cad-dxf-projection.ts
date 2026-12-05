@@ -1,4 +1,4 @@
-import { arcContour, CAD_CURVE_NODE_LIMIT, mapContours, nodeAt, type CadContour } from "./cad-curves";
+import { CAD_CURVE_NODE_LIMIT, nodeAt, type CadContour } from "./cad-curves";
 import { resolveDxfLineweight } from "./cad-dxf-lineweight";
 import type { DxfPair } from "./cad-dxf-decode";
 import type { VectorMatrix } from "./cad-appearance";
@@ -35,11 +35,15 @@ const norm = (a: V): V => {
   return a.map((x) => x / n) as V;
 };
 const identity: M = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
-const point = (m: M, p: V): V => [
-  m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
-  m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
-  m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
+const direction = (m: M, p: V): V => [
+  m[0] * p[0] + m[1] * p[1] + m[2] * p[2],
+  m[4] * p[0] + m[5] * p[1] + m[6] * p[2],
+  m[8] * p[0] + m[9] * p[1] + m[10] * p[2],
 ];
+const point = (m: M, p: V): V => {
+  const [x, y, z] = direction(m, p);
+  return [x + m[3], y + m[7], z + m[11]];
+};
 const mul = (a: M, b: M): M => {
   const m: number[] = [];
   for (let i = 0; i < 3; i++) {
@@ -80,7 +84,6 @@ export function projectDxfRecords(
     }
   >,
   plane: "xy" | "xz" | "yz",
-  tolerance: number,
   hiddenLayers = new Set<string>(),
   layers = new Map<string, ProjectableDxfRecord>(),
 ) {
@@ -95,9 +98,9 @@ export function projectDxfRecords(
         : { x: p[1], y: p[2] };
   const affine = (m: M, z: number): VectorMatrix => {
     const o = project(point(m, [0, 0, z])),
-      x = project(point(m, [1, 0, z])),
-      y = project(point(m, [0, 1, z]));
-    return [x.x - o.x, x.y - o.y, y.x - o.x, y.y - o.y, o.x, o.y];
+      x = project(direction(m, [1, 0, 0])),
+      y = project(direction(m, [0, 1, 0]));
+    return [x.x, x.y, y.x, y.y, o.x, o.y];
   };
   const inherit = (
     r: ProjectableDxfRecord,
@@ -338,45 +341,20 @@ export function projectDxfRecords(
           continue;
         }
         if (r.type === "ELLIPSE") {
-          const center = v(r),
-            major = v(r, 11),
-            radius = Math.hypot(...major),
-            minor = norm(cross(norm(normal), major)).map(
-              (n) => n * radius * get(r, 40),
-            ) as V,
-            start = get(r, 41),
-            end = get(r, 42, Math.PI * 2);
-          const sweep =
-            Math.abs(end - start) >= Math.PI * 2 - 1e-8
-              ? Math.PI * 2
-              : (end - start + Math.PI * 2) % (Math.PI * 2);
-          // Frobenius norm bounds stretch even after nested nonuniform transforms.
-          const scale = Math.hypot(...parent.filter((_, i) => i % 4 !== 3));
-          const curve = arcContour(
-            0,
-            0,
-            1,
-            1,
-            start,
-            sweep,
-            Math.min(
-              Math.PI / 2,
-              Math.pow((tolerance / (radius * scale)) * 10000, 1 / 6),
-            ),
-          );
-          emitCurve(
-            r,
-            mapContours([curve], (p) =>
-              project(
-                point(
-                  parent,
-                  center.map(
-                    (n, i) => n + major[i] * p.x + minor[i] * p.y,
-                  ) as V,
-                ),
-              ),
-            ),
-          );
+          const center = project(point(parent, v(r)));
+          const major = v(r, 11), ratio = get(r, 40);
+          if (!(ratio > 0) || ratio > 1) throw new Error("geometry");
+          const minorRadius = Math.hypot(...major) * ratio;
+          const minor = norm(cross(norm(normal), major)).map(n => n * minorRadius) as V;
+          const u = project(direction(parent, major)), vAxis = project(direction(parent, minor));
+          // Carry a unit ellipse and its exact projected parametric basis to
+          // the common importer. The parameter range is still the source range.
+          const geometryCodes = new Set([10, 20, 30, 11, 21, 31, 40, 210, 220, 230]);
+          output.push({
+            ...r,
+            pairs: [...r.pairs.filter(([code]) => !geometryCodes.has(code)), [11, "1"], [40, "1"]],
+            projectedMatrix: [u.x, u.y, vAxis.x, vAxis.y, center.x, center.y],
+          });
           continue;
         }
         if (r.type === "MTEXT") {

@@ -1,7 +1,9 @@
 import type { Editor } from '@tldraw/tldraw';
+import { cadArcBounds, normalizeCadAngle } from './cad-arc-geometry';
+import { makeCadPlan } from './cad-plans';
 import { arcContour, cubicAt, mapContours, nodeAt, type CadContour } from './cad-curves';
-import { cadPointToCanvas, unitMm, validateCadSettings, type CadSettings } from './cad-settings';
-import { makeNewCadShapePlan } from './drawing-outline-defaults';
+import { CAD_MAX_COORDINATE, cadMmPerPixel, cadPointToCanvas, unitLengthToCanvas, unitMm, validateCadSettings, type CadSettings } from './cad-settings';
+import { makeNewCadShapePlan, newCadOutlineMeta } from './drawing-outline-defaults';
 
 export type EllipseSegmentKind = 'arc' | 'pie' | 'chord';
 export interface EllipseSegmentOptions {
@@ -37,7 +39,7 @@ export function ellipseSegmentContour(options: EllipseSegmentOptions, tolerance:
       width <= 0 || height <= 0 || tolerance <= 0) throw new Error('ellipse-size');
   if (![startAngle, endAngle, rotation].every(a => Number.isFinite(a) && Math.abs(a) <= 360))
     throw new Error('ellipse-angles');
-  const ccw = ((endAngle - startAngle) % 360 + 360) % 360;
+  const ccw = normalizeCadAngle(endAngle - startAngle);
   if (ccw < 0.001 - 1e-10 || 360 - ccw < 0.001 - 1e-10) throw new Error('ellipse-angles');
   const sweep = radians(clockwise ? ccw - 360 : ccw), radius = Math.max(width, height) / 2;
   let count = Math.ceil(Math.abs(sweep) / (Math.PI / 2));
@@ -63,5 +65,19 @@ export function prepareEllipseSegment(editor: Editor, settings: CadSettings, opt
   const contour = ellipseSegmentContour(options, ELLIPSE_SEGMENT_TOLERANCE_MM / mm);
   const contours = mapContours([contour], point => cadPointToCanvas(point, settings));
   const name = { arc: 'Elliptic arc', pie: 'Pie sector', chord: 'Ellipse chord' }[options.kind];
-  return makeNewCadShapePlan(editor, settings, contours, name);
+  if (options.kind !== 'arc') return makeNewCadShapePlan(editor, settings, contours, name);
+
+  const radius = unitLengthToCanvas(options.width / 2, settings), radiusY = unitLengthToCanvas(options.height / 2, settings);
+  if (Math.max(radius, radiusY) > CAD_MAX_COORDINATE) throw new Error('ellipse-size');
+  const start = options.clockwise ? options.endAngle : options.startAngle;
+  const end = options.clockwise ? options.startAngle : options.endAngle;
+  const startAngle = normalizeCadAngle(start), endAngle = startAngle + normalizeCadAngle(end - start);
+  const props = { radius, ...(radius === radiusY ? {} : { radiusY }), startAngle, endAngle };
+  const rotation = -radians(options.rotation);
+  const center = cadPointToCanvas({ x: options.centerX, y: options.centerY }, settings);
+  const bounds = cadArcBounds(props, center, rotation), factor = cadMmPerPixel(settings);
+  return makeCadPlan(editor, settings, contours, {
+    name, widthMm: bounds.w * factor, heightMm: bounds.h * factor,
+    shapes: [{ type: 'cad-arc', ...center, rotation, props, meta: newCadOutlineMeta(editor, settings) }],
+  });
 }

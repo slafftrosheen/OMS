@@ -1,4 +1,4 @@
-import { arcExtrema, arcPoint } from "./cad-arc-geometry";
+import { cadArcBounds, cadArcFromBasis, degreesToRadians, normalizeCadAngle } from "./cad-arc-geometry";
 import { projectDxfRecords, type ProjectableDxfRecord } from "./cad-dxf-projection";
 import { finishDxfWork, finishDxfWorkAsync } from "./cad-dxf-work";
 import { dxfTextContours } from "./cad-dxf-text";
@@ -22,6 +22,7 @@ import {
   type ProductionLayer,
 } from "./cad-production-layers";
 import {
+  CAD_MAX_COORDINATE,
   cadMmPerPixel,
   unitMm,
   validateCadSettings,
@@ -156,10 +157,8 @@ function* plannedBounds(shapes: CadPlannedShape[]) {
         dy = Math.hypot(rx * s, ry * c);
       points.push({ x: x - dx, y: y - dy }, { x: x + dx, y: y + dy });
     } else if (shape.type === "cad-arc") {
-      for (const parameter of arcExtrema(p, rotation)) {
-        const { x, y } = arcPoint(p, parameter);
-        points.push({ x: shape.x + c * x - s * y, y: shape.y + s * x + c * y });
-      }
+      const b = cadArcBounds(p, shape, rotation);
+      points.push({ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y + b.h });
     } else {
       const b = curveBounds(p.contours);
       points.push(
@@ -518,7 +517,7 @@ function* readDxfSteps(settings: CadSettings, text: string, options: CadImportOp
           extraWarnings.add("import-elevation");
         if (parsed.hiddenLayers.has(layerKey))
           throw new CadOperationError("unsupported");
-        if(r.projectedContours){appendCurves(r.projectedContours,m,r);approximated ||= r.type === "ELLIPSE";continue;}
+        if (r.projectedContours) { appendCurves(r.projectedContours, m, r); continue; }
         if (r.type === "SEQEND" || (r.type === "ATTDEF" && (!(get(r,70)&2)||!!(get(r,70)&1))))
           continue;
         if (r.type === "INSERT" || r.type === "DIMENSION") {
@@ -697,134 +696,60 @@ function* readDxfSteps(settings: CadSettings, text: string, options: CadImportOp
           continue;
         }
         if (["CIRCLE", "ARC", "ELLIPSE"].includes(r.type)) {
-          const center = point(r),
-            origin = transform(m, center),
-            isEllipse = r.type === "ELLIPSE",
-            major = isEllipse ? point(r, 11) : { x: get(r, 40), y: 0 },
-            radius = Math.hypot(major.x, major.y),
-            ratio = isEllipse ? get(r, 40) : 1;
-          if (!(radius > 0) || !(ratio > 0) || ratio > 1)
+          const origin = transform(m, point(r)), isEllipse = r.type === "ELLIPSE";
+          const major = isEllipse ? point(r, 11) : { x: get(r, 40), y: 0 };
+          const ratio = isEllipse ? get(r, 40) : 1;
+          if (!(ratio > 0) || ratio > 1 || (!isEllipse && major.x <= 0))
             throw new CadOperationError("geometry");
-          const vector = {
-              x: m[0] * major.x + m[2] * major.y,
-              y: m[1] * major.x + m[3] * major.y,
-            },
-            a = Math.atan2(vector.y, vector.x),
-            rx = Math.hypot(vector.x, vector.y),
-            ry = rx * ratio;
-          const start = isEllipse ? get(r, 41) : (get(r, 50) * Math.PI) / 180,
-            rawEnd = isEllipse ? get(r, 42, TAU) : (get(r, 51) * Math.PI) / 180,
-            full =
-              r.type === "CIRCLE" ||
-              (isEllipse && Math.abs(rawEnd - start) >= TAU - 1e-9);
-          const sweep = full ? TAU : angle(rawEnd - start);
-          if (!sweep) throw new CadOperationError("geometry");
-          const rotation = Math.atan2(major.y, major.x),
-            c = Math.cos(rotation),
-            s = Math.sin(rotation);
-          const step = Math.min(
-            Math.PI / 2,
-            Math.pow(
-              (0.002 / cadMmPerPixel(settings) / (radius * matrixScale(m))) *
-                10000,
-              1 / 6,
-            ),
-          );
-          const curve = arcContour(
-              0,
-              0,
-              radius,
-              radius * ratio,
-              start,
-              sweep,
-              step,
-            ),
-            mapped = mapContours([curve], (p) =>
-              transform(m, {
-                x: center.x + c * p.x - s * p.y,
-                y: center.y + s * p.x + c * p.y,
-              }),
-            );
+          const minorRatio = isEllipse && get(r, 230, 1) < 0 ? -ratio : ratio;
+          const u = { x: m[0] * major.x + m[2] * major.y, y: m[1] * major.x + m[3] * major.y };
+          const v = { x: (m[2] * major.x - m[0] * major.y) * minorRatio,
+            y: (m[3] * major.x - m[1] * major.y) * minorRatio };
+          const start = isEllipse ? get(r, 41) : get(r, 50) * degreesToRadians;
+          const end = isEllipse ? get(r, 42, TAU) : get(r, 51) * degreesToRadians;
+          const full = r.type === "CIRCLE" || isEllipse && Math.abs(end - start) >= TAU - 1e-9;
+          const sweep = full ? TAU : angle(end - start);
+          if (!(sweep > 0)) throw new CadOperationError("geometry");
+          const arc = cadArcFromBasis(u, v, angle(start), sweep);
+          if (!arc) {
+            const stretch = Math.hypot(u.x, u.y, v.x, v.y);
+            if (!r.projectedMatrix || !(stretch > 0) || !Number.isFinite(stretch))
+              throw new CadOperationError("geometry");
+            // Keep the existing edge-on projection as a reviewed curve. Its
+            // projected path can retrace a line and has no usable minor axis.
+            const step = Math.min(Math.PI / 2, Math.pow((0.002 / mmPerPixel / stretch) * 10000, 1 / 6));
+            appendCurve(arcContour(0, 0, 1, 1, angle(start), sweep, step, full),
+              [u.x, u.y, v.x, v.y, origin.x, origin.y], r);
+            extraWarnings.add("import-conic-edge-on");
+            continue;
+          }
+          const { rotation, radius, radiusY, startAngle, endAngle } = arc;
+          const c = Math.cos(rotation), s = Math.sin(rotation);
+          const sizeLimit = full ? CAD_MAX_COORDINATE / 2 : CAD_MAX_COORDINATE;
+          if (radius > sizeLimit || radiusY > sizeLimit) throw new CadOperationError("geometry");
+          // Import review uses a bounded preview contour. Apply and export keep
+          // the conic itself, including intermediate points and endpoints.
+          const step = Math.min(Math.PI / 2, Math.pow((0.002 / mmPerPixel / radius) * 10000, 1 / 6));
+          const preview = arcContour(0, 0, radius, -radiusY, startAngle * degreesToRadians,
+            sweep, step, full);
+          const mapped = mapContours([preview], p => ({ x: origin.x + c * p.x - s * p.y, y: origin.y + s * p.x + c * p.y }));
           if (!validContours(mapped)) throw new CadOperationError("geometry");
-          const similar =
-            Math.abs(Math.hypot(m[0], m[1]) - Math.hypot(m[2], m[3])) < 1e-8 &&
-            Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-8;
-          if (!similar || (isEllipse && get(r, 230, 1) < 0)) {
-            const minorSign = isEllipse ? get(r, 230, 1) : 1;
-            appendCurve(
-              curve,
-              multiply(m, [
-                c,
-                s,
-                -s * minorSign,
-                c * minorSign,
-                center.x,
-                center.y,
-              ]),
-              r,
-            );
-            approximated = true;
-          } else if (full) {
-            contours.push(...mapped);
-            appendShape(r, {
-              type: "cad-ellipse",
-              x: origin.x - rx * Math.cos(a) + ry * Math.sin(a),
-              y: origin.y - rx * Math.sin(a) - ry * Math.cos(a),
-              rotation: a,
-              props: { w: 2 * rx, h: 2 * ry },
-              meta: {
-                omsObjectName: word(r, 8) || r.type,
-                omsVectorPaint: {
-                  ...VECTOR_DEFAULT_PAINT,
-                  dash: [],
-                  stroke: dxfColor(get(r, 420, -1), get(r, 62, 7)),
-                },
-              },
-            });
-          } else if (!isEllipse) {
-            const mirrored = m[0] * m[3] - m[1] * m[2] > 0,
-              endpoint = transform(m, {
-                x: center.x + radius * Math.cos(mirrored ? rawEnd : start),
-                y: center.y + radius * Math.sin(mirrored ? rawEnd : start),
-              });
-            const startAngle =
-              (angle(
-                Math.atan2(-(endpoint.y - origin.y), endpoint.x - origin.x),
-              ) *
-                180) /
-              Math.PI;
-            contours.push(...mapped);
-            appendShape(r, {
-              type: "cad-arc",
-              x: origin.x,
-              y: origin.y,
-              props: {
-                radius: rx,
-                startAngle,
-                endAngle: startAngle + (sweep * 180) / Math.PI,
-              },
-              meta: {
-                omsObjectName: word(r, 8) || r.type,
-                omsVectorPaint: {
-                  ...VECTOR_DEFAULT_PAINT,
-                  dash: [],
-                  stroke: dxfColor(get(r, 420, -1), get(r, 62, 7)),
-                },
-              },
-            });
+          const meta = {
+            omsObjectName: word(r, 8) || r.type,
+            omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, dash: [], stroke: dxfColor(get(r, 420, -1), get(r, 62, 7)) },
+          };
+          contours.push(...mapped);
+          if (full) {
+            appendShape(r, { type: "cad-ellipse",
+              x: origin.x - radius * c + radiusY * s, y: origin.y - radius * s - radiusY * c,
+              rotation, props: { w: 2 * radius, h: 2 * radiusY }, meta });
+          } else if (radius === radiusY) {
+            const start = normalizeCadAngle(startAngle - rotation / degreesToRadians);
+            appendShape(r, { type: "cad-arc", ...origin,
+              props: { radius, startAngle: start, endAngle: start + sweep / degreesToRadians }, meta });
           } else {
-            const mirrored = m[0] * m[3] - m[1] * m[2] > 0;
-            const startAngle = angle(mirrored ? -rawEnd : start) * 180 / Math.PI;
-            contours.push(...mapped);
-            appendShape(r, {
-              type: "cad-arc",
-              x: origin.x, y: origin.y, rotation: a,
-              props: { radius: rx, radiusY: ry, startAngle, endAngle: startAngle + sweep * 180 / Math.PI },
-              meta: {
-                omsObjectName: word(r, 8) || r.type,
-                omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, dash: [], stroke: dxfColor(get(r, 420, -1), get(r, 62, 7)) },
-              },
-            });
+            appendShape(r, { type: "cad-arc", ...origin, rotation,
+              props: { radius, radiusY, startAngle, endAngle }, meta });
           }
           continue;
         }
@@ -850,7 +775,7 @@ function* readDxfSteps(settings: CadSettings, text: string, options: CadImportOp
     }
   }
   if(options.projection && options.projection !== 'strict') {
-    const projected=projectDxfRecords(parsed.entities,parsed.blocks,options.projection,0.002/(options.unit?unitMm(options.unit):(known[parsed.units]?.[1]??1)),parsed.hiddenLayers,parsed.layers);
+    const projected=projectDxfRecords(parsed.entities,parsed.blocks,options.projection,parsed.hiddenLayers,parsed.layers);
     omitted.push(...projected.omitted);yield* walk(projected.records,root,[]);extraWarnings.add('import-3d-projection');
   } else yield* walk(parsed.entities, root, []);
   if (shapes.length > 2000 || (contours.length && !validCadPlanContours(contours, shapes)))

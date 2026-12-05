@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import DxfParser, { type IEllipseEntity } from 'dxf-parser';
 import { makePressTestProfile, pressTestRecipe } from '../helpers/press-profile';
 import {readFileSync} from 'node:fs';
 import {jsPDF} from 'jspdf';
@@ -463,3 +464,61 @@ test('press ICC upload converts artwork, embeds the profile and invalidates an o
   await publish.getByRole('button', {name:'Remove profile'}).click();
   await expect(download).toBeDisabled();
 });
+
+for (const mode of ['idea', 'order']) {
+ test(`${mode} reviews a tilted DXF arc and exports the projected span natively`, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto(`/drawing-workspace.html?mode=${mode}`);
+  await page.getByTestId('drawing-tool-select').waitFor();
+  await page.getByTestId('drawing-cad-toggle').click();
+  await page.getByTestId('drawing-cad-apply').click();
+  await page.getByTestId('drawing-cad-task').selectOption('files');
+  const intake = page.getByTestId('drawing-cad-import');
+  await intake.locator('summary').click();
+  const source = [
+   0, 'SECTION', 2, 'HEADER', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC',
+   0, 'SECTION', 2, 'ENTITIES', 0, 'ELLIPSE', 10, 20, 20, 30, 30, 40,
+   11, 12, 21, 0, 31, 0, 40, 0.5, 41, 0.3, 42, 1.8, 210, 0, 220, -0.8, 230, 0.6,
+   0, 'ENDSEC', 0, 'EOF', '',
+  ].join('\n');
+  await intake.getByLabel('DXF file', { exact: true }).setInputFiles({
+   name: 'tilted-sign-edge.dxf', mimeType: 'application/dxf', buffer: Buffer.from(source),
+  });
+  const projection = intake.getByRole('combobox', { name: '3D projection', exact: true });
+  const preview = intake.getByRole('button', { name: 'Prepare preview', exact: true });
+  const apply = intake.getByTestId('drawing-cad-apply-plan');
+  await projection.selectOption('yz');
+  await preview.click();
+  await expect(intake.getByText('Its path may run over the same line twice.', { exact: false })).toBeVisible();
+  await expect(apply).toBeDisabled();
+
+  await projection.selectOption('xz');
+  await preview.click();
+  await expect(intake.getByText('3D geometry is projected into this 2D drawing.', { exact: false })).toBeVisible();
+  await expect(intake.getByText('Its path may run over the same line twice.', { exact: false })).toHaveCount(0);
+  await intake.getByTestId('drawing-cad-plan').getByRole('checkbox').check();
+  await apply.click();
+  const snapshot = () => page.evaluate(() => (window as any).__drawingFixture.inspect());
+  const imported = await snapshot();
+  const shape = imported.shapes.find((item: any) => item.id === imported.selected[0]);
+  expect(shape.type).toBe('cad-arc');
+  expect(shape.props.radiusY / shape.props.radius).toBeCloseTo(0.4, 10);
+  expect(shape.props.startAngle).toBeCloseTo(0.3 * 180 / Math.PI, 7);
+  expect(shape.props.endAngle).toBeCloseTo(1.8 * 180 / Math.PI, 7);
+
+  const cad = page.getByTestId('drawing-cad-panel');
+  await cad.getByRole('combobox', { name: 'Export scope', exact: true }).selectOption('selected');
+  await cad.getByTestId('drawing-cad-review').click();
+  const download = page.waitForEvent('download');
+  await cad.getByTestId('drawing-cad-download').click();
+  const drawing = readFileSync((await (await download).path())!, 'utf8');
+  const entities = new DxfParser().parseSync(drawing)!.entities as IEllipseEntity[];
+  expect(entities).toHaveLength(1);
+  expect(entities[0]).toMatchObject({ type: 'ELLIPSE', layer: 'OMS_OPEN' });
+  expect(entities[0].center.x).toBeCloseTo(20, 8);
+  expect(entities[0].center.y).toBeCloseTo(40, 8);
+  expect(entities[0].axisRatio).toBeCloseTo(0.4, 10);
+  expect(entities[0].startAngle).toBeCloseTo(0.3, 10);
+  expect(entities[0].endAngle).toBeCloseTo(1.8, 10);
+ });
+}

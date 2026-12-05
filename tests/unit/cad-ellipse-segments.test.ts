@@ -111,6 +111,26 @@ describe('elliptic arcs, pie sectors and chord segments', () => {
     assert.equal(shape.meta.omsObjectName, 'Pie sector'); assert.equal(f.history.length, 2);
     f.editor.bailToMark(f.history[0].id); assert.equal(f.shapes.size, 0);
   });
+  it('applies the clockwise open span as an exact native arc with document scaling', () => {
+    const f = editorFixture();
+    const settings = { ...DEFAULT_CAD_SETTINGS, unit: 'cm' as const, scale: 10, originX: 240, originY: -150 };
+    const plan = prepareEllipseSegment(f.editor, settings, { ...options, width: 10, height: 6, centerX: 2, centerY: -4,
+      startAngle: 0, endAngle: 90, rotation: 90, clockwise: true });
+    near(plan.widthMm, 60);
+    near(plan.heightMm, 100);
+    assert.ok(applyCadPlan(f.editor, plan));
+    const shape = [...f.shapes.values()][0];
+    assert.equal(shape.type, 'cad-arc');
+    const center = canvasPointToCad(shape, settings);
+    near(center.x, 2);
+    near(center.y, -4);
+    near(shape.rotation, -Math.PI / 2);
+    near(shape.props.radiusY / shape.props.radius, 0.6);
+    assert.equal(shape.props.startAngle, 90);
+    assert.equal(shape.props.endAngle, 360);
+    f.editor.bailToMark(f.history[0].id);
+    assert.equal(f.shapes.size, 0);
+  });
   it('rejects oversize and out-of-bounds geometry before mutating the document', () => {
     const f = editorFixture();
     assert.throws(() => prepareEllipseSegment(f.editor, DEFAULT_CAD_SETTINGS, { ...options, width: 1_000_001 }), /ellipse-size/);

@@ -34,9 +34,10 @@ describe('2D DXF exporter compatibility',()=>{
  });
  it('keeps circular geometry elliptical under a nonuniform block transform',()=>{
   const plan=prepareCadImport(fixture().editor,settings,dxf('0\nINSERT\n2\nPART\n41\n2\n42\n1\n','0\nBLOCK\n2\nPART\n0\nCIRCLE\n10\n0\n20\n0\n40\n50\n0\nENDBLK\n'),{keepCoordinates:true});
-  // Each opposing extremum uses the importer's 0.002 mm approximation budget.
-  assert.equal(plan.omitted.length,0);assert.ok(Math.abs(plan.widthMm-200)<0.004);
-  assert.ok(Math.abs(plan.heightMm-100)<0.004);assert.equal(plan.shapes?.[0].type,'cad-bezier');
-  assert.deepEqual(plan.warnings,['import-curves-approximated']);
+  assert.deepEqual(plan.omitted, []);
+  assert.ok(Math.abs(plan.widthMm - 200) < 1e-8);
+  assert.ok(Math.abs(plan.heightMm - 100) < 1e-8);
+  assert.equal(plan.shapes?.[0].type, 'cad-ellipse');
+  assert.deepEqual(plan.warnings, []);
  });
 });

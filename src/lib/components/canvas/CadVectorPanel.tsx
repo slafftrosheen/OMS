@@ -12,9 +12,11 @@ import { prepareVectorExportWithAssets } from "./cad-vector-export-client";
 import { PdfPlatePreview } from './PdfPlatePreview';
 import { MAX_PRESS_PROFILE_BYTES, readPressProfile, type PressProfile } from './cad-press-profile';
 import type { PdfColourOutput } from './cad-pdf-inks';
-import { VectorArtwork } from "./VectorArtwork";
+import { VectorArtwork, VectorPathArtwork } from "./VectorArtwork";
 import React, { useEffect, useRef, useState } from "react";
 import { useEditor, useValue } from "@tldraw/tldraw";
+import { cadArcBounds, degreesToRadians, type CadArcGeometry } from "./cad-arc-geometry";
+import { cadArcPath } from "./cad-shape-appearance";
 import { curveBounds, curvePathData } from "./cad-curves";
 import {
   applyCadPlan,
@@ -148,9 +150,12 @@ function Preview({
     setAck(false);
     setFailed(false);
   }, [review]);
-  const { plan } = review,
-    bounds = review.previewBounds ?? curveBounds(plan.contours),
-    minimumSpan = review.previewBounds ? 1e-6 : 1,
+  const { plan } = review;
+  const nativeArc = plan.shapes?.length === 1 && plan.shapes[0].type === 'cad-arc' ? plan.shapes[0] : null;
+  const arc = nativeArc ? nativeArc.props as unknown as CadArcGeometry : null;
+  const analyticBounds = nativeArc && arc ? cadArcBounds(arc, nativeArc, nativeArc.rotation ?? 0) : null;
+  const bounds = review.previewBounds ?? analyticBounds ?? curveBounds(plan.contours),
+    minimumSpan = review.previewBounds || analyticBounds ? 1e-6 : 1,
     padding = Math.max(bounds.w, bounds.h, minimumSpan) * 0.05;
   const stale = review.key !== inputKey || plan.revision !== revision;
   return (
@@ -170,7 +175,12 @@ function Preview({
             viewBox={`${bounds.x - padding} ${bounds.y - padding} ${Math.max(bounds.w, minimumSpan) + 2 * padding} ${Math.max(bounds.h, minimumSpan) + 2 * padding}`}
           >
             {review.originalContours && <path d={curvePathData(review.originalContours)} fill="none" stroke="#6b7280" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" opacity={0.7} />}
-            {plan.shapes?.map((s, i) => {
+            {arc && nativeArc ? (
+              <g transform={`translate(${nativeArc.x} ${nativeArc.y}) rotate(${(nativeArc.rotation ?? 0) / degreesToRadians})`}>
+                <VectorPathArtwork id="preview-arc" data={cadArcPath(arc)} fillRule="nonzero"
+                  paint={{ ...vectorPaint(nativeArc.meta ?? {}), fill: "none" }} />
+              </g>
+            ) : plan.shapes?.map((s, i) => {
               if (s.type !== "cad-bezier") return null;
               const p = vectorPaint(s.meta ?? {});
               return (
@@ -201,8 +211,10 @@ function Preview({
         </>}
         <dt>{t("paths")}</dt>
         <dd>{plan.contours.length}</dd>
-        <dt>{t("nodes")}</dt>
-        <dd>{plan.contours.reduce((n, c) => n + c.nodes.length, 0)}</dd>
+        {!nativeArc && <>
+          <dt>{t("nodes")}</dt>
+          <dd>{plan.contours.reduce((n, c) => n + c.nodes.length, 0)}</dd>
+        </>}
         <dt>{t("bounds")}</dt>
         <dd>
           {Number(plan.widthMm.toFixed(3))} × {Number(plan.heightMm.toFixed(3))}
@@ -794,7 +806,6 @@ export function VectorPaintControls({ settings, revision, disabled, focusSequenc
   </details>;
 }
 
-/** Corel-style elliptic arcs and closed sectors share the curve editing/export pipeline. */
 export function EllipseSegmentControls({ settings, revision, disabled, focusSequence }: Props) {
   const editor = useEditor(), t = useVectorText();
   const section = useRef<HTMLDetailsElement>(null);

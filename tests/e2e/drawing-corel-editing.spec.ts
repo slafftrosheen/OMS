@@ -615,3 +615,38 @@ for (const mode of ['idea', 'order']) {
     expect(await arc()).toEqual(changed);
   });
 }
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} creates a native clockwise span from the Ellipse menu preview`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    await page.evaluate(() => (window as any).__drawingFixture.conicTrimSample('circle'));
+    const before = (await scene(page)).shapes;
+    await page.locator('[data-drawing-menu="object"] > summary').click();
+    const geometry = page.locator('[data-drawing-menu="object"] [data-drawing-submenu="shapeProperties"]');
+    await geometry.locator(':scope > summary').click();
+    await geometry.locator('[data-command="ellipseSegments"]').click();
+    const panel = page.getByTestId('vector-ellipse-segment');
+    await panel.getByRole('combobox', { name: 'Shape type', exact: true }).selectOption('arc');
+    await panel.getByLabel('Clockwise · use the other sweep').check();
+    await panel.getByLabel('Rotation (°)', { exact: true }).fill('25');
+    await panel.getByRole('button', { name: 'Prepare preview', exact: true }).click();
+    const review = panel.getByTestId('vector-review');
+    await expect(review.locator('svg path[stroke]:not([stroke="none"])')).toHaveAttribute('d', /^M.+ A/);
+    expect((await scene(page)).shapes).toEqual(before);
+    await panel.getByLabel('Rotation (°)', { exact: true }).fill('35');
+    await expect(review.getByTestId('vector-apply')).toBeDisabled();
+    await panel.getByRole('button', { name: 'Prepare preview', exact: true }).click();
+    await review.getByTestId('vector-apply').click();
+    const shape = (await scene(page)).shapes.find(shape => shape.type === 'cad-arc');
+    expect(shape.rotation).toBeCloseTo(-35 * Math.PI / 180, 8);
+    expect(shape.props).toMatchObject({ startAngle: 90, endAngle: 360 });
+    expect(shape.props.radiusY / shape.props.radius).toBeCloseTo(0.75, 12);
+    await page.getByTestId('drawing-undo').click();
+    expect((await scene(page)).shapes).toEqual(before);
+    await page.getByTestId('drawing-redo').click();
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    expect((await scene(page)).shapes.find(item => item.id === shape.id)).toEqual(shape);
+  });
+}

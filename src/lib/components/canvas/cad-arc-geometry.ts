@@ -60,3 +60,37 @@ export function closestArcParameter(point: CadPoint, arc: CadArcGeometry): { ang
   const refined = (lo + hi) / 2, delta = distance(refined);
   return delta < best ? { angle: refined, distance: delta } : { angle, distance: best };
 }
+
+/** Recover principal axes from an affine image of u cos(t) + v sin(t).
+ * The result uses the canvas convention of counterclockwise CAD parameters. */
+export function cadArcFromBasis(u: CadPoint, v: CadPoint, start: number, sweep: number) {
+  const scale = Math.max(Math.hypot(u.x, u.y), Math.hypot(v.x, v.y));
+  if (!Number.isFinite(scale) || scale === 0) return null;
+  const ux = u.x / scale, uy = u.y / scale, vx = v.x / scale, vy = v.y / scale;
+  const determinant = ux * vy - uy * vx;
+  const difference = ux * ux + uy * uy - vx * vx - vy * vy;
+  const twiceDot = 2 * (ux * vx + uy * vy);
+  const equalAxes = Math.hypot(difference, twiceDot) <= 64 * Number.EPSILON;
+  const phase = equalAxes ? 0 : Math.atan2(twiceDot, difference) / 2;
+  const c = Math.cos(phase), s = Math.sin(phase);
+  const x = ux * c + vx * s, y = uy * c + vy * s;
+  const major = Math.hypot(x, y), minor = Math.abs(determinant) / major;
+  // A rank-one projection is a retraced line with no valid ellipse axis.
+  if (!(minor > major * 64 * Number.EPSILON)) return null;
+  const radius = major * scale, radiusY = (equalAxes ? major : Math.min(minor, major)) * scale;
+  const rotation = Math.atan2(y, x);
+  const parameter = determinant < 0 ? start - phase : phase - start - sweep;
+  const startAngle = normalizeCadAngle(parameter / degreesToRadians);
+  return { rotation, radius, radiusY, startAngle, endAngle: startAngle + sweep / degreesToRadians };
+}
+
+export function cadArcBounds(arc: CadArcGeometry, center: CadPoint, rotation: number) {
+  const c = Math.cos(rotation), s = Math.sin(rotation);
+  const points = arcExtrema(arc, rotation).map(angle => {
+    const { x, y } = arcPoint(arc, angle);
+    return { x: center.x + c * x - s * y, y: center.y + s * x + c * y };
+  });
+  const xs = points.map(p => p.x), ys = points.map(p => p.y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
