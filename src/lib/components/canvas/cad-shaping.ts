@@ -9,9 +9,10 @@ import { makeCadPlan, CadOperationError, type CadPlan } from './cad-plans';
 import { newCadOutlinePaint } from './drawing-outline-defaults';
 import { offsetOpenPolyline } from './cad-open-offset';
 import { prepareMidline, type MidlineMatching, type MidlinePairing } from './cad-midline';
+import { prepareCommonTangentPlan, type CommonTangentFamily } from './cad-common-tangents';
 import type { CadArcShape } from './shapes/CadShapes';
 
-export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary', 'offset', 'midline'] as const;
+export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary', 'offset', 'midline', 'commonTangents'] as const;
 export type ShapingOperation = typeof shapingOperations[number];
 
 export function isShapingOperation(value: string | undefined): value is ShapingOperation {
@@ -33,6 +34,7 @@ export interface CadShapingOptions {
   keepTrimCutters?: boolean;
   midlinePairing?: MidlinePairing;
   midlineMatching?: MidlineMatching;
+  tangentFamily?: CommonTangentFamily;
 }
 const SCALE = 10000;
 
@@ -76,9 +78,9 @@ function clip(a: Polygon[], b: Polygon[], operation: number, evenOdd = false, ex
   return result;
 }
 export function prepareCadShaping(editor: Editor, settings: CadSettings, options: CadShapingOptions): CadPlan {
-  const shapes = cadSelectedShapes(editor, true),
-    factor = cadMmPerPixel(settings),
-    tolerance = options.toleranceMm;
+  const shapes = cadSelectedShapes(editor, true);
+  if (options.operation === 'commonTangents') return prepareCommonTangentPlan(editor, settings, shapes, options.tangentFamily ?? 'all');
+  const factor = cadMmPerPixel(settings), tolerance = options.toleranceMm;
   if (
     !isShapingOperation(options.operation) ||
     !Number.isFinite(tolerance) ||
@@ -117,7 +119,7 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
     const { contour, sampled, fitted } = prepareMidline(sourceCurves[0][0], sourceCurves[1][0], tolerance / factor,
       { pairing: options.midlinePairing, matching: options.midlineMatching });
     return makeCadPlan(editor, settings, [contour], {
-      sourceIds: ids, removeIds, name: 'CAD midline',
+      sourceIds: ids, removeIds, name: 'CAD midline', reviewContext: sourceCurves.flat(),
       shapes: [sourceCurveResult(editor, reference, [contour], 'nonzero')],
       warnings: [...(sampled ? [fitted ? 'midline-fitted' : 'midline-sampled'] : []), ...cadReferencePaintWarnings(editor, shapes, reference)]
     });

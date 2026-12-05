@@ -55,6 +55,8 @@ function canChange(editor: Editor, selection = true) {
 }
 function errorLabel(error: unknown, fallback: CadAdvancedLabel = 'failed'): CadAdvancedLabel {
   const code = (error as { code?: string })?.code ?? (error as Error)?.message;
+  if (code === 'tangent-sources') return 'tangentHelp';
+  if (code === 'tangent-empty') return 'tangentEmpty';
   return ({ 'spline-fit-only': 'splineFitOnly', 'spline-fit-points': 'splineFitPoints', 'spline-discontinuous': 'splineDiscontinuous', 'spline-control-points': 'splineControlPoints', 'spline-count': 'splineCount', 'spline-knots': 'splineKnots', 'spline-weights': 'splineWeights', 'spline-degree': 'splineDegree', 'spline-closure': 'splineClosure', 'spline-limit': 'splineLimit', 'join-selection': 'joinHelp', 'join-gap': 'joinGapError', 'arc-text-fit': 'arcTextFit', 'arc-text-advance': 'arcTextAdvance', 'arc-text-line': 'arcTextLine', 'arc-text-layout': 'unsupportedFont', 'guide-selection': 'guideSelection', 'guide-source': 'guideSource', 'guide-fit': 'guideTextFit', 'guide-tangent': 'guideTextTangent', 'guide-limit': 'guideTextLimit', 'guide-layout': 'unsupportedFont', 'fill-rule': 'compoundFailed', 'midline-pair': 'midlineHelp', 'offset-open': 'offsetOpenHelp', 'offset-collapse': 'offsetCollapse', 'mixed-parents': 'mixedParents', 'mixed-clips': 'mixedClips', 'conversion-native-style': 'convertNativeStyle', empty: 'empty', readonly: 'blocked', locked: 'blocked', font: 'invalidFont', 'missing-glyph': 'unsupportedFont', unit: 'unitRequired', format: 'invalidDxf', unsupported: 'unsupported', stale: 'stale', geometry: 'invalid', selection: 'selectionHelp', open: 'selectionHelp', limit: 'limit', capacity: 'limit', bound: 'bound' } as Record<string, CadAdvancedLabel>)[code ?? ''] ?? fallback;
 }
 function warningLabel(code: string): CadAdvancedLabel {
@@ -183,7 +185,8 @@ function PlanReview({ review, inputKey, revision, disabled, onApplied, blocked =
 }) {
   const editor = useEditor(); const { label } = useCadAdvancedText();
   const plan = review.plan; const stale = plan.revision !== revision || review.inputKey !== inputKey;
-  const bounds = curveBounds(plan.contours);
+  const context = plan.reviewContext ?? [];
+  const bounds = curveBounds([...plan.contours, ...context]);
   const padding = Math.max(bounds.w, bounds.h, 1) * 0.06;
   const closed = plan.contours.filter(contour => contour.closed).length;
   const hasGeometry = plan.contours.length > 0;
@@ -191,10 +194,13 @@ function PlanReview({ review, inputKey, revision, disabled, onApplied, blocked =
   return <div className="drawing-cad-report drawing-cad-plan" data-testid="drawing-cad-plan">
     <p className="drawing-cad-preview-title">{label('result')}</p>
     {hasGeometry && <svg className="drawing-cad-preview" role="img" aria-label={label('result')} viewBox={`${bounds.x - padding} ${bounds.y - padding} ${Math.max(bounds.w, 0.001) + padding * 2} ${Math.max(bounds.h, 0.001) + padding * 2}`}>
-      <path d={path} className={closed === plan.contours.length ? 'is-closed' : undefined} fillRule={plan.fillRule ?? 'evenodd'} vectorEffect="non-scaling-stroke" />
+      {context.length > 0 && <path d={curvePathData(context)} className="drawing-cad-preview-context"
+        data-testid="drawing-cad-source-preview" vectorEffect="non-scaling-stroke" />}
+      <path d={path} className={!context.length && closed === plan.contours.length ? 'is-closed' : undefined} fillRule={plan.fillRule ?? 'evenodd'} vectorEffect="non-scaling-stroke" />
       {markers?.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={padding / 4}
         fill="var(--bg-1)" stroke="var(--ink-primary)" vectorEffect="non-scaling-stroke" />)}
     </svg>}
+    {context.length > 0 && <p className="drawing-help">{label('sourcePreviewLegend')}</p>}
     <dl className="drawing-cad-values">
       <dt>{label('contours')}</dt><dd>{plan.contours.length}</dd>
       <dt>{label('closedContours')}</dt><dd>{closed}</dd>
@@ -592,22 +598,29 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
   const difference = isShapingDifference(operation);
   const [midlinePairing, setMidlinePairing] = useState<NonNullable<CadShapingOptions['midlinePairing']>>('auto');
   const [midlineMatching, setMidlineMatching] = useState<NonNullable<CadShapingOptions['midlineMatching']>>('auto');
+  const [tangentFamily, setTangentFamily] = useState<NonNullable<CadShapingOptions['tangentFamily']>>('all');
+  const tangents = operation === 'commonTangents';
   const [review, setReview] = useState<Review | null>(null); const [message, setMessage] = useState<CadAdvancedLabel | ''>(''); const [failed, setFailed] = useState(false);
   useEffect(() => { if (requestedOperation) { setOperation(requestedOperation); setMessage(''); } }, [requestedOperation, sequence]);
-  const inputKey = JSON.stringify([operation, tolerance, values.offset, join, keepSources, keepTrimTarget, keepTrimCutters, targetId, midlinePairing, midlineMatching, settings]);
-  const valid = Number.isFinite(number(tolerance)) && number(tolerance) >= 0.001 && number(tolerance) <= 1 && (operation === 'midline' ? selected.length === 2 : selected.length >= (operation === 'offset' || operation === 'boundary' ? 1 : 2)) &&
+  const inputKey = JSON.stringify([operation, tolerance, values.offset, join, keepSources, keepTrimTarget, keepTrimCutters, targetId, midlinePairing, midlineMatching, tangentFamily, settings]);
+  const valid = (tangents || Number.isFinite(number(tolerance)) && number(tolerance) >= 0.001 && number(tolerance) <= 1) &&
+    (operation === 'midline' || tangents ? selected.length === 2 : selected.length >= (operation === 'offset' || operation === 'boundary' ? 1 : 2)) &&
     (operation !== 'offset' || Number.isFinite(number(values.offset)) && number(values.offset) !== 0 && Math.abs(number(values.offset)) <= 1_000_000) && (operation !== 'trim' || selected.some(shape => shape.id === targetId));
   return <details ref={section} className="drawing-cad-section" data-testid="drawing-cad-shaping">
     <summary>{label('shaping')}</summary>
-    <p className="drawing-help">{label(operation === 'midline' ? 'midlineHelp' : operation === 'boundary' ? 'boundaryHelp' : operation === 'frontMinusBack' ? 'frontMinusBackHelp' : operation === 'backMinusFront' ? 'backMinusFrontHelp' : 'selectionHelp')}</p>
+    <p className="drawing-help">{label(tangents ? 'tangentHelp' : operation === 'midline' ? 'midlineHelp' : operation === 'boundary' ? 'boundaryHelp' : operation === 'frontMinusBack' ? 'frontMinusBackHelp' : operation === 'backMinusFront' ? 'backMinusFrontHelp' : 'selectionHelp')}</p>
     <form onSubmit={event => {
       event.preventDefault(); if (!settings || !valid || disabled || !canChange(editor)) return;
       setMessage(''); setReview(null);
-      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, toleranceMm: number(tolerance), offset: number(values.offset), join, keepSources, keepTrimTarget, keepTrimCutters, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching }), inputKey }); }
+      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, toleranceMm: number(tolerance), offset: number(values.offset), join, keepSources, keepTrimTarget, keepTrimCutters, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching, tangentFamily }), inputKey }); }
       catch (error) { setFailed(true); setMessage(errorLabel(error)); }
     }}>
       <fieldset className="drawing-cad-fields" disabled={disabled || !settings}>
         <Field label={label('operation')}><select value={operation} onChange={event => { setOperation(event.target.value as typeof operation); setMessage(''); }}>{shapingOperations.map(value => <option key={value} value={value}>{label(value)}</option>)}</select></Field>
+        {tangents && <Field label={label('tangentFamily')}><select value={tangentFamily} data-testid="drawing-common-tangent-family"
+          onChange={event => { setTangentFamily(event.target.value as typeof tangentFamily); setMessage(''); }}>
+          <option value="all">{label('tangentAll')}</option><option value="outer">{label('tangentOuter')}</option><option value="crossed">{label('tangentCrossed')}</option>
+        </select></Field>}
         {operation === 'midline' && <>
           {selected.length === 2 && <p className="drawing-help">{label('midlineSources').replace(/\{(first|second)\}/g, (_match, key) => selected[key === 'first' ? 0 : 1].name)}</p>}
           <Field label={label('midlinePairing')}><select value={midlinePairing} data-testid="drawing-midline-pairing" onChange={event => { setMidlinePairing(event.target.value as typeof midlinePairing); setMessage(''); }}>
@@ -624,15 +637,15 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
           <Field label={label('join')}><select value={join} onChange={event => setJoin(event.target.value as typeof join)}>{(['round', 'miter', 'square'] as const).map(value => <option key={value} value={value}>{label(value)}</option>)}</select></Field>
           <p className="drawing-help">{label('offsetHelp')}</p>
         </>}
-        <Field label={label('tolerance')}><input type="number" required step="any" min="0.001" max="1" value={tolerance} aria-invalid={!Number.isFinite(number(tolerance)) || number(tolerance) < 0.001 || number(tolerance) > 1} onChange={event => setTolerance(event.target.value)} /></Field>
+        {!tangents && <Field label={label('tolerance')}><input type="number" required step="any" min="0.001" max="1" value={tolerance} aria-invalid={!Number.isFinite(number(tolerance)) || number(tolerance) < 0.001 || number(tolerance) > 1} onChange={event => setTolerance(event.target.value)} /></Field>}
         {difference ? <>
           <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimTarget} onChange={event => setKeepTrimTarget(event.target.checked)} /><span>{label('keepTrimTarget')}</span></label>
           <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimCutters} onChange={event => setKeepTrimCutters(event.target.checked)} /><span>{label('keepTrimCutters')}</span></label>
-        </> : operation !== 'boundary' && <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>}
+        </> : operation !== 'boundary' && !tangents && <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>}
         <button type="submit" disabled={!valid}>{label('preview')}</button>
       </fieldset>
     </form>
-    {operation !== 'midline' && <p className="drawing-help">{label('shapingHelp')}</p>}
+    {operation !== 'midline' && !tangents && <p className="drawing-help">{label('shapingHelp')}</p>}
     {review && <PlanReview review={review} inputKey={inputKey} revision={revision} disabled={disabled || !settings} onApplied={success => { setFailed(!success); setMessage(success ? 'applied' : 'failed'); if (success) setReview(null); }} />}
     <Message value={message} error={failed} />
   </details>;

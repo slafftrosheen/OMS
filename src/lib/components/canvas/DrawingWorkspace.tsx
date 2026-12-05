@@ -1463,6 +1463,7 @@ export function DrawingChrome() {
       case 'outlineColor': return cad('outlineColor');
       case 'contour': return cad('offset');
       case 'midline': return cad('midline');
+      case 'commonTangents': return cad('commonTangents');
       case 'radial': return make(true, () => openArrange('radial'));
       case 'repeatPath': return make(true, () => openArrange('pathRepeat'));
       case 'lettering': return cad('lettering');

@@ -1,10 +1,78 @@
 import {test,expect} from '@playwright/test';
-import DxfParser, { type IEllipseEntity } from 'dxf-parser';
+import DxfParser, { type IEllipseEntity, type ILineEntity, type ILwpolylineEntity } from 'dxf-parser';
 import { makePressTestProfile, pressTestRecipe } from '../helpers/press-profile';
 import {readFileSync} from 'node:fs';
 import {jsPDF} from 'jspdf';
 const dxf=readFileSync('tests/fixtures/cad/production-reference.dxf');
 const fileId='22222222-2222-4222-8222-222222222222';
+for (const mode of ['idea', 'order']) for (const command of ['commonTangents', 'midline'] as const) {
+  test(`${mode} reviews and exports ${command === 'midline' ? 'a closed centreline' : 'common tangents'} from Effects`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-cad-toggle').click();
+    await page.getByTestId('drawing-cad-apply').click();
+    const task = page.getByTestId('drawing-cad-task');
+    await task.selectOption('files');
+    const intake = page.getByTestId('drawing-cad-import');
+    await intake.locator('summary').click();
+    const circle = (x: number) => [0, 'CIRCLE', 10, x, 20, 0, 40, 20];
+    const loop = (points: number[][]) => [0, 'LWPOLYLINE', 90, points.length, 70, 1, ...points.flatMap(([x, y]) => [10, x, 20, y])];
+    const source = [0, 'SECTION', 2, 'HEADER', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES',
+      ...(command === 'midline'
+        ? [...loop([[0, 0], [100, 0], [100, 40], [0, 40]]), ...loop([[100, 100], [100, 60], [0, 60], [0, 100]])]
+        : [...circle(0), ...circle(150)]),
+      0, 'ENDSEC', 0, 'EOF', '',
+    ].join('\n');
+    await intake.getByLabel('DXF file', { exact: true }).setInputFiles({
+      name: 'construction.dxf', mimeType: 'application/dxf', buffer: Buffer.from(source),
+    });
+    await intake.getByRole('button', { name: 'Prepare preview', exact: true }).click();
+    await intake.getByTestId('drawing-cad-apply-plan').click();
+    const scene = () => page.evaluate(() => (window as any).__drawingFixture.inspect());
+    const before = (await scene()).shapes;
+    const effects = page.locator('[data-drawing-menu="effects"]');
+    await effects.locator(':scope > summary').click();
+    await effects.locator(`[data-command="${command}"]`).click();
+    const shaping = page.getByTestId('drawing-cad-shaping');
+    const prepare = shaping.getByRole('button', { name: 'Prepare preview', exact: true });
+    await prepare.click();
+    const review = shaping.getByTestId('drawing-cad-plan');
+    await expect(review.getByTestId('drawing-cad-source-preview')).toHaveAttribute('d', /^M.+M/s);
+    expect((await scene()).shapes).toEqual(before);
+    const modeField = command === 'midline' ? 'drawing-midline-matching' : 'drawing-common-tangent-family';
+    await shaping.getByTestId(modeField).selectOption(command === 'midline' ? 'length' : 'outer');
+    await expect(review.getByTestId('drawing-cad-apply-plan')).toBeDisabled();
+    await prepare.click();
+    await review.getByTestId('drawing-cad-apply-plan').click();
+    const selected = (await scene()).selected;
+    expect(selected).toHaveLength(command === 'midline' ? 1 : 2);
+    expect((await scene()).shapes.filter((shape: any) => !selected.includes(shape.id))).toEqual(before);
+    await task.selectOption('files');
+    await page.getByTestId('drawing-cad-review').click();
+    const ready = page.waitForEvent('download');
+    await page.getByTestId('drawing-cad-download').click();
+    const entities = new DxfParser().parseSync(readFileSync((await (await ready).path())!, 'utf8'))!.entities;
+    if (command === 'midline') {
+      expect(entities).toHaveLength(1);
+      const loop = entities[0] as ILwpolylineEntity;
+      expect(loop.type).toBe('LWPOLYLINE');
+      expect(loop.shape).toBe(true);
+      expect(loop.vertices).toHaveLength(4);
+      expect(loop.vertices.map(point => point.y).sort((a, b) => a - b)).toEqual([30, 30, 70, 70]);
+    } else {
+      const lines = entities as ILineEntity[];
+      expect(lines).toHaveLength(2);
+      for (const line of lines) {
+        expect(line.type).toBe('LINE');
+        expect(line.vertices.map(point => point.x)).toEqual([0, 150]);
+        expect(line.vertices[0].y).toBe(line.vertices[1].y);
+        expect(Math.abs(line.vertices[0].y)).toBe(20);
+      }
+    }
+    await page.getByTestId('drawing-undo').click();
+    expect((await scene()).shapes).toEqual(before);
+  });
+}
 for (const mode of ['idea', 'order']) {
  test(`${mode} recovers original CDR bytes after editing an imported page`, async ({page}) => {
   const file = Buffer.from([82,73,70,70,8,0,0,0,67,68,82,55,1,2,3,4]);

@@ -154,6 +154,7 @@ export const drawingCommands = {
   // Effects
   contour: { icon: 'fx-contour', keys: 'Ctrl+F9' },
   midline: { icon: 'fx-midline' },
+  commonTangents: { icon: 'fx-tangents' },
   radial: { icon: 'fx-radial' },
   repeatPath: { icon: 'fx-repeat' },
   lettering: { icon: 'lettering' },
@@ -204,7 +205,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
     { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'ellipseSegments'] },
     '-', { sub: 'appearance', items: ['paint', 'gradientFill', 'printInks', '-', 'outline', 'outlineColor', 'copyProperties'] },
   ] },
-  { id: 'effects', items: ['contour', 'midline', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
+  { id: 'effects', items: ['contour', 'midline', 'commonTangents', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
   { id: 'bitmaps', items: ['trace'] },
   { id: 'text', items: ['textDocker', 'fonts', 'findReplace', '-', 'fitTextPath', 'convert', 'lettering'] },
   { id: 'tools', items: [

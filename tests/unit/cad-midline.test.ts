@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { prepareMidline } from '../../src/lib/components/canvas/cad-midline';
-import { cubicPoints, flattenContours, mapContours, nodeAt, splitCubic, validContours, type CadContour } from '../../src/lib/components/canvas/cad-curves';
+import { arcContour, cubicPoints, curveBounds, flattenContours, mapContours, nodeAt, splitCubic, validContours, type CadContour } from '../../src/lib/components/canvas/cad-curves';
 import type { CadPoint } from '../../src/lib/components/canvas/cad-settings';
 
 const near = (a: number, b: number, tolerance = 1e-7) => assert.ok(Math.abs(a - b) <= tolerance, `${a} != ${b}`);
@@ -31,6 +31,43 @@ function deviation(points: CadPoint[], target: CadPoint[]) {
 }
 
 describe('midline correspondence and editable curve fitting', () => {
+  it('aligns closed loops with shifted seams and opposite winding without flattening the controls', () => {
+    const a = arcContour(0, 0, 20, 10, 0, Math.PI * 2);
+    const b = arcContour(100, 50, 40, 20, Math.PI / 2, -Math.PI * 2);
+    const before = structuredClone([a, b]);
+    const result = prepareMidline(a, b, .02);
+    assert.equal(result.reversed, true);
+    assert.equal(result.sampled, false);
+    assert.equal(result.contour.closed, true);
+    assert.equal(result.contour.nodes.length, 4);
+    const expected = arcContour(50, 25, 30, 15, 0, Math.PI * 2);
+    for (const [i, node] of result.contour.nodes.entries()) {
+      for (const field of ['x', 'y', 'inX', 'inY', 'outX', 'outY'] as const) near(node[field], expected.nodes[i][field]);
+    }
+    assert.deepEqual([a, b], before);
+  });
+
+  it('aligns by distance when a closed loop starts within a segment of the second loop', () => {
+    const a = { ...path([[50, 0], [100, 0], [100, 60], [0, 60], [0, 0]]), closed: true };
+    const b = { ...path([[150, 100], [150, 160], [250, 160], [250, 100]]), closed: true };
+    const result = prepareMidline(a, b, .02);
+    assert.equal(result.reversed, true);
+    assert.equal(result.sampled, true);
+    assert.equal(result.contour.closed, true);
+    assert.deepEqual(result.contour.nodes.map(p => [p.x, p.y]), [[125, 50], [175, 50], [175, 110], [75, 110], [75, 50]]);
+  });
+
+  it('fits a sampled closed curve without introducing an open seam', () => {
+    const a = arcContour(0, 0, 100, 55, 0, Math.PI * 2);
+    const b = arcContour(10, -20, 100, 55, Math.PI, -Math.PI * 2, Math.PI / 4);
+    const result = prepareMidline(a, b, .1, { matching: 'length' });
+    assert.equal(result.contour.closed, true);
+    assert.equal(result.fitted, true);
+    const bounds = curveBounds([result.contour]);
+    near(bounds.x, -95, .1); near(bounds.y, -65, .1);
+    near(bounds.w, 200, .15); near(bounds.h, 110, .15);
+  });
+
   it('lets the user override endpoint pairing without mutating either source', () => {
     const a = path([[0, 0], [100, 0]]), b = path([[160, 100], [20, 120]]), before = structuredClone([a, b]);
     const auto = prepareMidline(a, b, .05), same = prepareMidline(a, b, .05, { pairing: 'same' });
@@ -80,7 +117,7 @@ describe('midline correspondence and editable curve fitting', () => {
     assert.equal(corner.mode, 'corner');
   });
 
-  it('rejects invalid correspondence, closed sources, degenerate results and nonpositive tolerance', () => {
+  it('rejects invalid correspondence, mixed open and closed sources, degenerate results and nonpositive tolerance', () => {
     const a = path([[0, 0], [100, 0]]), b = path([[100, 100], [0, 100]]);
     assert.throws(() => prepareMidline(a, b, .05, { pairing: 'unknown' as any }), /midline-pair/);
     assert.throws(() => prepareMidline(a, b, .05, { matching: 'unknown' as any }), /midline-pair/);

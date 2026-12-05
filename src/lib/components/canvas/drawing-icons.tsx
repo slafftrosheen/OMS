@@ -60,6 +60,7 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   'fx-shaping': <><rect x="3" y="3" width="11" height="11" /><circle cx="15" cy="15" r="6" /></>,
   'artwork-clip': <><rect x="4" y="4" width="14" height="14" rx="1" /><path d="M18 8a7 7 0 0 0-10 10" /><path d="M18 8a7 7 0 1 1-10 10" strokeDasharray="2 2" /></>,
   'fx-midline': <><path d="M3 6c6 0 12 12 18 12M3 2c6 0 12 12 18 12" /><path d="M3 4c6 0 12 12 18 12" strokeDasharray="2 2" /></>,
+  'fx-tangents': <><circle cx="7" cy="12" r="4" /><circle cx="17" cy="12" r="4" /><path d="M7 8h10M7 16h10" /></>,
   lettering: <><path d="M3 18c4-8 14-8 18 0" strokeDasharray="2 2" /><path d="M8 13V7m-2 0h4M12 11V5m-2 0h4M16 13V7m-2 0h4" /></>,
   // Colour and production
   eyedropper: <><path d="m14 4 6 6-2 2-6-6Z" /><path d="m12 6-8 8v4l2 2h4l8-8" /><path d="M16 2l6 6" /></>,

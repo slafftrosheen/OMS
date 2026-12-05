@@ -22,6 +22,14 @@ The **Text** docker offers **New outline lettering…**, including when no text 
 
 The shared CAD docker has a **CAD task** selector: **Create geometry & text**, **Edit curves & shapes**, **Document & measurements**, and **Import / export DXF**. Only the selected task is visible; switching tasks retains drafts and prepared previews. File → DXF opens interchange, Layout → Document opens settings, F10 opens nodes, and Ctrl/Command+Q opens selected-text conversion or geometry conversion. Object → Arrange contains stacking, rotation, mirror, alignment and distribution commands.
 
+## Centrelines and common tangents
+
+Select two open paths or two closed paths and choose **Effects → Centreline**. Closed paths with matching node counts align their starting points and pair the nodes around the loop. This preserves the averaged Bézier handles. For differently spaced nodes, use **Distance along each path**. The result follows corresponding distances around each loop and the preview reports when it uses sampled segments or fitted Béziers. Choose the path direction if the automatic pairing is unsuitable. Each source must be a single contour.
+
+Select two circles or circular arcs and choose **Effects → Common tangents**. **Outer** connects the same side of both curves and **Crossed** connects opposite sides. **All available** shows both families where the geometry permits them. The preview only offers segments whose two contact points lie on the drawn curves. Apply creates separate editable segments with the current outline settings and keeps the selected curves. The segments export as DXF LINE entities.
+
+Both previews show the source paths as dashed outlines. Applying the reviewed geometry is one undo step.
+
 ## Circular outline lettering
 
 Open **Text → New outline lettering…** and choose **Baseline → Circular arc**. Radius uses the current drawing units; **Centre X/Y** positions the circle centre, and **Straight outline height** sizes the unbent ink before placing letters. Each shaped glyph rotates onto the baseline without warping its contours or Bézier controls. The resulting bounding-box height is generally different from the straight height. Radius is never changed automatically to fit the text.

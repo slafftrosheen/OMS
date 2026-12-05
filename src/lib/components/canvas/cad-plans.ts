@@ -27,6 +27,8 @@ export interface CadPlannedShape {
 export interface CadPlan {
   revision: string;
   contours: CadContour[];
+  /** Source geometry shown in a preview. Only contours/shapes are committed. */
+  reviewContext?: CadContour[];
   fillRule?: 'evenodd' | 'nonzero';
   sourceIds: string[];
   removeIds: string[];

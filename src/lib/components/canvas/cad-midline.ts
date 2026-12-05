@@ -1,4 +1,4 @@
-import { CAD_CURVE_NODE_LIMIT, flattenContours, mapContours, mix, nodeAt, validContours, type CadContour } from './cad-curves';
+import { CAD_CURVE_NODE_LIMIT, curveBounds, flattenContours, mapContours, mix, nodeAt, validContours, type CadBezierNode, type CadContour } from './cad-curves';
 import { CadOperationError } from './cad-plans';
 import { CAD_MAX_COORDINATE, type CadPoint } from './cad-settings';
 import { fitTraceBoundary, MAX_TRACE_FIT_WORK } from './cad-trace-fit';
@@ -37,8 +37,9 @@ function sampler(entries: ReturnType<typeof stations>) {
 /** Preserve a real direction discontinuity even when fitting the sampled
  * result. A smooth imported subdivision is not an intentional corner. */
 function cornerAt(contour: CadContour, index: number): boolean {
-  if (index === 0 || index === contour.nodes.length - 1) return true;
-  const before = contour.nodes[index - 1], node = contour.nodes[index], after = contour.nodes[index + 1];
+  const { closed, nodes } = contour, count = nodes.length;
+  if (!closed && (index === 0 || index === count - 1)) return true;
+  const before = nodes[(index + count - 1) % count], node = nodes[index], after = nodes[(index + 1) % count];
   const previous = [{ x: node.x + node.inX, y: node.y + node.inY },
     { x: before.x + before.outX, y: before.y + before.outY }, before].find(p => distance(p, node) > 1e-8);
   const next = [{ x: node.x + node.outX, y: node.y + node.outY },
@@ -50,7 +51,7 @@ function cornerAt(contour: CadContour, index: number): boolean {
     Math.abs(incoming.x * outgoing.y - incoming.y * outgoing.x) > product * 1e-7;
 }
 
-function fitMidline(points: CadPoint[], corners: number[], tolerance: number): CadContour | null {
+function fitMidline(points: CadPoint[], corners: number[], tolerance: number, closed: boolean): CadContour | null {
   // The existing bounded fitter operates in pixel-like units. Center and scale
   // this construction so its error allowance has the same physical meaning at
   // any document scale, without letting large coordinates exceed its envelope.
@@ -64,13 +65,15 @@ function fitMidline(points: CadPoint[], corners: number[], tolerance: number): C
   if (normalizedTolerance < .01) return null;
   try {
     const fitted = fitTraceBoundary(points.map(p => ({ x: (p.x - origin.x) * scale, y: (p.y - origin.y) * scale })), {
-      tolerance: normalizedTolerance, closed: false, preserveCorners: false, forcedCorners: corners,
+      tolerance: normalizedTolerance, closed, preserveCorners: false, forcedCorners: corners,
       budget: { remaining: MAX_TRACE_FIT_WORK * 2 },
     });
     const [contour] = mapContours([fitted], p => ({ x: p.x / scale + origin.x, y: p.y / scale + origin.y }));
     // Endpoints are construction constraints, including at a large world origin.
-    Object.assign(contour.nodes[0], { x: points[0].x, y: points[0].y });
-    Object.assign(contour.nodes.at(-1)!, { x: points.at(-1)!.x, y: points.at(-1)!.y });
+    if (!closed) {
+      Object.assign(contour.nodes[0], { x: points[0].x, y: points[0].y });
+      Object.assign(contour.nodes.at(-1)!, { x: points.at(-1)!.x, y: points.at(-1)!.y });
+    }
     return validContours([contour]) ? contour : null;
   } catch (error) {
     // A too-demanding fit retains the bounded sampled result instead of
@@ -80,47 +83,136 @@ function fitMidline(points: CadPoint[], corners: number[], tolerance: number): C
   }
 }
 
+function reversedNode(n: CadBezierNode): CadBezierNode {
+  return { ...n, inX: n.outX, inY: n.outY, outX: n.inX, outY: n.inY };
+}
+
+/** Search all authored seam shifts for matched loops. The CAD node limit
+ * bounds work, and translation between rails must not affect pairing. */
+function alignLoopNodes(a: CadBezierNode[], b: CadBezierNode[], pairing: MidlinePairing) {
+  const count = a.length;
+  const shift = a.reduce((sum, node, i) => ({ x: sum.x + (node.x - b[i].x) / count, y: sum.y + (node.y - b[i].y) / count }), { x: 0, y: 0 });
+  const directions = pairing === 'auto' ? [1, -1] : [pairing === 'same' ? 1 : -1];
+  let best = Infinity, seam = 0, direction = directions[0];
+  for (const step of directions) for (let start = 0; start < count; start++) {
+    let score = 0;
+    for (let i = 0; i < count && score < best; i++) {
+      const peer = b[(start + count + i * step) % count];
+      score += (a[i].x - peer.x - shift.x) ** 2 + (a[i].y - peer.y - shift.y) ** 2;
+    }
+    if (score < best) { best = score; seam = start; direction = step; }
+  }
+  return { reversed: direction < 0, paired: a.map((_, i) => {
+    const node = b[(seam + count + i * direction) % count];
+    return direction < 0 ? reversedNode(node) : node;
+  }) };
+}
+
+function winding(points: CadPoint[]) {
+  const { x, y } = points[0];
+  return Math.sign(points.reduce((sum, p, i) => {
+    const q = points[(i + 1) % points.length];
+    return sum + (p.x - x) * (q.y - y) - (p.y - y) * (q.x - x);
+  }, 0));
+}
+
+/** Measure a full loop starting at a seam on a sampled edge. Preserve the
+ * source corners through seam insertion and traversal reversal. */
+function closeRail(points: CadPoint[], corners: number[], reverse = false, target?: CadPoint) {
+  const count = points.length, cornerSet = new Set(corners.map(index => index % count));
+  const step = reverse ? -1 : 1;
+  let start = 0, seam: CadPoint | undefined;
+  if (target) {
+    let best = Infinity;
+    for (let i = 0; i < count; i++) {
+      const next = (i + count + step) % count, a = points[i], b = points[next];
+      const dx = b.x - a.x, dy = b.y - a.y, squared = dx * dx + dy * dy;
+      const t = squared > 0 ? Math.max(0, Math.min(1, ((target.x - a.x) * dx + (target.y - a.y) * dy) / squared)) : 0;
+      const point = mix(a, b, t), gap = distance(target, point);
+      if (gap >= best) continue;
+      best = gap;
+      if (distance(point, a) <= 1e-8) { start = i; seam = undefined; }
+      else if (distance(point, b) <= 1e-8) { start = next; seam = undefined; }
+      else { start = next; seam = point; }
+    }
+  }
+  const ordered: CadPoint[] = seam ? [seam] : [], cornerIndices: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const index = (start + count + i * step) % count;
+    if (cornerSet.has(index)) cornerIndices.push(ordered.length);
+    ordered.push(points[index]);
+  }
+  ordered.push(ordered[0]);
+  return { points: ordered, corners: cornerIndices };
+}
+
 export function prepareMidline(a: CadContour, b: CadContour, tolerance: number, options: MidlineOptions = {}) {
-  const pairing = options.pairing ?? 'auto', matching = options.matching ?? 'auto';
-  if (!validContours([a]) || !validContours([b]) || a.closed || b.closed || !Number.isFinite(tolerance) || tolerance <= 0 ||
+  const pairing = options.pairing ?? 'auto', matching = options.matching ?? 'auto', closed = a.closed;
+  if (!validContours([a]) || !validContours([b]) || closed !== b.closed || !Number.isFinite(tolerance) || tolerance <= 0 ||
       !['auto', 'same', 'reverse'].includes(pairing) || !['auto', 'length'].includes(matching)) throw new CadOperationError('midline-pair');
   const first = a.nodes[0], last = a.nodes.at(-1)!, from = b.nodes[0], to = b.nodes.at(-1)!;
-  const reversed = pairing === 'reverse' || pairing === 'auto' && distance(first, from) + distance(last, to) > distance(first, to) + distance(last, from);
-  const paired = reversed ? [...b.nodes].reverse().map(n => ({ ...n, inX: n.outX, inY: n.outY, outX: n.inX, outY: n.inY })) : b.nodes;
+  let reversed = pairing === 'reverse' || !closed && pairing === 'auto' && distance(first, from) + distance(last, to) > distance(first, to) + distance(last, from);
+  let paired = !closed && reversed ? [...b.nodes].reverse().map(reversedNode) : b.nodes;
 
   if (matching === 'auto' && a.nodes.length === paired.length) {
+    if (closed) ({ paired, reversed } = alignLoopNodes(a.nodes, b.nodes, pairing));
     const nodes = a.nodes.map((node, i) => ({
       ...mix(node, paired[i], 0.5),
       inX: (node.inX + paired[i].inX) / 2, inY: (node.inY + paired[i].inY) / 2,
       outX: (node.outX + paired[i].outX) / 2, outY: (node.outY + paired[i].outY) / 2,
       mode: 'corner' as const
     }));
-    if (nodes.some((node, i) => i > 0 && distance(node, nodes[i - 1]) <= 1e-8))
+    if (nodes.some((node, i) => (closed || i > 0) && distance(node, nodes[(i + nodes.length - 1) % nodes.length]) <= 1e-8))
       throw new CadOperationError('midline-pair');
-    return { contour: { closed: false, nodes }, sampled: false, fitted: false, reversed };
+    return { contour: { closed, nodes }, sampled: false, fitted: false, reversed };
   }
 
-  const sources = [a, { closed: false, nodes: paired }];
-  const sourceCorners: number[][] = [[0], [0]];
-  const [left, right] = flattenContours(sources, tolerance / 4, CAD_CURVE_NODE_LIMIT + 2, (ci, segment, _first, last) => {
-    if (cornerAt(sources[ci], segment + 1)) sourceCorners[ci].push(last);
-  }).map(stations);
+  const sources = [a, { closed, nodes: paired }];
+  const sourceCorners: number[][] = closed ? [[], []] : [[0], [0]];
+  const samples = flattenContours(sources, tolerance / 4, CAD_CURVE_NODE_LIMIT + 2, (ci, segment, _first, last) => {
+    const index = (segment + 1) % sources[ci].nodes.length;
+    if (cornerAt(sources[ci], index)) sourceCorners[ci].push(last);
+  });
+  if (closed) {
+    if (samples.some(points => points.length < 3)) throw new CadOperationError('midline-pair');
+    const firstWinding = winding(samples[0]), secondWinding = winding(samples[1]);
+    if (pairing === 'auto' && firstWinding * secondWinding < 0) reversed = true;
+    const firstBounds = curveBounds([a]), secondBounds = curveBounds([b]);
+    const target = { x: first.x + (secondBounds.x + secondBounds.w / 2) - (firstBounds.x + firstBounds.w / 2),
+      y: first.y + (secondBounds.y + secondBounds.h / 2) - (firstBounds.y + firstBounds.h / 2) };
+    const loops = [closeRail(samples[0], sourceCorners[0]), closeRail(samples[1], sourceCorners[1], reversed, target)];
+    for (const [index, loop] of loops.entries()) {
+      samples[index] = loop.points;
+      sourceCorners[index] = loop.corners;
+    }
+  }
+  const [left, right] = samples.map(stations);
   const cornerProgress = new Set(sourceCorners.flatMap((indices, ci) => {
     const entries = ci === 0 ? left : right;
-    return indices.map(index => (entries.find(entry => entry.index >= index) ?? entries.at(-1)!).progress);
+    let station = 0;
+    return indices.map(index => {
+      while (station + 1 < entries.length && entries[station].index < index) station++;
+      return entries[station].progress;
+    });
   }));
   const progress = Array.from(new Set([...left, ...right].map(entry => entry.progress))).sort((a, b) => a - b);
   const leftAt = sampler(left), rightAt = sampler(right);
   const nodes: CadContour['nodes'] = [], corners: number[] = [];
   for (const fraction of progress) {
+    if (closed && fraction === 1) continue; // the implicit closing span owns the seam
     const point = mix(leftAt(fraction), rightAt(fraction), .5);
     const previous = nodes.at(-1);
     if (!previous || distance(previous, point) > 1e-8) nodes.push(nodeAt(point));
     if (cornerProgress.has(fraction)) corners.push(nodes.length - 1);
   }
-  if (nodes.length < 2) throw new CadOperationError('midline-pair');
+  if (closed && nodes.length > 1 && distance(nodes[0], nodes.at(-1)!) <= 1e-8) {
+    const seam = nodes.length - 1;
+    nodes.pop();
+    for (let i = 0; i < corners.length; i++) if (corners[i] === seam) corners[i] = 0;
+  }
+  if (nodes.length < (closed ? 3 : 2)) throw new CadOperationError('midline-pair');
   if (nodes.length > CAD_CURVE_NODE_LIMIT) throw new CadOperationError('limit');
   const curved = sources.some(source => source.nodes.some(node => Math.hypot(node.inX, node.inY, node.outX, node.outY) > 1e-8));
-  const fitted = curved ? fitMidline(nodes, corners, tolerance / 2) : null;
-  return { contour: fitted ?? { closed: false, nodes }, sampled: true, fitted: !!fitted, reversed };
+  const fitted = curved ? fitMidline(nodes, corners, tolerance / 2, closed) : null;
+  return { contour: fitted ?? { closed, nodes }, sampled: true, fitted: !!fitted, reversed };
 }
