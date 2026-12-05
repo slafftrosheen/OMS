@@ -49,19 +49,22 @@ export function nearestLinePoint(point: CadPoint, a: CadPoint, b: CadPoint): Cad
 }
 /** A point on the original cubic, with bounded search. Flattened drawing
  * vertices are never presented as endpoints or manufactured intersections. */
-export function nearestCubicPoint(point: CadPoint, points: CadPoint[]): CadPoint {
-  let best = points[0], bestDistance = distance(point, best), bestT = 0;
+export function nearestCubicParameter(point: CadPoint, points: CadPoint[]): number {
+  let bestDistance = distance(point, points[0]), bestT = 0;
   for (let i = 1; i <= 48; i++) {
     const p = cubicAt(points, i / 48), delta = distance(point, p);
-    if (delta < bestDistance) { best = p; bestDistance = delta; bestT = i / 48; }
+    if (delta < bestDistance) { bestDistance = delta; bestT = i / 48; }
   }
   let lo = Math.max(0, bestT - 1 / 48), hi = Math.min(1, bestT + 1 / 48);
   for (let i = 0; i < 40; i++) {
     const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
     if (distance(point, cubicAt(points, a)) < distance(point, cubicAt(points, b))) hi = b; else lo = a;
   }
-  const refined = cubicAt(points, (lo + hi) / 2);
-  return distance(point, refined) < bestDistance ? refined : best;
+  const refined = (lo + hi) / 2;
+  return distance(point, cubicAt(points, refined)) < bestDistance ? refined : bestT;
+}
+export function nearestCubicPoint(point: CadPoint, points: CadPoint[]): CadPoint {
+  return cubicAt(points, nearestCubicParameter(point, points));
 }
 function cubicMidpoint(points: CadPoint[]): CadPoint {
   const budget = { remaining: 20000 }, tolerance = Math.max(0.001, distance(points[0], points[3]) * 1e-6);

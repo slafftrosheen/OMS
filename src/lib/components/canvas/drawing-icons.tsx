@@ -9,6 +9,7 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   'free-transform': <><path d="m5 3 9 7-4.5.7L8 15Z" /><path d="M14 13h7v7h-7z" strokeDasharray="2 2" /><path d="m17 16 4-3" /></>,
   nodes: <><path d="M4 18C4 4 20 20 20 6"/><rect x="2" y="16" width="4" height="4"/><rect x="18" y="4" width="4" height="4"/></>,
   knife: <><path d="M3 21 14 10l3 3L6 21Z" /><path d="m14 10 5-5 2 2-4 6" /><path d="M2 12h5m2 0h2" strokeDasharray="2 2" /></>,
+  'cad-segment-trim': <><path d="M3 16h4m10 0h4M7 11v9m10-9v9"/><path d="M9 16h6" strokeDasharray="1 2"/><path d="m9 4 6 6m0-6-6 6"/></>,
   eraser: <path d="m4 15 10-12 8 7-10 12H9Zm4-5 9 8M3 22h19" />,
   zoom: <><circle cx="10" cy="10" r="6.5" /><path d="m15 15 6 6M7.5 10h5M10 7.5v5" /></>,
   hand: <path d="M7 11V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-5a2 2 0 0 1 4 0v9c0 5-3 7-6 7s-5-2-7-5l-3-5c-1-2 1-3 3-1l3 3" />,

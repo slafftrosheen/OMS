@@ -14,10 +14,11 @@ import {CadCircleTool,CadDimensionTool,CadHorizontalDimensionTool,CadVerticalDim
 import {CadAngularDimensionTool} from './CadAngularDimensionTool';
 import {CadRectangleTool,CadEllipseTool,CadPentagonTool,CadStarTool,CadTriangleTool,CadDiamondTool} from './CadBoxTool';
 import { CadKnifeTool } from './CadKnifeTool';
+import { CadSegmentTrimTool } from './CadSegmentTrimTool';
 import { CadGuideTool } from './CadGuideTool';
 import { CadBSplineTool } from './CadBSplineTool';
 import {CadArcThreePointTool,CadCurveThreePointTool,CadCircleThreePointTool,CadRectangleThreePointTool,CadEllipseThreePointTool} from './CadThreePointTool';
-import {CadConstructionOverlay} from './CadConstructionOverlay';
+import {CadConstructionOverlay, CadSegmentTrimOverlay} from './CadConstructionOverlay';
 import {CadNodeSelectionOverlay} from './CadNodeSelectionOverlay';
 import { DrawingPageSheet } from './DrawingPageSetup';
 import { DrawingRepeatOverlay } from './DrawingRepeatOverlay';
@@ -106,7 +107,7 @@ const customShapeUtils = [
 // selection handles remain inside tldraw's providers. Object menus go through
 // OMS guards, including locked descendants of a selected group.
 const drawingUi = {
-    OnTheCanvas: () => <><DrawingPageSheet/><DrawingRepeatOverlay/><DrawingPathRepeatOverlay/><DrawingMirrorCopyOverlay/><DrawingArtworkClipOverlay/><OrderFilePocketOverlays/><CadFreehandOverlay/><DrawingGuideOverlay/><CadConstructionOverlay/><CadNodeSelectionOverlay/><CadDrawingMeasurements/><DrawingPreflightOverlay/></>,
+    OnTheCanvas: () => <><DrawingPageSheet/><DrawingRepeatOverlay/><DrawingPathRepeatOverlay/><DrawingMirrorCopyOverlay/><DrawingArtworkClipOverlay/><OrderFilePocketOverlays/><CadFreehandOverlay/><DrawingGuideOverlay/><CadConstructionOverlay/><CadSegmentTrimOverlay/><CadNodeSelectionOverlay/><CadDrawingMeasurements/><DrawingPreflightOverlay/></>,
     InFrontOfTheCanvas: OrderFilePocketFallback,
     SelectionForeground: DrawingPickSelectionForeground, Handles: DrawingPickHandles, SnapIndicator: DrawingSnapIndicator,
     Toolbar: null, StylePanel: null,
@@ -385,7 +386,7 @@ export function CanvasApp({
                     snapshot={initialSnapshot as any}
                     cameraOptions={DRAWING_CAMERA_OPTIONS}
                     shapeUtils={customShapeUtils}
-                    tools={[CadKnifeTool, CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadBSplineTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool, CadCurveThreePointTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
+                    tools={[CadKnifeTool, CadSegmentTrimTool, CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadBSplineTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool, CadCurveThreePointTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
                     onMount={handleMount}
                     hideUi={hideUI}
                     components={drawingUi}

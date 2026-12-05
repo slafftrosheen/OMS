@@ -187,6 +187,22 @@
       roundTrip: () => { const snapshot = JSON.parse(JSON.stringify(getSnapshot(editor.store))); loadSnapshot(editor.store, snapshot); },
       // Order drawings carry production pockets to the right of the form; stay clear of every shape.
       emptyArea: () => { const bounds = editor.getCurrentPageBounds(); editor.setCamera({ x: -Math.max(2400, (bounds?.maxX ?? 0) + 240), y: 0, z: 1 }); },
+      segmentTrimSample: () => {
+        const { x, y } = editor.getViewportPageBounds().center;
+        const target = 'shape:virtual-trim-target', boundary = 'shape:virtual-trim-boundary', group = 'shape:virtual-trim-group';
+        editor.createShapes([
+          { id: target, type: 'cad-path', x: x - 100, y, opacity: 0.8,
+            props: { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 0 }], closed: false, color: 'blue' },
+            meta: { omsObjectName: 'Cut line' } },
+          { id: boundary, type: 'cad-ellipse', x: x - 50, y: y - 50, props: { w: 100, h: 100, color: 'black' } }
+        ]);
+        editor.groupShapes([target, boundary], { groupId: group, select: false, });
+        editor.updateShape({ id: group, type: 'group', opacity: 0.65, rotation: Math.PI / 6 });
+        editor.updateShape({ id: boundary, type: 'cad-ellipse', isLocked: true });
+        editor.selectNone();
+        const matrix = editor.getShapePageTransform(target);
+        return [100, 12, 125].map(localX => editor.pageToScreen(matrix.applyToPoint({ x: localX, y: 0 })));
+      },
         pickStack: () => {
           const { x, y } = editor.getViewportPageBounds().center;
           const ids = ['shape:pick-back', 'shape:pick-middle', 'shape:pick-front'];

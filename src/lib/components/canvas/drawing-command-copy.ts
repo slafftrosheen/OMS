@@ -13,7 +13,8 @@ type Words = {
   ui: Record<UiKey, string>;
   shapes: Record<string, string>;
 };
-type UiKey = 'exportSettings' | 'toolDirectory' | 'quickAccessTitle' | 'quickAccessPlaceholder' | 'quickAccessEmpty' | 'quickAccessHint'
+type UiKey = 'trimHover' | 'trimReady' | 'trimProtected' | 'trimFilled' | 'trimUnbounded' | 'trimLimit' | 'trimChanged'
+  | 'exportSettings' | 'toolDirectory' | 'quickAccessTitle' | 'quickAccessPlaceholder' | 'quickAccessEmpty' | 'quickAccessHint'
   | 'shortcutsTitle' | 'shortcutsCommands' | 'shortcutsTools' | 'shortcutsContext' | 'alignKeysNote' | 'cursor' | 'fill' | 'outline' | 'noFill'
   | 'noOutline' | 'mixed' | 'objectsSelected' | 'onLayer' | 'noSelection' | 'noColour' | 'noColourHint' | 'menuBar' | 'close' | 'run' | 'more'
   | 'standardCut' | 'standardExport' | 'repeated' | 'pageFrame' | 'nothingToRepeat' | 'disabledHint' | 'tool' | 'command' | 'docker' | 'readOnlyTool' | 'paletteHint' | 'floatTools' | 'movePalette' | 'customizeTools' | 'restoreTools' | 'toolboxLayout' | 'oneColumn' | 'twoColumns';
@@ -37,10 +38,17 @@ const en: Words = {
     repeatLast: 'Repeat last command', duplicateInPlace: 'Duplicate in place', selectNext: 'Select next object', selectPrevious: 'Select previous object', centerToPage: 'Centre to page', togglePick: 'Switch to Pick and back', options: 'Options…',
     closeDocker: 'Close docker', quickAccess: 'Quick access…', shortcuts: 'Keyboard shortcuts',
   },
-  tools: { 'cad-dimension': 'Parallel dimension', 'cad-dimension-horizontal': 'Horizontal dimension', 'cad-dimension-vertical': 'Vertical dimension', 'cad-guide-two': 'Two-point guideline', 'cad-bspline': 'B-spline', 'cad-curve-three': '3-point curve', 'cad-rectangle-three': '3-point rectangle', 'cad-ellipse-three': '3-point ellipse', select: 'Pick', 'free-transform': 'Free transform', knife: 'Knife', zoom: 'Zoom', highlight: 'Highlighter', star: 'Star', triangle: 'Triangle', diamond: 'Diamond', frame: 'Frame', 'fx-contour': 'Contour', 'fx-repeat': 'Step and repeat', 'fx-radial': 'Radial repeat', 'fx-shaping': 'Shaping', eyedropper: 'Attributes eyedropper', outline: 'Outline pen', pentagon: 'Polygon' },
+  tools: { 'cad-dimension': 'Parallel dimension', 'cad-dimension-horizontal': 'Horizontal dimension', 'cad-dimension-vertical': 'Vertical dimension', 'cad-guide-two': 'Two-point guideline', 'cad-bspline': 'B-spline', 'cad-curve-three': '3-point curve', 'cad-rectangle-three': '3-point rectangle', 'cad-ellipse-three': '3-point ellipse', select: 'Pick', 'free-transform': 'Free transform', knife: 'Knife', 'cad-segment-trim': 'Virtual segment delete', zoom: 'Zoom', highlight: 'Highlighter', star: 'Star', triangle: 'Triangle', diamond: 'Diamond', frame: 'Frame', 'fx-contour': 'Contour', 'fx-repeat': 'Step and repeat', 'fx-radial': 'Radial repeat', 'fx-shaping': 'Shaping', eyedropper: 'Attributes eyedropper', outline: 'Outline pen', pentagon: 'Polygon' },
   sections: { selectTools: 'Select and edit', drawTools: 'Draw and construct', annotateTools: 'Text and dimensions', effectTools: 'Interactive effects', productionTools: 'Production and finishes' },
   groups: { select: 'Pick tools', nodes: 'Shape', cut: 'Knife and eraser', hand: 'Zoom and pan', curves: 'Curves', artistic: 'Artistic media', rectangle: 'Rectangle', ellipse: 'Circles and ellipses', shapes: 'Polygons and stars', text: 'Text', dimension: 'Dimensions', annotations: 'Connectors', effects: 'Interactive effects', eyedropper: 'Eyedropper', outline: 'Outline', paint: 'Fill', clipart: 'Production clipart' },
   ui: {
+    trimHover: 'Move over an outline to preview the segment between intersections.',
+    trimReady: 'Click to remove the highlighted segment. Esc returns to Pick.',
+    trimProtected: 'This outline is locked, linked, or uses an unsupported line style.',
+    trimFilled: 'Clear the fill before trimming this outline.',
+    trimUnbounded: 'An open path needs an intersection. A closed path needs two.',
+    trimLimit: 'This outline or its intersections exceed the tool limits.',
+    trimChanged: 'The trim could not be saved. Check the drawing and try again.',
     repeated: 'Repeated', pageFrame: 'Page frame added', nothingToRepeat: 'Nothing to repeat yet',
     exportSettings: 'Export settings', toolDirectory: 'All tools', quickAccessTitle: 'Quick access', quickAccessPlaceholder: 'Type a command or tool…', quickAccessEmpty: 'Nothing matches. Try another word.',
     quickAccessHint: '↑ ↓ to move · Enter to run · Esc to close', shortcutsTitle: 'Keyboard shortcuts', shortcutsCommands: 'Commands', shortcutsTools: 'Tools', shortcutsContext: 'With two or more objects selected',
@@ -74,10 +82,17 @@ const lv: Words = {
     repeatLast: 'Atkārtot pēdējo komandu', duplicateInPlace: 'Dublēt vietā', selectNext: 'Atlasīt nākamo objektu', selectPrevious: 'Atlasīt iepriekšējo objektu', centerToPage: 'Centrēt lapā', togglePick: 'Pārslēgt uz atlasi un atpakaļ', options: 'Iestatījumi…',
     closeDocker: 'Aizvērt paneli', quickAccess: 'Ātrā piekļuve…', shortcuts: 'Īsinājumtaustiņi',
   },
-  tools: { 'cad-dimension': 'Paralēlais izmērs', 'cad-dimension-horizontal': 'Horizontālais izmērs', 'cad-dimension-vertical': 'Vertikālais izmērs', 'cad-guide-two': 'Vadlīnija caur diviem punktiem', 'cad-bspline': 'B-splains', 'cad-curve-three': 'Trīs punktu līkne', 'cad-rectangle-three': 'Trīs punktu taisnstūris', 'cad-ellipse-three': 'Trīs punktu elipse', select: 'Atlase', 'free-transform': 'Brīvā transformācija', knife: 'Nazis', zoom: 'Tālummaiņa', highlight: 'Marķieris', star: 'Zvaigzne', triangle: 'Trijstūris', diamond: 'Rombs', frame: 'Rāmis', 'fx-contour': 'Kontūra', 'fx-repeat': 'Solis un atkārtot', 'fx-radial': 'Radiāls atkārtojums', 'fx-shaping': 'Formēšana', eyedropper: 'Īpašību pipete', outline: 'Kontūras pildspalva', pentagon: 'Daudzstūris' },
+  tools: { 'cad-dimension': 'Paralēlais izmērs', 'cad-dimension-horizontal': 'Horizontālais izmērs', 'cad-dimension-vertical': 'Vertikālais izmērs', 'cad-guide-two': 'Vadlīnija caur diviem punktiem', 'cad-bspline': 'B-splains', 'cad-curve-three': 'Trīs punktu līkne', 'cad-rectangle-three': 'Trīs punktu taisnstūris', 'cad-ellipse-three': 'Trīs punktu elipse', select: 'Atlase', 'free-transform': 'Brīvā transformācija', knife: 'Nazis', 'cad-segment-trim': 'Posma dzēšana starp krustpunktiem', zoom: 'Tālummaiņa', highlight: 'Marķieris', star: 'Zvaigzne', triangle: 'Trijstūris', diamond: 'Rombs', frame: 'Rāmis', 'fx-contour': 'Kontūra', 'fx-repeat': 'Solis un atkārtot', 'fx-radial': 'Radiāls atkārtojums', 'fx-shaping': 'Formēšana', eyedropper: 'Īpašību pipete', outline: 'Kontūras pildspalva', pentagon: 'Daudzstūris' },
   sections: { selectTools: 'Atlase un rediģēšana', drawTools: 'Zīmēšana un konstruēšana', annotateTools: 'Teksts un izmēri', effectTools: 'Interaktīvie efekti', productionTools: 'Ražošana un apdare' },
   groups: { select: 'Atlases rīki', nodes: 'Forma', cut: 'Nazis un dzēšgumija', hand: 'Tālummaiņa un pārvietošana', curves: 'Līknes', artistic: 'Mākslinieciskie rīki', rectangle: 'Taisnstūris', ellipse: 'Riņķi un elipses', shapes: 'Daudzstūri un zvaigznes', text: 'Teksts', dimension: 'Izmēri', annotations: 'Savienotāji', effects: 'Interaktīvie efekti', eyedropper: 'Pipete', outline: 'Kontūra', paint: 'Aizpildījums', clipart: 'Ražošanas sagataves' },
   ui: {
+    trimHover: 'Novietojiet rādītāju uz kontūras, lai priekšskatītu posmu starp krustpunktiem.',
+    trimReady: 'Noklikšķiniet, lai dzēstu iezīmēto posmu. Esc atgriež atlases rīku.',
+    trimProtected: 'Kontūra ir bloķēta, saistīta vai izmanto neatbalstītu līnijas stilu.',
+    trimFilled: 'Pirms kontūras apgriešanas noņemiet aizpildījumu.',
+    trimUnbounded: 'Atvērtai līnijai vajag vienu krustpunktu, bet slēgtai kontūrai divus.',
+    trimLimit: 'Kontūra vai tās krustpunkti pārsniedz rīka ierobežojumus.',
+    trimChanged: 'Apgriešanu neizdevās saglabāt. Pārbaudiet zīmējumu un mēģiniet vēlreiz.',
     repeated: 'Atkārtots', pageFrame: 'Lapas rāmis pievienots', nothingToRepeat: 'Vēl nav ko atkārtot',
     exportSettings: 'Eksporta iestatījumi', toolDirectory: 'Visi rīki', quickAccessTitle: 'Ātrā piekļuve', quickAccessPlaceholder: 'Ierakstiet komandu vai rīku…', quickAccessEmpty: 'Nekas neatbilst. Mēģiniet citu vārdu.',
     quickAccessHint: '↑ ↓ pārvietoties · Enter izpildīt · Esc aizvērt', shortcutsTitle: 'Īsinājumtaustiņi', shortcutsCommands: 'Komandas', shortcutsTools: 'Rīki', shortcutsContext: 'Ja atlasīti divi vai vairāk objekti',
@@ -111,10 +126,17 @@ const ru: Words = {
     repeatLast: 'Повторить последнюю команду', duplicateInPlace: 'Дублировать на месте', selectNext: 'Выделить следующий объект', selectPrevious: 'Выделить предыдущий объект', centerToPage: 'По центру страницы', togglePick: 'Переключиться на выбор и обратно', options: 'Параметры…',
     closeDocker: 'Закрыть докер', quickAccess: 'Быстрый доступ…', shortcuts: 'Сочетания клавиш',
   },
-  tools: { 'cad-dimension': 'Параллельный размер', 'cad-dimension-horizontal': 'Горизонтальный размер', 'cad-dimension-vertical': 'Вертикальный размер', 'cad-guide-two': 'Направляющая по двум точкам', 'cad-bspline': 'B-сплайн', 'cad-curve-three': 'Кривая по трём точкам', 'cad-rectangle-three': 'Прямоугольник по 3 точкам', 'cad-ellipse-three': 'Эллипс по 3 точкам', select: 'Выбор', 'free-transform': 'Свободное преобразование', knife: 'Нож', zoom: 'Масштаб', highlight: 'Маркер', star: 'Звезда', triangle: 'Треугольник', diamond: 'Ромб', frame: 'Рамка', 'fx-contour': 'Контур', 'fx-repeat': 'Шаг и повтор', 'fx-radial': 'Радиальный повтор', 'fx-shaping': 'Формирование', eyedropper: 'Пипетка свойств', outline: 'Перо абриса', pentagon: 'Многоугольник' },
+  tools: { 'cad-dimension': 'Параллельный размер', 'cad-dimension-horizontal': 'Горизонтальный размер', 'cad-dimension-vertical': 'Вертикальный размер', 'cad-guide-two': 'Направляющая по двум точкам', 'cad-bspline': 'B-сплайн', 'cad-curve-three': 'Кривая по трём точкам', 'cad-rectangle-three': 'Прямоугольник по 3 точкам', 'cad-ellipse-three': 'Эллипс по 3 точкам', select: 'Выбор', 'free-transform': 'Свободное преобразование', knife: 'Нож', 'cad-segment-trim': 'Удаление виртуального сегмента', zoom: 'Масштаб', highlight: 'Маркер', star: 'Звезда', triangle: 'Треугольник', diamond: 'Ромб', frame: 'Рамка', 'fx-contour': 'Контур', 'fx-repeat': 'Шаг и повтор', 'fx-radial': 'Радиальный повтор', 'fx-shaping': 'Формирование', eyedropper: 'Пипетка свойств', outline: 'Перо абриса', pentagon: 'Многоугольник' },
   sections: { selectTools: 'Выбор и правка', drawTools: 'Рисование и построение', annotateTools: 'Текст и размеры', effectTools: 'Интерактивные эффекты', productionTools: 'Производство и отделка' },
   groups: { select: 'Инструменты выбора', nodes: 'Форма', cut: 'Нож и ластик', hand: 'Масштаб и панорама', curves: 'Кривые', artistic: 'Художественные средства', rectangle: 'Прямоугольник', ellipse: 'Окружности и эллипсы', shapes: 'Многоугольники и звёзды', text: 'Текст', dimension: 'Размеры', annotations: 'Соединители', effects: 'Интерактивные эффекты', eyedropper: 'Пипетка', outline: 'Абрис', paint: 'Заливка', clipart: 'Производственные шаблоны' },
   ui: {
+    trimHover: 'Наведите указатель на контур, чтобы увидеть сегмент между пересечениями.',
+    trimReady: 'Щёлкните, чтобы удалить выделенный сегмент. Esc возвращает инструмент выбора.',
+    trimProtected: 'Контур заблокирован, связан с другим объектом или имеет неподдерживаемый стиль линии.',
+    trimFilled: 'Перед обрезкой контура уберите заливку.',
+    trimUnbounded: 'Для открытого контура нужно одно пересечение, для замкнутого — два.',
+    trimLimit: 'Контур или его пересечения превышают ограничения инструмента.',
+    trimChanged: 'Не удалось сохранить обрезку. Проверьте чертёж и повторите попытку.',
     repeated: 'Повторено', pageFrame: 'Рамка страницы добавлена', nothingToRepeat: 'Пока нечего повторить',
     exportSettings: 'Параметры экспорта', toolDirectory: 'Все инструменты', quickAccessTitle: 'Быстрый доступ', quickAccessPlaceholder: 'Введите команду или инструмент…', quickAccessEmpty: 'Ничего не найдено. Попробуйте другое слово.',
     quickAccessHint: '↑ ↓ — перемещение · Enter — выполнить · Esc — закрыть', shortcutsTitle: 'Сочетания клавиш', shortcutsCommands: 'Команды', shortcutsTools: 'Инструменты', shortcutsContext: 'Если выделено два объекта или больше',

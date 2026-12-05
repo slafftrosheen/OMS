@@ -1,3 +1,4 @@
+import { segmentTrimHover } from './CadSegmentTrimTool';
 import {cadSnapIndicator} from './cad-snap';
 import { CadProductionClipart, CadStraightEdgeTools } from './CadProductionTools';
 import { NestPanel } from './NestPanel';
@@ -1601,7 +1602,16 @@ export function DrawingChrome() {
     <button type="button" onClick={open}><Icon name={icon}/><span>{name}</span><Icon name="chevron"/></button>;
   const guideHint = guideRelation === 'parallel' ? 'parallelPointHint' : guideRelation === 'perpendicular' ? 'perpendicularPointHint' : 'twoPointHint';
   const knifeHint = controls.tool === 'cad-knife' ? advancedLabel(isKnifeTarget(state.single) ? 'knifeDrawHint' : 'knifePickTarget') : '';
-  const statusText = knifeHint ? knifeHint : controls.tool === 'cad-guide-two' ? guideLabel(guideHint) : freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
+  const trimStatus = useValue('Segment trim status', () => {
+    if (editor.getCurrentToolId() !== 'cad-segment-trim' || editor.getInstanceState().isReadonly) return null;
+    const { review, issue } = segmentTrimHover(editor).get();
+    if (review?.scene === editor.getCurrentPageShapesSorted()) return 'trimReady';
+    return issue ? ({
+      protected: 'trimProtected', filled: 'trimFilled', unbounded: 'trimUnbounded',
+      limit: 'trimLimit', changed: 'trimChanged'
+    } as const)[issue] : 'trimHover';
+  }, [editor]);
+  const statusText = trimStatus ? words.ui[trimStatus] : knifeHint ? knifeHint : controls.tool === 'cad-guide-two' ? guideLabel(guideHint) : freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
 
   return <>
     {portal('commands', <>

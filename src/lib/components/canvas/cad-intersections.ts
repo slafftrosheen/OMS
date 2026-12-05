@@ -97,25 +97,26 @@ export function circleIntersections(a: SnapEllipse, b: SnapEllipse): CadPoint[] 
  * polynomial. Large control hulls are subdivided before forming coefficients
  * to keep tiny ellipses / long curves from losing their roots to cancellation.
  * Subdivision preserves the cubic exactly; no polygon crossings are used. */
-export function cubicEllipseIntersections(points: CadPoint[], e: SnapEllipse): CadPoint[] {
+export function cubicEllipseContacts(points: CadPoint[], e: SnapEllipse, budget?: CubicIntersectionBudget): Array<{ t: number; point: CadPoint }> {
+  const incomplete = () => { if (budget) budget.incomplete = true; return []; };
   if (points.length !== 4 || !points.every(validCadPoint) || !validEllipse(e)) return [];
   const normalized = points.map(point => normalizedPoint(point, e));
   if (!normalized.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) return [];
   const worldScale = Math.max(e.rx, e.ry, Math.abs(e.center.x), Math.abs(e.center.y), ...points.flatMap(p => [Math.abs(p.x), Math.abs(p.y)]));
   const epsilon = ROUNDING * worldScale, normalizedError = epsilon / Math.min(e.rx, e.ry);
   // Refuse geometry below meaningful world-coordinate precision.
-  if (!Number.isFinite(normalizedError) || normalizedError > 1e-4) return [];
+  if (!Number.isFinite(normalizedError) || normalizedError > 1e-4) return incomplete();
   const pending = [{ points: normalized, lo: 0, hi: 1, depth: 0 }], parameters: number[] = [];
   const choose3 = [1, 3, 3, 1], choose6 = [1, 6, 15, 20, 15, 6, 1];
   let remaining = 512;
   while (pending.length) {
-    if (--remaining < 0) return [];
+    if (--remaining < 0 || (budget && --budget.remaining < 0)) return incomplete();
     const span = pending.pop()!, p = span.points;
     const margin = 8 * normalizedError + ROUNDING;
     if (Math.min(...p.map(q => q.x)) > 1 + margin || Math.max(...p.map(q => q.x)) < -1 - margin
       || Math.min(...p.map(q => q.y)) > 1 + margin || Math.max(...p.map(q => q.y)) < -1 - margin) continue;
     if (p.some(q => Math.max(Math.abs(q.x), Math.abs(q.y)) > 4)) {
-      if (span.depth >= 48) return [];
+      if (span.depth >= 48) return incomplete();
       const [left, right] = splitCubic(p), mid = (span.lo + span.hi) / 2, depth = span.depth + 1;
       pending.push({ points: right, lo: mid, hi: span.hi, depth }, { points: left, lo: span.lo, hi: mid, depth });
       continue;
@@ -125,14 +126,18 @@ export function cubicEllipseIntersections(points: CadPoint[], e: SnapEllipse): C
       coefficients[i + j] += choose3[i] * choose3[j] / choose6[i + j] * (p[i].x * p[j].x + p[i].y * p[j].y);
     for (const t of bernsteinRoots(coefficients, 16 * normalizedError)) parameters.push(span.lo + (span.hi - span.lo) * t);
   }
-  const result: CadPoint[] = [];
+  const result: Array<{ t: number; point: CadPoint }> = [];
   for (const t of parameters.sort((a, b) => a - b)) {
     const point = cubicAt(points, t), local = normalizedPoint(point, e);
     if (!validCadPoint(point) || Math.abs(Math.hypot(local.x, local.y) - 1) > 16 * normalizedError + ROUNDING
-      || !onArc(point, e) || result.some(q => Math.hypot(q.x - point.x, q.y - point.y) <= 16 * epsilon)) continue;
-    result.push(point);
+      || !onArc(point, e) || result.some(({ point: q }) => Math.hypot(q.x - point.x, q.y - point.y) <= 16 * epsilon)) continue;
+    result.push({ t, point });
   }
   return result;
+}
+
+export function cubicEllipseIntersections(points: CadPoint[], e: SnapEllipse): CadPoint[] {
+  return cubicEllipseContacts(points, e).map(({ point }) => point);
 }
 
 export function snapIntersections(a: SnapIntersectionSource, b: SnapIntersectionSource, cubicBudget?: CubicIntersectionBudget): CadPoint[] {

@@ -221,7 +221,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
 
 /** Toolbox in desktop vector-suite order. Group ids are stable test hooks. */
 export const drawingToolIds = [
-  'select', 'free-transform', 'nodes', 'knife', 'eraser', 'hand', 'zoom',
+  'select', 'free-transform', 'nodes', 'knife', 'cad-segment-trim', 'eraser', 'hand', 'zoom',
   'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'cad-bspline', 'cad-curve-three', 'draw', 'highlight',
   'rectangle', 'cad-rectangle-three', 'ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
   'pentagon', 'star', 'triangle', 'diamond',
@@ -241,6 +241,7 @@ export const drawingToolTargets = {
   'free-transform': { kind: 'command', command: 'skew' },
   nodes: { kind: 'command', command: 'nodes' },
   knife: { kind: 'editor', tool: 'cad-knife' },
+  'cad-segment-trim': { kind: 'editor', tool: 'cad-segment-trim' },
   eraser: { kind: 'editor', tool: 'eraser' },
   hand: { kind: 'editor', tool: 'hand' },
   zoom: { kind: 'editor', tool: 'zoom' },
@@ -305,7 +306,7 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
   { id: 'selectTools', groups: [
     { id: 'select', tools: ['select', 'free-transform'] },
     { id: 'nodes', tools: ['nodes', 'node-arrange', 'node-reduce', 'corners'] },
-    { id: 'cut', tools: ['knife', 'eraser'] },
+    { id: 'cut', tools: ['knife', 'cad-segment-trim', 'eraser'] },
     { id: 'hand', tools: ['zoom', 'hand'] },
   ] },
   { id: 'drawTools', groups: [

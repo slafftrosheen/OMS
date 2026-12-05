@@ -1,6 +1,6 @@
 import { cubicAt } from './cad-curves';
 import { lineCubicContacts } from './cad-bezier-intersections';
-import { cubicCubicContacts, type CubicIntersectionBudget } from './cad-cubic-intersections';
+import { cubicCubicContacts, cubicLoopParameters, type CubicIntersectionBudget } from './cad-cubic-intersections';
 import type { CadPoint } from './cad-settings';
 
 type Span = {
@@ -33,24 +33,6 @@ function lineCrossing(a: CadPoint[], b: CadPoint[]) {
   const v = subtract(b[0], a[0]), t = cross(v, q) / det, u = cross(v, p) / det;
   if (t >= -1e-14 && t <= 1 + 1e-14 && u >= -1e-14 && u <= 1 + 1e-14)
     return { t, u, point: { x: a[0].x + t * p.x, y: a[0].y + t * p.y } };
-}
-
-/** A non-collinear cubic has at most one proper self-intersection.
- * After factoring (t-u) from P(t)-P(u), solve for t+u and t²+tu+u². */
-function singleCubicCrossing(points: CadPoint[]): CadPoint | undefined {
-  const d0 = subtract(points[1], points[0]), d1 = subtract(points[2], points[1]), d2 = subtract(points[3], points[2]);
-  const a = { x: d2.x - 2 * d1.x + d0.x, y: d2.y - 2 * d1.y + d0.y };
-  const b = { x: 3 * (d1.x - d0.x), y: 3 * (d1.y - d0.y) }, c = { x: 3 * d0.x, y: 3 * d0.y };
-  const det = cross(a, b);
-  if (Math.abs(det) <= 32 * Number.EPSILON * (Math.abs(a.x * b.y) + Math.abs(a.y * b.x))) return;
-  const sum = cross(c, a) / det, h = cross(b, c) / det;
-  const discriminant = 4 * h - 3 * sum * sum;
-  if (discriminant <= 64 * Number.EPSILON * (4 * Math.abs(h) + 3 * sum * sum)) return;
-  const gap = Math.sqrt(discriminant), t = (sum - gap) / 2, u = (sum + gap) / 2;
-  if (!inside(t) || !inside(u)) return;
-  const first = cubicAt(points, t), second = cubicAt(points, u);
-  const magnitude = Math.max(...points.flatMap(p => [Math.abs(p.x), Math.abs(p.y)]));
-  if (Math.hypot(first.x - second.x, first.y - second.y) <= 128 * Number.EPSILON * magnitude) return first;
 }
 
 function tangent(points: CadPoint[], t: number): CadPoint {
@@ -136,8 +118,8 @@ export function visitSelfCrossings(segments: CadPoint[][], budget: CubicIntersec
     const span = spanOf(points, index);
     if (!span) continue;
     if (!span.linear) {
-      const loop = singleCubicCrossing(points);
-      if (loop) visit(index, index, loop, 'crossing');
+      const loop = cubicLoopParameters(points);
+      if (loop) visit(index, index, cubicAt(points, loop[0]), 'crossing');
     }
     spans.push(span);
     minX = Math.min(minX, span.minX); maxX = Math.max(maxX, span.maxX);

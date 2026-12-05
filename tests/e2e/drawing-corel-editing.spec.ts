@@ -430,3 +430,60 @@ for (const mode of ['idea', 'order']) {
     await expect(page.getByTestId('context-menu.oms-properties')).toBeVisible();
   });
 }
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} deletes a virtual segment in a rotated group with one undo`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-tool-select').waitFor();
+    const [center, outside, nearby] = await page.evaluate(() => {
+      const fixture = (window as any).__drawingFixture;
+      fixture.emptyArea();
+      return fixture.segmentTrimSample();
+    });
+    const target = 'shape:virtual-trim-target';
+    const before = (await scene(page)).shapes.find(shape => shape.id === target);
+    const boundary = (await scene(page)).shapes.find(shape => shape.id === 'shape:virtual-trim-boundary');
+    const group = (await scene(page)).shapes.find(shape => shape.id === 'shape:virtual-trim-group');
+    const tools = page.locator('[data-drawing-menu="tools"]');
+    await tools.locator(':scope > summary').click();
+    const family = tools.locator('details').filter({ has: page.locator('[data-drawing-tool="cad-segment-trim"]') });
+    await family.locator(':scope > summary').click();
+    const tool = family.getByRole('button', { name: 'Virtual segment delete', exact: true });
+    await tool.click();
+    await expect.poll(async () => (await scene(page)).tool).toBe('cad-segment-trim');
+
+    const overlay = page.getByTestId('drawing-segment-trim-preview');
+    await page.mouse.move(center.x, center.y);
+    await expect(overlay).toHaveCount(1);
+    expect((await scene(page)).shapes.find(shape => shape.id === target)).toEqual(before);
+    await page.mouse.down();
+    await page.mouse.move(nearby.x, nearby.y, { steps: 4 });
+    await page.mouse.up();
+    expect((await scene(page)).shapes.find(shape => shape.id === target)).toEqual(before);
+
+    await page.mouse.click(center.x, center.y);
+    const state = await scene(page);
+    const after = state.shapes.find(shape => shape.id === target);
+    expect(after).toMatchObject({ type: 'cad-bezier', parentId: before.parentId, index: before.index, opacity: before.opacity,
+      x: before.x, y: before.y, rotation: before.rotation, meta: { omsObjectName: 'Cut line' } });
+    expect(after.props.contours).toHaveLength(2);
+    expect(after.props.contours[0].nodes.at(-1).x).toBeCloseTo(50, 8);
+    expect(after.props.contours[1].nodes[0].x).toBeCloseTo(150, 8);
+    expect(state.shapes.find(shape => shape.id === boundary.id)).toEqual(boundary);
+    expect(state.shapes.find(shape => shape.id === group.id)).toEqual(group);
+    await expect(overlay).toHaveCount(0);
+
+    await page.getByTestId('drawing-undo').click();
+    expect((await scene(page)).shapes.find(shape => shape.id === target)).toEqual(before);
+    await page.getByTestId('drawing-redo').click();
+    expect((await scene(page)).shapes.find(shape => shape.id === target)).toEqual(after);
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    expect((await scene(page)).shapes.find(shape => shape.id === target)).toEqual(after);
+    await page.getByRole('button', { name: 'Toggle read only' }).click();
+    await page.mouse.move(outside.x, outside.y);
+    await page.mouse.click(outside.x, outside.y);
+    await expect(overlay).toHaveCount(0);
+    expect((await scene(page)).shapes.find(shape => shape.id === target)).toEqual(after);
+  });
+}

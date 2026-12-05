@@ -139,3 +139,22 @@ export function cubicCubicContacts(first: CadPoint[], second: CadPoint[], budget
 export function cubicCubicIntersections(first: CadPoint[], second: CadPoint[], budget?: CubicIntersectionBudget): CadPoint[] {
   return cubicCubicContacts(first, second, budget).map(hit => hit.point);
 }
+
+/** Parameters for the two branches of a proper single-span cubic loop. */
+export function cubicLoopParameters(points: CadPoint[]): [number, number] | null {
+  const delta = (a: CadPoint, b: CadPoint) => ({ x: a.x - b.x, y: a.y - b.y });
+  const cross = (a: CadPoint, b: CadPoint) => a.x * b.y - a.y * b.x;
+  const d0 = delta(points[1], points[0]), d1 = delta(points[2], points[1]), d2 = delta(points[3], points[2]);
+  const a = { x: d2.x - 2 * d1.x + d0.x, y: d2.y - 2 * d1.y + d0.y };
+  const b = { x: 3 * (d1.x - d0.x), y: 3 * (d1.y - d0.y) }, c = { x: 3 * d0.x, y: 3 * d0.y };
+  const det = cross(a, b);
+  if (Math.abs(det) <= 32 * Number.EPSILON * (Math.abs(a.x * b.y) + Math.abs(a.y * b.x))) return null;
+  const sum = cross(c, a) / det, h = cross(b, c) / det;
+  const discriminant = 4 * h - 3 * sum * sum;
+  if (discriminant <= 64 * Number.EPSILON * (4 * Math.abs(h) + 3 * sum * sum)) return null;
+  const gap = Math.sqrt(discriminant), t = (sum - gap) / 2, u = (sum + gap) / 2;
+  if (t <= ROUNDING || u >= 1 - ROUNDING) return null;
+  const first = cubicAt(points, t), second = cubicAt(points, u);
+  const magnitude = Math.max(...points.flatMap(p => [Math.abs(p.x), Math.abs(p.y)]));
+  return Math.hypot(first.x - second.x, first.y - second.y) <= 128 * Number.EPSILON * magnitude ? [t, u] : null;
+}
