@@ -1,16 +1,18 @@
 import ClipperLib from 'clipper-lib';
 import type { Editor, TLShape } from '@tldraw/tldraw';
-import { cadMmPerPixel, unitMm, type CadSettings } from './cad-settings';
-import { CAD_FLATTEN_LIMIT, flattenContours } from './cad-curves';
+import { CAD_MAX_COORDINATE, cadMmPerPixel, unitMm, validCadPoint, type CadSettings } from './cad-settings';
+import { CAD_FLATTEN_LIMIT, flattenContours, mapContours } from './cad-curves';
 import { restoreShapingCurves, shapingSpan, type Polygon, type PolygonPoint } from './cad-shaping-curves';
-import { cadSelectedShapes, shapeCadContours } from './cad-editing';
+import { cadSelectedShapes, convertedCurvePaint, shapeCadContours, shapeCadLocalContours } from './cad-editing';
+import { transformAppearance } from './cad-appearance';
+import { paintMetadata } from './cad-vector';
 import { assertCadMergeContext, cadReferencePaintWarnings, sourceCurveResult } from './cad-source-result';
 import { makeCadPlan, CadOperationError, type CadPlan } from './cad-plans';
 import { newCadOutlinePaint } from './drawing-outline-defaults';
 import { offsetOpenPolyline } from './cad-open-offset';
 import { prepareMidline, type MidlineMatching, type MidlinePairing } from './cad-midline';
 import { prepareCommonTangentPlan, type CommonTangentFamily } from './cad-common-tangents';
-import type { CadArcShape } from './shapes/CadShapes';
+import type { CadArcShape, CadEllipseShape } from './shapes/CadShapes';
 
 export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary', 'offset', 'midline', 'commonTangents'] as const;
 export type ShapingOperation = typeof shapingOperations[number];
@@ -51,13 +53,56 @@ function offsetArc(editor: Editor, source: TLShape, distance: number, tolerance:
   // Positive sweep is counterclockwise in CAD coordinates, so left is inward.
   const radius = arc.props.radius - distance;
   if (radius <= 1e-8) throw new CadOperationError('offset-collapse');
-  const props = { ...arc.props, radius };
+  if (radius > CAD_MAX_COORDINATE) throw new CadOperationError('geometry');
+  // A transformed circle can have two explicit, equal axes.
+  const props = { ...arc.props, radius, ...(arc.props.radiusY === undefined ? {} : { radiusY: radius }) };
   const contours = shapeCadContours(editor, { ...arc, props }, tolerance);
   const shape = {
     type: 'cad-arc' as const, aboveSourceId: arc.id,
     x: arc.x, y: arc.y, rotation: arc.rotation, opacity: arc.opacity, props, meta: arc.meta
   };
   return { contours, shape };
+}
+
+function nativeCircle(shape: TLShape) {
+  if (shape.type !== 'cad-ellipse') return null;
+  const circle = shape as CadEllipseShape;
+  return circle.props.w === circle.props.h && circle.props.w > 0 ? circle : null;
+}
+
+function concentric(a: CadEllipseShape, b: CadEllipseShape) {
+  // Merge context already requires a common parent. Only allow roundoff
+  // from rotating the two local top-left corners, never the fit tolerance.
+  const center = ({ x, y, rotation, props }: CadEllipseShape) => {
+    const r = props.w / 2, c = Math.cos(rotation), s = Math.sin(rotation);
+    return { x: x + (c - s) * r, y: y + (s + c) * r };
+  };
+  const p = center(a), q = center(b);
+  const scale = Math.max(1, a.props.w, b.props.w, Math.abs(p.x), Math.abs(p.y), Math.abs(q.x), Math.abs(q.y));
+  return Math.hypot(p.x - q.x, p.y - q.y) <= 64 * Number.EPSILON * scale;
+}
+
+/** The preview uses cubic spans. Persist a real circle for dimensions,
+ * snapping and DXF, with the same centre and artwork in page coordinates. */
+function circlePlan(editor: Editor, settings: CadSettings, source: CadEllipseShape, diameter: number,
+  tolerance: number, options: Pick<CadPlan, 'sourceIds' | 'removeIds' | 'name' | 'warnings' | 'reviewContext'>) {
+  if (diameter <= 2e-8) throw new CadOperationError('offset-collapse');
+  if (!Number.isFinite(diameter) || diameter > CAD_MAX_COORDINATE) throw new CadOperationError('geometry');
+  const delta = (diameter - source.props.w) / 2;
+  const { rotation, opacity } = source, c = Math.cos(rotation), s = Math.sin(rotation);
+  const x = source.x - (c - s) * delta, y = source.y - (s + c) * delta;
+  if (!validCadPoint({ x, y })) throw new CadOperationError('geometry');
+  const props = { ...source.props, w: diameter, h: diameter };
+  const matrix = editor.getShapePageTransform(source);
+  const preview = shapeCadLocalContours(editor, { ...source, props }, tolerance);
+  const contours = mapContours(preview, p => matrix.applyToPoint({ x: p.x - delta, y: p.y - delta }));
+  const paint = transformAppearance(convertedCurvePaint(editor, source), [1, 0, 0, 1, delta, delta]);
+  const sizeMm = diameter * cadMmPerPixel(settings);
+  return makeCadPlan(editor, settings, contours, {
+    ...options, widthMm: sizeMm, heightMm: sizeMm,
+    shapes: [{ type: 'cad-ellipse', aboveSourceId: source.id, x, y, rotation, opacity, props,
+      meta: { ...source.meta, omsVectorPaint: paintMetadata(paint) } }]
+  });
 }
 
 function clip(a: Polygon[], b: Polygon[], operation: number, evenOdd = false, exteriorOnly = false): Polygon[] {
@@ -116,12 +161,27 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
   if (options.operation === 'midline') {
     if (shapes.length !== 2 || sourceCurves.some(curves => curves.length !== 1))
       throw new CadOperationError('midline-pair');
+    const first = nativeCircle(shapes[0]), second = nativeCircle(shapes[1]);
+    if (first && second && (options.midlinePairing ?? 'auto') === 'auto' &&
+        (options.midlineMatching ?? 'auto') === 'auto' && concentric(first, second)) {
+      return circlePlan(editor, settings, second, (first.props.w + second.props.w) / 2, tolerance / factor / 8, {
+        sourceIds: ids, removeIds, name: 'CAD midline', reviewContext: sourceCurves.flat(),
+        warnings: cadReferencePaintWarnings(editor, shapes, reference)
+      });
+    }
     const { contour, sampled, fitted } = prepareMidline(sourceCurves[0][0], sourceCurves[1][0], tolerance / factor,
       { pairing: options.midlinePairing, matching: options.midlineMatching });
     return makeCadPlan(editor, settings, [contour], {
       sourceIds: ids, removeIds, name: 'CAD midline', reviewContext: sourceCurves.flat(),
       shapes: [sourceCurveResult(editor, reference, [contour], 'nonzero')],
       warnings: [...(sampled ? [fitted ? 'midline-fitted' : 'midline-sampled'] : []), ...cadReferencePaintWarnings(editor, shapes, reference)]
+    });
+  }
+  if (options.operation === 'offset' && shapes.length === 1) {
+    const circle = nativeCircle(reference);
+    if (circle) return circlePlan(editor, settings, circle, circle.props.w + 2 * distanceMm / factor, tolerance / factor / 8, {
+      sourceIds: ids, removeIds, name: 'CAD offset', reviewContext: sourceCurves.flat(),
+      warnings: options.keepSources ? ['sources-overlap'] : []
     });
   }
   if (options.operation === 'offset' && hasOpen) {

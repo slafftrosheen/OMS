@@ -1,4 +1,8 @@
 export const enArrange = {
+  arrangeCenterPage:'Centre on page', arrangeLeading:'Left / top edges', arrangeTrailing:'Right / bottom edges',
+  arrangePageGaps:'Equal gaps and margins', arrangePageOverflow:'The objects exceed the page size in this direction. Enlarge the page or select fewer objects.',
+  arrangePageGapsHelp:'Select at least two objects. The gaps between them and both page margins will be equal along the chosen axis.',
+  arrangeEdgeHelp:'Select at least three objects. The outermost chosen edges stay fixed. Angled spacing uses the direction of travel. Objects may overlap.',
   arrangeAngled:'Angled distribution', arrangeAngleHelp:'Spacing is measured along the chosen direction. Each object keeps its perpendicular offset.', arrangeAngleField:'Travel angle', arrangeUseGuide:'Use selected guideline angle', arrangeDistributeAtAngle:'Distribute along angle',
   arrangeGuideGeometry:'The projected edges could not be measured. Select supported curves, shapes, images or text.', arrangeAngle:'Enter a finite angle between −36,000° and 36,000°.',
   arrangeLastSelected:'Last selected object', arrangePageBounds:'Page edges and centre', arrangeKeepTogether:'Keep relative positions',
@@ -18,6 +22,10 @@ export const enArrange = {
   arrangeSelection:'Select enough independent objects and choose a reference from the current selection.', arrangeProtected:'Locked objects, order forms and read-only drawings cannot be arranged here.', arrangeUnsupported:'This selection includes a bound object, clipped frame child or unsupported object. Select independent artwork.', arrangeBounds:'The arrangement exceeds the drawing coordinate limits.', arrangeGapLimit:'Maximum gap', arrangeGap:'Enter a finite gap from zero to the maximum shown.', arrangeOverlap:'Equal gaps would overlap objects. Increase the distance between the outer objects or use an exact gap.', arrangeStale:'The drawing or selection changed. Try the arrangement again.', arrangeFailed:'The arrangement could not be applied.'
 };
 export const ruArrange:Record<keyof typeof enArrange,string> = {
+  arrangeCenterPage:'По центру страницы', arrangeLeading:'Левые / верхние края', arrangeTrailing:'Правые / нижние края',
+  arrangePageGaps:'Равные интервалы и поля', arrangePageOverflow:'Объекты не помещаются на странице по этой оси. Увеличьте страницу или выберите меньше объектов.',
+  arrangePageGapsHelp:'Выберите хотя бы два объекта. Расстояния между ними и отступы от краёв страницы по выбранной оси будут одинаковыми.',
+  arrangeEdgeHelp:'Выберите хотя бы три объекта. Крайние из выбранных граней останутся на месте. Под углом порядок задаёт направление перемещения. Объекты могут перекрываться.',
   arrangeAngled:'Распределение под углом', arrangeAngleHelp:'Интервал измеряется вдоль выбранного направления. Поперечное смещение каждого объекта сохраняется.', arrangeAngleField:'Угол перемещения', arrangeUseGuide:'Взять угол выбранной направляющей', arrangeDistributeAtAngle:'Распределить под углом',
   arrangeGuideGeometry:'Не удалось измерить проекции краёв. Выберите кривые, фигуры, изображения или текст.', arrangeAngle:'Введите угол от −36 000° до 36 000°.',
   arrangeLastSelected:'Последний выбранный объект', arrangePageBounds:'Края и центр страницы', arrangeKeepTogether:'Сохранить взаимное положение',
@@ -37,6 +45,10 @@ export const ruArrange:Record<keyof typeof enArrange,string> = {
   arrangeSelection:'Выберите достаточно независимых объектов и опорный объект из текущего выделения.', arrangeProtected:'Заблокированные объекты, формы заказа и чертежи только для чтения здесь не изменяются.', arrangeUnsupported:'В выделении есть связанный объект, обрезанный элемент рамки или неподдерживаемый объект. Выберите независимую графику.', arrangeBounds:'Расположение выходит за пределы координат чертежа.', arrangeGapLimit:'Максимальный промежуток', arrangeGap:'Введите конечное число от нуля до указанного максимума.', arrangeOverlap:'При равных промежутках объекты будут перекрываться. Раздвиньте крайние объекты или задайте точный промежуток.', arrangeStale:'Чертёж или выделение изменились. Повторите расположение.', arrangeFailed:'Не удалось применить расположение.'
 };
 export const lvArrange:Record<keyof typeof enArrange,string> = {
+  arrangeCenterPage:'Centrēt lapā', arrangeLeading:'Kreisās / augšējās malas', arrangeTrailing:'Labās / apakšējās malas',
+  arrangePageGaps:'Vienādas atstarpes un apmales', arrangePageOverflow:'Objekti šajā virzienā neietilpst lapā. Palieliniet lapu vai atlasiet mazāk objektu.',
+  arrangePageGapsHelp:'Atlasiet vismaz divus objektus. Atstarpes starp objektiem un līdz abām lapas malām izvēlētajā virzienā būs vienādas.',
+  arrangeEdgeHelp:'Atlasiet vismaz trīs objektus. Abas ārējās izvēlētās malas paliek vietā. Sadalot leņķī, secību nosaka pārvietošanas virziens. Objekti var pārklāties.',
   arrangeAngled:'Sadalījums leņķī', arrangeAngleHelp:'Atstarpes mēra izvēlētajā virzienā. Katra objekta šķērsvirziena nobīde saglabājas.', arrangeAngleField:'Pārvietošanas leņķis', arrangeUseGuide:'Izmantot atlasītās vadlīnijas leņķi', arrangeDistributeAtAngle:'Sadalīt leņķī',
   arrangeGuideGeometry:'Malu projekcijas nevar izmērīt. Atlasiet atbalstītas līknes, formas, attēlus vai tekstu.', arrangeAngle:'Ievadiet leņķi no −36 000° līdz 36 000°.',
   arrangeLastSelected:'Pēdējais atlasītais objekts', arrangePageBounds:'Lapas malas un centrs', arrangeKeepTogether:'Saglabāt savstarpējo novietojumu',

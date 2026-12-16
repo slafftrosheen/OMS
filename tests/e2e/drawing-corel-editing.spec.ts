@@ -182,6 +182,55 @@ for (const mode of ['idea', 'order']) {
     expect((await artwork(page)).sort((a: any, b: any) => a.id.localeCompare(b.id))).toEqual(before.shapes.filter((s: any) => s.id.startsWith('shape:corel-')).sort((a: any, b: any) => a.id.localeCompare(b.id)));
   });
 
+  test(`${mode} distributes from Pick and Arrange and centres a layout in one undo`, async ({page}) => {
+    await load(page, mode);
+    await page.locator('[data-drawing-menu="tools"] > summary').click();
+    await page.locator('[data-drawing-menu="tools"]').getByRole('button', {name:'Page setup',exact:true}).click();
+    const setup = page.getByTestId('drawing-page-setup');
+    await setup.getByLabel('Page width (mm)', {exact:true}).fill('254');
+    await setup.getByLabel('Page height (mm)', {exact:true}).fill('127');
+    await setup.getByRole('button', {name:'Apply page setup',exact:true}).click();
+    await expect.poll(async () => (await scene(page)).page.meta.omsPageSize).toEqual({widthMm:254,heightMm:127});
+    await pick(page, 'shape:corel-a');
+    await page.keyboard.press('ArrowRight');
+    const before = await artwork(page);
+    const left = before.find((s:any) => s.id === 'shape:corel-a').x;
+    expect(left).toBeGreaterThan(0);
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    await tree.getByRole('treeitem', {name:'Letter A',exact:true}).click();
+    await tree.getByRole('treeitem', {name:'Panel B',exact:true}).click({modifiers:['Control']});
+    const quick = page.getByTestId('drawing-pick-distribute-horizontal');
+    await expect(quick).toHaveCount(0);
+    await tree.getByRole('treeitem', {name:'Panel C',exact:true}).click({modifiers:['Control']});
+    const middle = async () => (await artwork(page)).find((s:any) => s.id === 'shape:corel-b').x;
+    await quick.click();
+    await expect.poll(middle).toBeCloseTo((left+400)/2, 5);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => artwork(page)).toEqual(before);
+    await page.getByTestId('drawing-pick-arrange').click();
+    const panel = page.getByTestId('drawing-arrangement');
+    const horizontal = panel.getByRole('button', {name:'Distribute horizontally',exact:true});
+    for (const edge of ['start','end']) {
+      await panel.getByLabel('Spacing method').selectOption(edge);
+      await horizontal.click();
+      await expect.poll(middle).toBeCloseTo((left+400)/2, 5);
+      await page.getByTestId('drawing-undo').click();
+      await expect.poll(middle).toBe(200);
+    }
+    await panel.getByLabel('Spacing method').selectOption('page-gaps');
+    await expect(panel.getByText('Angled distribution', {exact:true})).toHaveCount(0);
+    await horizontal.click();
+    const positions = async () => (await artwork(page)).sort((a:any,b:any)=>a.x-b.x).map((s:any)=>[Math.round(s.x),Math.round(s.y)]);
+    await expect.poll(positions).toEqual([[120,0],[400,0],[680,0]]);
+    await page.keyboard.press('p');
+    await expect.poll(positions).toEqual([[120,190],[400,190],[680,190]]);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(positions).toEqual([[120,0],[400,0],[680,0]]);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => artwork(page)).toEqual(before);
+  });
+
   test(`${mode} spaces artwork along a guideline angle with a measured gap and one undo`, async ({ page }) => {
     await load(page, mode);
     await page.getByTestId('drawing-objects-toggle').click();

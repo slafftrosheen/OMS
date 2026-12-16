@@ -20,6 +20,7 @@ import {applyArrangePlan,arrangementRoots,arrangeGapFromDisplay,MAX_ARRANGE_GAP,
 import {drawingObjectName,drawingObjectAlias} from './drawing-operations';
 import {CadOperationError,cadRevision} from './cad-plans';
 import {enArrange} from './arrange-copy';
+import {DrawingIcon} from './drawing-icons';
 import {drawingPageBounds} from './drawing-pages';
 import {readDrawingGuides,selectedDrawingGuide} from './drawing-guides';
 
@@ -83,6 +84,8 @@ function TextObjectEditor({shape,disabled,onOutlines}:{shape:TLTextShape;disable
  </fieldset>;
 }
 
+type SpacingMode = Extract<ArrangeOptions, {kind:'distribute'}>['mode'] | 'exact' | 'page-gaps';
+
 export function ArrangePanel({settings,children}:{settings:CadSettings|null;children:ReactNode}){
  const editor=useEditor(),t=useWorkbenchText();
  const controls=useValue('arrange permissions',()=>captureToolkitControls(editor),[editor]);
@@ -93,7 +96,7 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
  },[editor]);
  const [reference,setReference]=useState<'selection'|'last'|'page'|TLShapeId>('last');
  const [together,setTogether]=useState(true);
- const [mode,setMode]=useState<'gaps'|'centers'|'exact'>('gaps');
+ const [mode,setMode]=useState<SpacingMode>('gaps');
  const [angleText,setAngleText]=useState('45');
  const angle=angleText.trim() ? Number(angleText) : NaN;
  const angleValid=Number.isFinite(angle) && Math.abs(angle)<=36000;
@@ -138,7 +141,12 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
  const validGap=gapDraft.canvas!==undefined;
  const protectedSelection=controls.readOnly||controls.selectionLocked;
  const canAlign=controls.canEditSelection&&state.roots.length>=(currentReference==='page'?1:2)&&(currentReference!=='page'||state.hasPage);
- const canDistribute=controls.canEditSelection&&state.roots.length>=(mode==='exact'?2:3)&&(mode!=='exact'||validGap);
+ const canDistribute=controls.canEditSelection && state.roots.length>=(mode==='exact'||mode==='page-gaps'?2:3)
+  && (mode!=='exact'||validGap) && (mode!=='page-gaps'||state.hasPage);
+ const distributionHelp:Record<SpacingMode,keyof typeof enArrange>={
+  gaps:'arrangeEqualHelp', centers:'arrangeCentersHelp', exact:'arrangeExactHelp',
+  start:'arrangeEdgeHelp', end:'arrangeEdgeHelp', 'page-gaps':state.hasPage?'arrangePageGapsHelp':'arrangePage'
+ };
  const unit=settings?.unit??'px';
  const maxGap=settings?canvasLengthToUnit(MAX_ARRANGE_GAP,settings):MAX_ARRANGE_GAP;
  const objectKinds:Record<string,keyof typeof enArrange>={'cad-path':'arrangePath','cad-bezier':'arrangeCurve','cad-ellipse':'arrangeEllipse','cad-arc':'arrangeArc','cad-dimension':'arrangeDimension',group:'arrangeGroup',image:'arrangeImage'};
@@ -155,9 +163,12 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
    setMessage({key:Object.hasOwn(enArrange,code)?code as keyof typeof enArrange:'arrangeFailed',success:false,revision:cadRevision(editor)});
   }
  };
- const distributeAlong=(axis:'x'|'y'|{angle:number})=>apply(mode==='exact'
-  ? {kind:'space',axis,gap:gapDraft.canvas??NaN,anchor:currentAnchor}
-  : {kind:'distribute',axis,mode});
+ const distributeAlong=(axis:'x'|'y'|{angle:number})=>{
+  if(mode==='page-gaps'){
+   if(typeof axis==='string')apply({kind:'page-gaps',axis});
+  }else if(mode==='exact')apply({kind:'space',axis,gap:gapDraft.canvas??NaN,anchor:currentAnchor});
+  else apply({kind:'distribute',axis,mode});
+ };
  const alignments=[
   {axis:'x',alignment:'start',label:'arrangeLeft',title:'arrangeAlignLeft'},
   {axis:'x',alignment:'center',label:'arrangeHCenter',title:'arrangeAlignHCenter'},
@@ -183,13 +194,22 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
      <ArrangeAlignmentIcon axis={axis} alignment={alignment}/><span>{t(label)}</span>
     </button>)}
    </div>
+   {currentReference==='page'&&<button type="button" className="drawing-arrange-center" disabled={!canAlign}
+    onClick={()=>apply({kind:'center-page',together})}>
+    <DrawingIcon name="center-page"/>{t('arrangeCenterPage')}{together&&<kbd>P</kbd>}
+   </button>}
    <p id={alignmentHintId} className="drawing-help">{t(currentReference==='page'?(state.hasPage?'arrangePageHelp':'arrangePage'):state.roots.length<2?'arrangeSelectionHelp':currentReference==='selection'?'arrangeBoundsHelp':currentReference==='last'?'arrangeLastHelp':'arrangeKeyHelp')}</p>
    <p className="drawing-help">{t('arrangeShortcutHelp')}</p>
   </fieldset>
   <fieldset className="drawing-workbench-fields drawing-arrange-section" disabled={protectedSelection} aria-describedby={distributionHintId}>
    <legend>{t('arrangeDistribution')}</legend>
    <label><span>{t('arrangeMode')}</span><select value={mode} onChange={e=>{setMode(e.target.value as typeof mode);setMessage(undefined);}}>
-    <option value="gaps">{t('arrangeEqualGaps')}</option><option value="centers">{t('arrangeEqualCenters')}</option><option value="exact">{t('arrangeExactGap')}</option>
+    <option value="gaps">{t('arrangeEqualGaps')}</option>
+    <option value="start">{t('arrangeLeading')}</option>
+    <option value="centers">{t('arrangeEqualCenters')}</option>
+    <option value="end">{t('arrangeTrailing')}</option>
+    <option value="exact">{t('arrangeExactGap')}</option>
+    <option value="page-gaps">{t('arrangePageGaps')}</option>
    </select></label>
    {mode==='exact'&&<>
     <label><span>{t('arrangeGapValue')} ({unit})</span><input type="number" min={0} max={maxGap} step="any" required value={gapDraft.text} aria-invalid={!validGap} aria-describedby={!validGap?`${gapErrorId} ${gapLimitId}`:gapLimitId} onChange={e=>editGap(e.target.value)}/></label>
@@ -200,10 +220,15 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
      {objectOptions.length>0&&<optgroup label={t('arrangeSelectedObjects')}>{objectOptions}</optgroup>}
     </select></label>
    </>}
-   <div className="drawing-align-grid">
-    {(['x','y'] as const).map(axis=><button type="button" key={axis} title={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')} aria-label={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')} disabled={!canDistribute} onClick={()=>distributeAlong(axis)}>{t(axis==='x'?'arrangeHorizontal':'arrangeVertical')}</button>)}
+   <div className="drawing-align-grid drawing-distribute-grid">
+    {(['x','y'] as const).map(axis=><button type="button" key={axis}
+     title={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')}
+     aria-label={t(axis==='x'?'arrangeDistributeHorizontal':'arrangeDistributeVertical')}
+     disabled={!canDistribute} onClick={()=>distributeAlong(axis)}>
+     <DistributionIcon axis={axis} mode={mode}/><span>{t(axis==='x'?'arrangeHorizontal':'arrangeVertical')}</span>
+    </button>)}
    </div>
-   <details className="drawing-guide-construction">
+   {mode!=='page-gaps'&&<details className="drawing-guide-construction">
     <summary>{t('arrangeAngled')}</summary>
     <label><span>{t('arrangeAngleField')} (°)</span><input type="number" min="-36000" max="36000" step="any" value={angleText}
       aria-invalid={!angleValid} aria-describedby={angleHintId} onChange={event=>{setAngleText(event.target.value);setMessage(undefined);}}/></label>
@@ -211,12 +236,28 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
     {guideAngle!==null&&<button type="button" onClick={()=>{setAngleText(String(guideAngle));setMessage(undefined);}}>{t('arrangeUseGuide')} ({Number(guideAngle.toFixed(2))}°)</button>}
     <button type="button" disabled={!canDistribute||!angleValid} data-testid="drawing-arrange-at-angle"
      onClick={()=>distributeAlong({angle})}>{t('arrangeDistributeAtAngle')}</button>
-   </details>
-   <p id={distributionHintId} className="drawing-help">{t(mode==='exact'?'arrangeExactHelp':mode==='centers'?'arrangeCentersHelp':'arrangeEqualHelp')}</p>
+   </details>}
+   <p id={distributionHintId} className="drawing-help">{t(distributionHelp[mode])}</p>
   </fieldset>
   {message&&message.revision===revision&&<p className="drawing-help" role={message.success?'status':'alert'}>{t(message.key)}{message.success&&message.gap!==undefined&&<> {t('arrangeResultGap')}: {(settings?canvasLengthToUnit(message.gap,settings):message.gap).toFixed(settings?.precision??2)} {unit}.</>}</p>}
   <div className="drawing-arrange">{children}</div>
  </div>;
+}
+function DistributionIcon({axis,mode}:{axis:'x'|'y';mode:SpacingMode}){
+ const fraction=mode==='start' ? 0 : mode==='centers' ? .5 : mode==='end' ? 1 : null;
+ return <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" focusable="false" stroke="currentColor" fill="none" strokeWidth="1.5">
+  <g transform={axis==='y'?'rotate(90 16 16)':undefined}>
+   {mode==='page-gaps'&&<path d="M1 4v24M31 4v24"/>}
+   {[4,7,3].map((w,i)=>{
+    const guide=6+i*10;
+    const x=fraction===null?[5,13,24][i]:guide-w*fraction;
+    return <g key={i}>
+     <rect x={x} y={i===1?6:10} width={w} height={i===1?20:12} fill="currentColor" fillOpacity=".15"/>
+     {fraction!==null&&<path d={`M${guide} 2v28`} strokeDasharray="3 2"/>}
+    </g>;
+   })}
+  </g>
+ </svg>;
 }
 function ArrangeAlignmentIcon({axis,alignment}:{axis:'x'|'y';alignment:'start'|'center'|'end'}){
  const guide=alignment==='start'?3:alignment==='center'?12:21;

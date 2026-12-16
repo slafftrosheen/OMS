@@ -361,8 +361,10 @@
 .drawing-arrange-geometry-options { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
 .drawing-workspace .drawing-docker .drawing-arrangement .drawing-workbench-fields.drawing-arrange-section input[type="number"][aria-invalid="true"] { border-color: var(--error); }
 .drawing-arrange-align { grid-template-columns: repeat(3,minmax(0,1fr)); }
-.drawing-arrange-align button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; font-size: 12px; text-align: center; overflow-wrap: anywhere; }
-.drawing-arrange-align svg { flex: none; }
+.drawing-arrange-align button, .drawing-distribute-grid button, .drawing-arrange-center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; font-size: 12px; text-align: center; overflow-wrap: anywhere; }
+.drawing-arrange-section svg { flex: none; }
+.drawing-arrange-center { flex-direction: row; gap: 8px; }
+.drawing-arrange-center kbd { font: inherit; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
 .drawing-arrange details > summary { padding: 8px 0; cursor: pointer; }
 
 .drawing-lettering-button { width: 100%; margin-top: 12px; }

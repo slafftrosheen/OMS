@@ -8,9 +8,11 @@ import { drawingPageBounds } from './drawing-pages';
 
 type DistributionAxis = 'x' | 'y' | { angle: number };
 export type ArrangeOptions =
+  | { kind: 'center-page'; together?: boolean }
+  | { kind: 'page-gaps'; axis: 'x' | 'y' }
   | { kind: 'align'; axis: 'x' | 'y'; alignment: 'start' | 'center' | 'end'; reference: 'selection' | 'last' | 'page' | TLShapeId | { position: number; together?: boolean }; together?: boolean }
   | { kind: 'align-guide'; point: CadPoint; normal: CadPoint; alignment?: 'start' | 'center' | 'end'; together?: boolean }
-  | { kind: 'distribute'; axis: DistributionAxis; mode: 'centers' | 'gaps' }
+  | { kind: 'distribute'; axis: DistributionAxis; mode: 'centers' | 'gaps' | 'start' | 'end' }
   | { kind: 'space'; axis: DistributionAxis; gap: number; anchor: 'start' | 'end' | TLShapeId };
 interface Item { id: TLShapeId; bounds: Box; leaves: Array<{ id: TLShapeId; bounds: Box; rotation: number }> }
 export interface ArrangePlan {
@@ -103,40 +105,53 @@ function guideAxisBounds(editor: Editor, items: Item[]) {
 
 /** One-dimensional layout uses the artwork's support interval on its travel axis.
  * Only the component parallel to that axis changes. */
-function distribute(items: Item[], ranges: Map<TLShapeId, CadProjectionRange>, options: Extract<ArrangeOptions, { kind: 'distribute' | 'space' }>) {
-  if (options.kind === 'distribute' && (items.length < 3 || !['centers', 'gaps'].includes(options.mode)))
+function distribute(editor: Editor, items: Item[], ranges: Map<TLShapeId, CadProjectionRange>,
+  options: Extract<ArrangeOptions, { kind: 'distribute' | 'space' | 'page-gaps' }>) {
+  if (options.kind === 'distribute' && (items.length < 3 || !['centers', 'gaps', 'start', 'end'].includes(options.mode)))
     throw new CadOperationError('arrangeSelection');
-  const centers = options.kind === 'distribute' && options.mode === 'centers';
+  const mode = options.kind === 'distribute' ? options.mode : 'gaps';
   const ordered = items.map(({ id }) => {
     const { min, max } = ranges.get(id)!;
-    return { id, start: min, size: max - min, key: centers ? (min + max) / 2 : min };
+    // A wide object's trailing edge can follow that of a later, narrower one.
+    const key = mode === 'centers' ? (min + max) / 2 : mode === 'end' ? max : min;
+    return { id, start: min, size: max - min, key };
   }).sort((a, b) => a.key - b.key || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const first = ordered[0], last = ordered.at(-1)!;
   const shifts = new Map<TLShapeId, number>();
-  if (centers) {
+  if (mode !== 'gaps') {
     const step = (last.key - first.key) / (ordered.length - 1);
     for (const [i, item] of ordered.entries()) shifts.set(item.id, first.key + i * step - item.key);
     return { shifts, gap: undefined };
   }
-  let gap: number, anchor = 0;
+  let gap: number, anchor = 0, origin = first.start;
   if (options.kind === 'space') {
     gap = options.gap;
     if (!Number.isFinite(gap) || gap < 0 || gap > MAX_ARRANGE_GAP) throw new CadOperationError('arrangeGap');
     anchor = options.anchor === 'start' ? 0 : options.anchor === 'end' ? ordered.length - 1 : ordered.findIndex(item => item.id === options.anchor);
     if (anchor < 0) throw new CadOperationError('arrangeSelection');
+    origin = ordered[anchor].start;
   } else {
-    gap = (last.start + last.size - first.start - ordered.reduce((total, item) => total + item.size, 0)) / (ordered.length - 1);
-    if (gap < -EPSILON) throw new CadOperationError('arrangeOverlap');
+    const occupied = ordered.reduce((total, item) => total + item.size, 0);
+    if (options.kind === 'page-gaps') {
+      const page = drawingPageBounds(editor);
+      if (!page) throw new CadOperationError('arrangePage');
+      const extent = options.axis === 'x' ? page.w : page.h;
+      gap = (extent - occupied) / (ordered.length + 1);
+      origin = page[options.axis] + Math.max(0, gap);
+    } else {
+      gap = (last.start + last.size - first.start - occupied) / (ordered.length - 1);
+    }
+    if (gap < -EPSILON) throw new CadOperationError(options.kind === 'page-gaps' ? 'arrangePageOverflow' : 'arrangeOverlap');
     gap = Math.max(0, gap);
   }
-  shifts.set(ordered[anchor].id, 0);
-  let edge = ordered[anchor].start + ordered[anchor].size;
+  shifts.set(ordered[anchor].id, origin - ordered[anchor].start);
+  let edge = origin + ordered[anchor].size;
   for (let i = anchor + 1; i < ordered.length; i++) {
     const item = ordered[i], start = edge + gap;
     shifts.set(item.id, start - item.start);
     edge = start + item.size;
   }
-  edge = ordered[anchor].start;
+  edge = origin;
   for (let i = anchor - 1; i >= 0; i--) {
     const item = ordered[i], start = edge - gap - item.size;
     shifts.set(item.id, start - item.start);
@@ -145,18 +160,31 @@ function distribute(items: Item[], ranges: Map<TLShapeId, CadProjectionRange>, o
   return { shifts, gap };
 }
 
+function minimumRoots(options: ArrangeOptions) {
+  return options.kind === 'align-guide' || options.kind === 'center-page' ||
+    (options.kind === 'align' && (typeof options.reference === 'object' || options.reference === 'page')) ? 1 : 2;
+}
+
 /** Axis layout uses page-axis bounds. Angled edges use exact geometry support
  * perpendicular to the guide. Both exclude outline thickness. Sorting ties by
  * stable shape ID keeps coincident items independent of selection order. */
 export function prepareArrangePlan(editor: Editor, options: ArrangeOptions): ArrangePlan {
-  if (!options || !['align', 'align-guide', 'distribute', 'space'].includes(options.kind)) throw new CadOperationError('arrangeFailed');
+  if (!options || !['align', 'align-guide', 'center-page', 'distribute', 'space', 'page-gaps'].includes(options.kind)) throw new CadOperationError('arrangeFailed');
   const angled = (options.kind === 'distribute' || options.kind === 'space') && typeof options.axis === 'object';
-  if (options.kind !== 'align-guide' && !angled && options.axis !== 'x' && options.axis !== 'y') throw new CadOperationError('arrangeFailed');
-  const coordinateReference = options.kind === 'align-guide' || options.kind === 'align' && (typeof options.reference === 'object' || options.reference === 'page');
-  const items = selection(editor, coordinateReference ? 1 : 2);
+  if (options.kind !== 'align-guide' && options.kind !== 'center-page' && !angled && options.axis !== 'x' && options.axis !== 'y') throw new CadOperationError('arrangeFailed');
+  const items = selection(editor, minimumRoots(options));
   const deltas = new Map<TLShapeId, CadPoint>();
   let gap: number | undefined;
-  if (options.kind === 'align-guide') {
+  if (options.kind === 'center-page') {
+    const page = drawingPageBounds(editor);
+    if (!page) throw new CadOperationError('arrangePage');
+    if (options.together !== undefined && typeof options.together !== 'boolean') throw new CadOperationError('arrangeFailed');
+    const common = Box.Common(items.map(item => item.bounds)).center;
+    for (const item of items) {
+      const center = options.together === false ? item.bounds.center : common;
+      deltas.set(item.id, { x: page.center.x - center.x, y: page.center.y - center.y });
+    }
+  } else if (options.kind === 'align-guide') {
     const { point, normal } = options;
     const alignment = options.alignment ?? 'center';
     if (!['start', 'center', 'end'].includes(alignment)) throw new CadOperationError('arrangeFailed');
@@ -216,7 +244,7 @@ export function prepareArrangePlan(editor: Editor, options: ArrangeOptions): Arr
       unit = { x: Math.abs(x) < 1e-14 ? 0 : x, y: Math.abs(y) < 1e-14 ? 0 : y };
       ranges = guideProjections(editor, items, unit);
     }
-    const layout = distribute(items, ranges, options);
+    const layout = distribute(editor, items, ranges, options);
     gap = layout.gap;
     for (const [id, shift] of layout.shifts) deltas.set(id, { x: shift * unit.x, y: shift * unit.y });
   }
@@ -247,8 +275,7 @@ export function applyArrangePlan(editor: Editor, plan: ArrangePlan): boolean {
     if (plan.revision !== cadRevision(editor)) return false;
     editor.complete(); editor.setCurrentTool('select');
     if (plan.revision !== cadRevision(editor)) return false;
-    const fresh = prepareArrangePlan(editor, plan.options), items = selection(editor,
-      plan.options.kind === 'align-guide' || plan.options.kind === 'align' && (typeof plan.options.reference === 'object' || plan.options.reference === 'page') ? 1 : 2);
+    const fresh = prepareArrangePlan(editor, plan.options), items = selection(editor, minimumRoots(plan.options));
     if (!fresh.moved) return true;
     const updates = fresh.placements.map(({ id, delta }) => {
       const shape = editor.getShape(id)!, origin = editor.getShapePageTransform(shape).point();

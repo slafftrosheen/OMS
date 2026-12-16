@@ -77,6 +77,22 @@ describe('OMS Draw command map', () => {
     assert.equal(ariaDrawingKeys('Ctrl+/'), 'Control+Slash Meta+Slash');
   });
 
+  it('keeps canvas shortcuts available while using a Cyrillic keyboard layout', () => {
+    const keys = (key: string, code: string, ctrlKey = false, shiftKey = false) =>
+      drawingEventKeys({ key, code, ctrlKey, shiftKey, altKey: false, metaKey: false });
+    for (const [letter, glyph] of Object.entries({ L: 'д', C: 'с', R: 'к', T: 'е', E: 'у', B: 'и' })) {
+      const combo = keys(glyph, 'Key' + letter);
+      assert.equal(combo, letter);
+      assert.equal(drawingOwnCommandForKeys(combo), undefined, 'alignment requires an active Pick selection');
+    }
+    assert.equal(drawingOwnCommandForKeys(keys('з', 'KeyP')), 'centerToPage');
+    assert.equal(drawingOwnCommandForKeys(keys('Ф', 'KeyA', true, true)), 'arrange');
+    assert.equal(drawingOwnCommandForKeys(keys('к', 'KeyR', true)), 'repeatLast');
+    assert.equal(keys('z', 'KeyY'), 'Z');
+    assert.equal(keys('з', ''), 'З');
+    assert.equal(keys('Dead', 'KeyP'), 'Dead');
+  });
+
   it('routes workspace keys to commands and leaves native keys alone', () => {
     const key = (key: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; code: string }> = {}) =>
       drawingOwnCommandForKeys(drawingEventKeys({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods }));

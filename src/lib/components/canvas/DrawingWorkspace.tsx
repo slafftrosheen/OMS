@@ -63,6 +63,8 @@ import {useNodeArrangeText} from './node-arrange-copy';
 import {usePreflightText} from './preflight-copy';
 import {TextPanel,ArrangePanel,MeasurePanel,FormScaleControl} from './WorkbenchPanels';
 import {useWorkbenchText} from './workbench-copy';
+import { enArrange } from './arrange-copy';
+import { CadOperationError } from './cad-plans';
 import {NextTextProperties, SelectedTextStyleFields} from './DrawingTextControls';
 import {CadSnapPanel} from './CadSnapPanel';
 import { convertSelectionToCurves, deleteCadCurveNodes, getCadCurveConversionIssue, nudgeCadCurveNodes } from './cad-editing';
@@ -620,6 +622,10 @@ export function DrawingChrome() {
   const canvasSurface = useCanvasSurface();
   const styles = useRelevantStyles();
   const shapingSources = useValue('closed shaping selection', () => closedShapingSelection(editor), [editor]);
+  const arrangeCount = useValue('independent selected objects', () => {
+    const count = editor.getSelectedShapeIds().length;
+    return count < 2 ? count : arrangementRoots(editor).length;
+  }, [editor]);
   const controls = useValue('drawing controls', () => captureToolkitControls(editor, editor.getStyleForNextShape(GeoShapeGeoStyle)), [editor]);
   const activePage = useValue('drawing page identity', () => editor.getCurrentPage(), [editor]);
   useEffect(() => {
@@ -765,16 +771,25 @@ export function DrawingChrome() {
       window.removeEventListener('resize', close);
     };
   }, [toolGroup, context?.hosts.tools]);
+  function arrangeSelection(options: ArrangeOptions) {
+    try {
+      const plan = prepareArrangePlan(editor, options);
+      if (!applyArrangePlan(editor, plan)) throw new CadOperationError('arrangeFailed');
+      setNotice(plan.moved ? '' : workbenchLabel('arrangeUnchanged'));
+      editor.focus();
+      return true;
+    } catch (error) {
+      const code = error instanceof CadOperationError ? error.code : '';
+      setNotice(workbenchLabel(Object.hasOwn(enArrange, code) ? code as keyof typeof enArrange : 'arrangeFailed'));
+      return false;
+    }
+  }
   function command(action: DrawingCommandId): boolean {
-    let applied = false;
-    if (isAlignmentCommand(action)) {
-      try {
-        const roots = arrangementRoots(editor);
-        if (roots.length > 1) applied = applyArrangePlan(editor,
-          prepareArrangePlan(editor, { kind: 'align', ...alignments[action], reference: roots[roots.length - 1] }));
-      } catch { /* The alignment plan rejected the selection. */ }
-      if (applied) editor.focus();
-    } else applied = applyDrawingCommand(editor, action);
+    if (isAlignmentCommand(action)) return arrangeSelection({ kind: 'align', ...alignments[action], reference: 'last' });
+    if (action === 'distribute-horizontal' || action === 'distribute-vertical') {
+      return arrangeSelection({ kind: 'distribute', axis: action === 'distribute-horizontal' ? 'x' : 'y', mode: 'gaps' });
+    }
+    const applied = applyDrawingCommand(editor, action);
     setNotice(applied ? '' : label('changedFailed'));
     return applied;
   }
@@ -1251,8 +1266,8 @@ export function DrawingChrome() {
     if (action === 'fit-selection') return controls.canFitSelection;
     if (action === 'zoom-reset') return true;
     if (action === 'group') return controls.canGroup; if (action === 'ungroup') return controls.canUngroup;
-    if (isAlignmentCommand(action)) return controls.canAlign && arrangementRoots(editor).length > 1;
-    if (action.startsWith('distribute-')) return controls.canDistribute;
+    if (isAlignmentCommand(action)) return controls.canAlign && arrangeCount > 1;
+    if (action.startsWith('distribute-')) return controls.canDistribute && arrangeCount >= 3;
     return controls.canEditSelection;
   };
   const menuActions = (actions: readonly DrawingCommandId[]) => actions.map(action => {
@@ -1484,7 +1499,7 @@ export function DrawingChrome() {
       case 'duplicateInPlace': return make(controls.canEditSelection, duplicateInPlace);
       case 'selectNext': return make(controls.hasShapes, () => cycleSelection(1));
       case 'selectPrevious': return make(controls.hasShapes, () => cycleSelection(-1));
-      case 'centerToPage': return make(controls.canEditSelection && !!pageBounds, centerToPage);
+      case 'centerToPage': return make(controls.canEditSelection && !!pageBounds, () => arrangeSelection({ kind: 'center-page' }));
       case 'togglePick': return make(controls.tool !== 'select' || nodeEditing || skewMode || !!previousTool.current, togglePick);
       case 'options': return cad('document');
       case 'quickAccess': return make(true, () => setQuick('search'));
@@ -1523,17 +1538,6 @@ export function DrawingChrome() {
     editor.complete(); editor.setCurrentTool('select'); editor.select(next.id);
     editor.focus();
     return true;
-  }
-  /** P: move the selection so its centre sits on the page centre. */
-  function centerToPage() {
-    const page = drawingPageBounds(editor), bounds = editor.getSelectionPageBounds();
-    if (!page || !bounds || !captureToolkitControls(editor).canEditSelection) return false;
-    const dx = page.center.x - bounds.center.x, dy = page.center.y - bounds.center.y;
-    if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return false;
-    editor.complete(); editor.setCurrentTool('select');
-    const applied = drawingTransaction(editor, () => { editor.nudgeShapes([...editor.getSelectedShapeIds()], { x: dx, y: dy }); });
-    setNotice(applied ? '' : label('changedFailed'));
-    return applied;
   }
   /** Space tap: jump to Pick, tap again to return to the tool you were using. */
   function togglePick() {
@@ -1687,6 +1691,15 @@ export function DrawingChrome() {
           {activeToolName}</span>}<span className="drawing-divider" />
       {controls.tool === 'select' && !nodeEditing && <DrawingPickProperties settings={settings} anchor={cadAnchor} onAnchor={setCadAnchor}
         proportional={proportional} onProportional={() => setProportional(value => !value)} disabled={!controls.canEditSelection || protectedForm}/>}
+      {controls.tool === 'select' && !nodeEditing && arrangeCount >= 2 &&
+        <div className="drawing-property-actions" role="group" aria-label={words.submenus.alignDistribute} data-testid="drawing-pick-layout">
+          <ToolButton icon={drawingCommands.arrange.icon} label={`${words.commands.arrange} (${formatDrawingKeys(drawingCommands.arrange.keys)})`}
+            active={panel === 'arrange' && arrangeTask === 'align'} disabled={!commandState('arrange').enabled}
+            onClick={() => commandRef.current('arrange')} testId="drawing-pick-arrange"/>
+          {arrangeCount >= 3 && (['distribute-horizontal', 'distribute-vertical'] as const).map(id =>
+            <ToolButton key={id} icon={drawingCommands[id].icon} label={`${words.commands[id]} · ${workbenchLabel('arrangeEqualGaps')}`}
+              disabled={!commandState(id).enabled} onClick={() => commandRef.current(id)} testId={`drawing-pick-${id}`}/>)}
+        </div>}
       {controls.tool === 'select' && !nodeEditing && settings && shapingSources?.multiple &&
         <div className="drawing-property-actions" role="group" aria-label={words.submenus.shapingTools} data-testid="drawing-pick-shaping">
           {drawingShapingCommands.map(id => <ToolButton key={id} icon={drawingCommands[id].icon} label={words.commands[id]}

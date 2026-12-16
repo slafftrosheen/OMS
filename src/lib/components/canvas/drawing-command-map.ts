@@ -398,8 +398,10 @@ export function drawingEventKeys(event: DrawingKeyEvent): string {
     if (!event.ctrlKey && !event.metaKey && !event.altKey) return '+';
     key = 'Add';
   }
-  // Alt (Option on macOS) changes the produced character; the physical key is what users press.
-  if (event.altKey && event.code && /^Key[A-Z]$/.test(event.code)) key = event.code.slice(3);
+  // Cyrillic layouts and Alt/Option change the printed letter. Keep physical
+  // shortcuts there, but honour the typed letter on Latin layouts like QWERTZ.
+  if ((event.altKey || /^\p{Script=Cyrillic}$/u.test(key)) && event.code && /^Key[A-Z]$/.test(event.code))
+    key = event.code.slice(3);
   if (key.length === 1) key = key.toUpperCase();
   if (event.shiftKey && /^[)!@#$%^&*(]$/.test(event.key)) key = ')!@#$%^&*('.indexOf(event.key).toString();
   return [event.ctrlKey || event.metaKey ? 'Ctrl' : '', event.altKey ? 'Alt' : '', event.shiftKey ? 'Shift' : '', key]

@@ -85,6 +85,25 @@ describe('precise alignment to selection and reference objects',()=>{
 });
 
 describe('equal and exact distribution',()=>{
+ for(const axis of ['x','y'] as const)for(const mode of ['start','end'] as const)it(`spaces ${axis} ${mode} edges with unequal sizes`,()=>{
+  const f=setup(),other=axis==='x'?'y':'x';
+  const edge=(id:string)=>{const box=bounds(f,id);return mode==='start'?box[axis]:axis==='x'?box.maxX:box.maxY;};
+  const first=edge('a'),last=edge('c'),cross=bounds(f,'b')[other];
+  const plan=apply(f,{kind:'distribute',axis,mode});
+  assert.equal(plan.gap,undefined);near(edge('a'),first);near(edge('c'),last);
+  near(edge('b'),(first+last)/2);near(bounds(f,'b')[other],cross);
+  assert.equal(f.marks.length,2);
+  assert.equal(apply(f,{kind:'distribute',axis,mode}).moved,0);
+  assert.equal(f.marks.length,2);
+ });
+ it('orders by the chosen edges even when one object encloses another',()=>{
+  const f=setup();f.editor.updateShape({id:'shape:b',props:{w:240}});
+  apply(f,{kind:'distribute',axis:'x',mode:'end'});
+  near(bounds(f,'b').maxX,340);near(bounds(f,'c').maxX,185);
+  const g=setup();g.editor.updateShape({id:'shape:b',props:{w:240}});
+  apply(g,{kind:'distribute',axis:{angle:180},mode:'start'});
+  near(bounds(g,'b').maxX,340);near(bounds(g,'c').maxX,185);
+ });
  it('distributes edge gaps with the outside objects fixed and no size changes',()=>{
   const f=setup(),a=structuredClone(f.editor.getShape('shape:a')),c=structuredClone(f.editor.getShape('shape:c'));
   const plan=apply(f,{kind:'distribute',axis:'x',mode:'gaps'});near(plan.gap!,65);
@@ -128,6 +147,50 @@ describe('equal and exact distribution',()=>{
  });
 });
 
+describe('physical page positioning',()=>{
+ function sheet(){
+  const f=setup();
+  f.editor.updatePage({meta:{omsCad:{...DEFAULT_CAD_SETTINGS,unit:'in',scale:2,originX:45,originY:100},omsPageSize:{widthMm:254,heightMm:127}}});
+  return f;
+ }
+ it('centres both axes as a single translation and one undo, independent of the CAD datum',()=>{
+  const f=sheet(),before=structuredClone([...f.shapes.values()]);
+  apply(f,{kind:'center-page'});
+  near((bounds(f,'a').x+bounds(f,'c').maxX)/2,240);
+  near((bounds(f,'a').y+bounds(f,'c').maxY)/2,120);
+  near(bounds(f,'b').x-bounds(f,'a').x,90);near(bounds(f,'b').y-bounds(f,'a').y,50);
+  assert.equal(apply(f,{kind:'center-page'}).moved,0);assert.equal(f.marks.length,2);
+  f.editor.bailToMark(f.marks[0].id);assert.deepEqual([...f.shapes.values()],before);
+ });
+ it('centres single rotated artwork and supports separate placement',()=>{
+  const f=sheet();
+  f.editor.updateShape({id:'shape:a',rotation:.72});f.editor.setSelectedShapes(['shape:a']);
+  apply(f,{kind:'center-page'});near(bounds(f,'a').center.x,240);near(bounds(f,'a').center.y,120);
+  f.editor.setSelectedShapes(['shape:a','shape:b']);
+  apply(f,{kind:'center-page',together:false});near(bounds(f,'b').center.x,240);near(bounds(f,'b').center.y,120);
+ });
+ for(const axis of ['x','y'] as const)it(`includes both ${axis} margins in equal gaps for two objects`,()=>{
+  const f=sheet(),extent=axis==='x'?480:240,size=axis==='x'?'w':'h',other=axis==='x'?'y':'x';
+  f.editor.setSelectedShapes(['shape:b','shape:a']);
+  const cross=bounds(f,'b')[other],plan=apply(f,{kind:'page-gaps',axis});
+  const a=bounds(f,'a'),b=bounds(f,'b');
+  near(plan.gap!,a[axis]);near(b[axis]-a[axis]-a[size],a[axis]);near(extent-b[axis]-b[size],a[axis]);
+  near(b[other],cross);
+  assert.equal(apply(f,{kind:'page-gaps',axis}).moved,0);assert.equal(f.marks.length,2);
+ });
+ it('rejects missing sheets, oversized work and stale sheet plans without moving artwork',()=>{
+  const f=setup();
+  assert.throws(()=>prepareArrangePlan(f.editor,{kind:'center-page'}),code('arrangePage'));
+  assert.throws(()=>prepareArrangePlan(f.editor,{kind:'page-gaps',axis:'y'}),code('arrangePage'));
+  const g=sheet(),plan=prepareArrangePlan(g.editor,{kind:'page-gaps',axis:'x'});
+  g.editor.updatePage({meta:{...g.editor.getCurrentPage().meta,omsPageSize:{widthMm:25,heightMm:100}}});
+  assert.equal(applyArrangePlan(g.editor,plan),false);
+  assert.throws(()=>prepareArrangePlan(g.editor,{kind:'page-gaps',axis:'x'}),code('arrangePageOverflow'));
+  assert.throws(()=>prepareArrangePlan(g.editor,{kind:'page-gaps',axis:{angle:25}} as any),code('arrangeFailed'));
+  assert.equal(f.marks.length+g.marks.length,0);
+ });
+});
+
 describe('spacing along an angled axis', () => {
  const angle = -30, dx = Math.sqrt(3) / 2, dy = .5;
  // The ellipse's projected half-width uses its radii, not the bounding box corners.
@@ -136,7 +199,7 @@ describe('spacing along an angled axis', () => {
   const radius = Math.hypot(box.w * dx / 2, box.h * dy / 2);
   return { center, start: center - radius, end: center + radius, across: box.center.y * dx - box.center.x * dy };
  };
- for (const mode of ['centers', 'gaps', 'exact'] as const) it(`distributes unequal ellipse projections by ${mode} without changing their cross-axis positions`, () => {
+ for (const mode of ['centers', 'gaps', 'exact', 'start', 'end'] as const) it(`distributes unequal ellipse projections by ${mode} without changing their cross-axis positions`, () => {
   const f = setup(), before = ['a', 'b', 'c'].map(id => project(f, id));
   const originals = [...f.shapes.values()].map(shape => structuredClone(shape));
   const layout = apply(f, mode === 'exact' ? { kind: 'space', gap: 12.5, anchor: 'shape:b' as TLShapeId, axis: { angle } }
@@ -144,6 +207,7 @@ describe('spacing along an angled axis', () => {
   const after = ['a', 'b', 'c'].map(id => project(f, id));
   after.forEach((range, i) => near(range.across, before[i].across));
   if (mode === 'centers') near(after[2].center - after[1].center, after[1].center - after[0].center);
+  else if (mode === 'start' || mode === 'end') near(after[2][mode] - after[1][mode], after[1][mode] - after[0][mode]);
   else {
    near(after[1].start - after[0].end, layout.gap!);
    near(after[2].start - after[1].end, layout.gap!);
