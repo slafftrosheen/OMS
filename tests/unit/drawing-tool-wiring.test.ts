@@ -24,7 +24,7 @@ describe('drawing workspace tool wiring', () => {
     const app = readCanvas('CanvasApp.tsx');
     const registered = app.match(/tools=\{\[([^\]]+)\]\}/)?.[1].split(',').map(name => name.trim());
     assert.ok(registered?.length);
-    const sources = ['CadKnifeTool', 'CadSegmentTrimTool', 'CadGuideTool', 'CadPolylineTool', 'CadBezierTool', 'CadBSplineTool', 'CadFreehandTool', 'CadTwoPointTool', 'CadThreePointTool', 'CadAngularDimensionTool', 'CadBoxTool']
+    const sources = ['CadKnifeTool', 'CadSegmentTrimTool', 'CadNodeInsertTool', 'DrawingEyedropperTool', 'CadGuideTool', 'CadPolylineTool', 'CadBezierTool', 'CadBSplineTool', 'CadFreehandTool', 'CadTwoPointTool', 'CadThreePointTool', 'CadAngularDimensionTool', 'CadBoxTool']
       .map(name => readCanvas(`${name}.ts`)).join('\n');
     const declared = new Map([...sources.matchAll(/class (\w+) extends \w+\s*\{\s*static override id\s*=\s*'([^']+)'/g)]
       .map(([, name, id]) => [name, id]));
@@ -32,7 +32,8 @@ describe('drawing workspace tool wiring', () => {
       .flatMap(target => [
         ...(target.kind === 'editor' ? [target.tool] : []),
         ...('calibratedTool' in target ? [target.calibratedTool] : []),
-      ].filter(tool => tool.startsWith('cad-')));
+        ...('propertyTool' in target ? [target.propertyTool] : []),
+      ].filter(tool => tool.startsWith('cad-') || tool === 'eyedropper'));
     assert.deepEqual(registered.map(name => declared.get(name)).sort(), custom.sort());
   });
 
@@ -51,6 +52,7 @@ describe('drawing workspace tool wiring', () => {
     }
     assert.equal(drawingToolAlias('cad-dimension-angular'), 'cad-dimension-angular');
     assert.equal(drawingToolAlias('select'), 'select');
+    assert.equal(drawingToolAlias('cad-node-insert'), 'nodes');
   });
 
   it('routes the advertised shortcuts with exact modifiers', () => {

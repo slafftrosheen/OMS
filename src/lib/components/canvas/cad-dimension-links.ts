@@ -23,6 +23,8 @@ export function radialDimensionKind(kind?: CadDimensionKind | null): CadRadialDi
 export interface CadDimensionLink {
   kind: CadDimensionKind;
   sourceIds: string[];
+  /** Horizontal dimensions start at the bottom, vertical ones at the left. */
+  oppositeEdge?: boolean;
   path?: { vertices: number; closed: boolean };
 }
 type Endpoints = { start: CadPoint; end: CadPoint; angleSweep?: number };
@@ -144,6 +146,7 @@ export function angularDimensionPoints(editor: Editor, sources: TLShape[]): Endp
 }
 
 export function resolveDimensionLink(editor: Editor, link: CadDimensionLink, pageId: string): Endpoints | null {
+  if (link.oppositeEdge && link.kind !== 'horizontal' && link.kind !== 'vertical') return null;
   const sources: TLShape[] = [];
   for (const id of link.sourceIds) {
     const source = editor.getShape(id as TLShapeId);
@@ -178,8 +181,11 @@ export function resolveDimensionLink(editor: Editor, link: CadDimensionLink, pag
     const bounds = sources.map(source => getCadShapePageBounds(editor, source));
     if (!bounds.length || bounds.some(bound => !bound)) return null;
     const box = Box.Common(bounds as Box[]);
-    start = { x: box.minX, y: box.maxY };
-    end = { x: link.kind === 'vertical' ? box.minX : box.maxX, y: link.kind === 'horizontal' ? box.maxY : box.minY };
+    start = {
+      x: link.oppositeEdge && link.kind === 'vertical' ? box.maxX : box.minX,
+      y: link.oppositeEdge && link.kind === 'horizontal' ? box.minY : box.maxY,
+    };
+    end = { x: link.kind === 'vertical' ? start.x : box.maxX, y: link.kind === 'horizontal' ? start.y : box.minY };
   }
   if (!validCadPoint(start) || !validCadPoint(end) ||
       !validCadPoint({ x: end.x - start.x, y: end.y - start.y }) ||

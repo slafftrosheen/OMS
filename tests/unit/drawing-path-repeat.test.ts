@@ -85,6 +85,20 @@ describe('repeat artwork along a guide', () => {
     }
   });
 
+  it('applies fitted copies with the reviewed tangent, angle offset and alternating orientation', () => {
+    const f = fixture();
+    const plan = preparePathRepeat(f.editor, guide, { ...options, mode: 'fit', pitch: 60, rotationDegrees: 90, alternate: true });
+    assert.equal(plan.pitch, 50);
+    assert.deepEqual(plan.positions.map(p => p.angle), [0, Math.PI, 0]);
+    assert.equal(applyPathRepeat(f.editor, plan), true);
+    const copies = f.selected.map(id => f.shapes.get(id)!);
+    assert.deepEqual(copies.map(s => s.rotation), [0, Math.PI, 0]);
+    assert.deepEqual(copies.map(s => s.x), [190, 210, 190]);
+    assert.deepEqual(copies.map(s => s.y), [300, 350, 400]);
+    assert.deepEqual(f.shapes.get(source), f.original);
+    assert.equal(f.marks, 2);
+  });
+
   it('rejects stale geometry and edits in a read-only drawing', () => {
     const first = fixture(), plan = preparePathRepeat(first.editor, guide, options);
     first.shapes.get(guide)!.x++;

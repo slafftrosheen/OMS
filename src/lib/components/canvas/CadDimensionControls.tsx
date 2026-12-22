@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
+import { createCadDimensionSet, DIMENSION_PLACEMENTS, validDimensionGap, type DimensionPlacement } from './cad-dimension-set';
 import { useCadText } from './cad-copy';
 import { createCadDimension, detachCadDimension, relinkCadDimension } from './cad-geometry';
 import { CAD_DIMENSION_KINDS, CAD_DIMENSION_SOURCE_LIMIT, dimensionToolAxis, angularDimensionPoints, circularDimensionPoints, dimensionSources, getDimensionEndpoints, radialDimensionKind, type CadDimensionKind, type DimensionSource } from './cad-dimension-links';
@@ -20,8 +21,34 @@ const dimensionHeight = (annotationSize: number, settings: CadSettings | null) =
   return settings ? canvasLengthToUnit(height, settings) : height;
 };
 
+const dimensionSetText = {
+  en: {
+    placement: 'Dimension sides', bottomLeft: 'Bottom and left', bottomRight: 'Bottom and right',
+    topLeft: 'Top and left', topRight: 'Top and right', allSides: 'All four sides',
+    gap: 'Gap from edge', automatic: 'Default', add: 'Add width and height',
+    invalid: 'Enter a nonnegative gap within drawing limits or clear it for the default.',
+  },
+  lv: {
+    placement: 'Izmēru novietojums', bottomLeft: 'Apakšā un pa kreisi', bottomRight: 'Apakšā un pa labi',
+    topLeft: 'Augšā un pa kreisi', topRight: 'Augšā un pa labi', allSides: 'Visās četrās pusēs',
+    gap: 'Attālums no malas', automatic: 'Noklusējums', add: 'Pievienot platumu un augstumu',
+    invalid: 'Ievadiet nenegatīvu attālumu rasējuma robežās vai atstājiet lauku tukšu, lai lietotu noklusējumu.',
+  },
+  ru: {
+    placement: 'Расположение размеров', bottomLeft: 'Снизу и слева', bottomRight: 'Снизу и справа',
+    topLeft: 'Сверху и слева', topRight: 'Сверху и справа', allSides: 'Со всех четырёх сторон',
+    gap: 'Отступ от края', automatic: 'По умолчанию', add: 'Добавить ширину и высоту',
+    invalid: 'Введите неотрицательный отступ в пределах чертежа или очистите поле для значения по умолчанию.',
+  },
+};
+
 export function CadDimensionControls({ settings }: { settings: CadSettings | null }) {
-  const editor = useEditor(), { label } = useCadText();
+  const editor = useEditor(), { label, language } = useCadText();
+  const copy = dimensionSetText[language?.startsWith('ru') ? 'ru' : language?.startsWith('lv') ? 'lv' : 'en'];
+  const [placement, setPlacement] = useState<DimensionPlacement>('bottomLeft');
+  const [spacing, setSpacing] = useState('');
+  const gap = spacing.trim() ? draftNumber(spacing) : undefined;
+  const validGap = gap === undefined || !!settings && validDimensionGap(gap, settings);
   const [direction, setDirection] = useState<CadDimensionKind>();
   const [linked, setLinked] = useState(true);
   const [result, setResult] = useState<{ selection: string; ok: boolean }>();
@@ -31,7 +58,7 @@ export function CadDimensionControls({ settings }: { settings: CadSettings | nul
     const sources = dimensionSources(editor, ids);
     const dimension = dimensions.length === 1 ? dimensions[0] : undefined;
     return {
-      selection: ids.join(' '), count: sources.length, dimensionCount: dimensions.length,
+      page: editor.getCurrentPageId(), selection: ids.join(' '), count: sources.length, dimensionCount: dimensions.length,
       dimension: dimension as CadDimensionShape | undefined,
       revision: dimension && dimensionSettingsRevision(editor, dimension as CadDimensionShape),
       status: dimension && getDimensionEndpoints(editor, dimension).status,
@@ -46,6 +73,7 @@ export function CadDimensionControls({ settings }: { settings: CadSettings | nul
   useEffect(() => {
     if (state.toolAxis) setDirection(state.toolAxis);
   }, [state.toolAxis]);
+  useEffect(() => { setSpacing(''); }, [state.page, settings?.unit, settings?.scale]);
   const preferred = direction ?? state.kind ?? 'horizontal';
   const available = (kind: CadDimensionKind) => kind === 'angular' ? state.angular : !radialDimensionKind(kind) || state.circular;
   const kind = available(preferred) ? preferred : 'horizontal';
@@ -72,12 +100,33 @@ export function CadDimensionControls({ settings }: { settings: CadSettings | nul
       </label>
       {kind === 'angular' && <p className="drawing-help">{label('dimensionAngularHelp')}</p>}
       {radialDimensionKind(kind) && <p className="drawing-help">{label('dimensionRadialHelp')}</p>}
-      {canCreate && <>
+      {canCreate && settings && <>
         <label className="drawing-cad-check"><input type="checkbox" checked={linked} onChange={event => setLinked(event.target.checked)} />
           <span>{label('dimensionLink')}</span>
         </label>
-        <button type="button" disabled={linked && overLimit} onClick={() => settings && run(() => createCadDimension(editor, settings, kind, linked))}>
+        <button type="button" disabled={linked && overLimit} onClick={() => run(() => createCadDimension(editor, settings, kind, linked))}>
           {label('addDimension')}
+        </button>
+        <label className="drawing-cad-field">
+          <span>{copy.placement}</span>
+          <select data-testid="drawing-dimension-set-placement" value={placement}
+            onChange={event => setPlacement(event.target.value as DimensionPlacement)}>
+            {DIMENSION_PLACEMENTS.map(value => <option key={value} value={value}>{copy[value]}</option>)}
+          </select>
+        </label>
+        <label className="drawing-cad-field">
+          <span>{copy.gap} ({settings.unit})</span>
+          <input data-testid="drawing-dimension-set-gap" type="number" step="any" min={0} value={spacing}
+            placeholder={copy.automatic} aria-invalid={!validGap} onChange={event => setSpacing(event.target.value)}
+            onKeyDown={event => {
+              event.stopPropagation();
+              if (event.key === 'Escape') { event.preventDefault(); setSpacing(''); event.currentTarget.blur(); }
+            }} onKeyUp={event => event.stopPropagation()} />
+        </label>
+        {!validGap && <p className="drawing-help is-error" role="alert">{copy.invalid}</p>}
+        <button type="button" data-testid="drawing-dimension-set-create" disabled={!validGap || linked && overLimit}
+          onClick={() => run(() => createCadDimensionSet(editor, settings, placement, linked, gap))}>
+          {copy.add}
         </button>
       </>}
       {canRelink && <button type="button" disabled={overLimit} onClick={() => run(() => relinkCadDimension(editor, kind))}>

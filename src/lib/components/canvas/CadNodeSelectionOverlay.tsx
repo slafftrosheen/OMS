@@ -4,6 +4,8 @@ import { getSelectedCadNode, getSelectedCadNodes, installCadNodeSelection, isCad
 import { installCadNodeMarquee } from './cad-node-marquee';
 import { drawingMarquee } from './drawing-marquee';
 import { editingBSpline } from './cad-bspline-edit';
+import { nodeInsertState } from './CadNodeInsertTool';
+import { readCadSettings, canvasPointToCad } from './cad-settings';
 import { curvePathData } from './cad-curves';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 
@@ -25,10 +27,19 @@ export function CadNodeSelectionOverlay() {
   }, [editor]);
   const state=useValue('CAD active node guides',()=>{
     const active=getSelectedCadNode(editor);
-    if(!active||!isCadNodeEditing(editor)||editingBSpline(editor))return null;
+    const inserting = editor.getCurrentToolId() === 'cad-node-insert';
+    if (!active || (!inserting && !isCadNodeEditing(editor)) || editingBSpline(editor)) return null;
     const shape=editor.getShape(active.shapeId as CadBezierShape['id']) as CadBezierShape;
     const contour=shape.props.contours[active.contourIndex],node=contour.nodes[active.nodeIndex];
     const matrix=editor.getShapePageTransform(shape),selected=getSelectedCadNodes(editor);
+    // Native handles disappear outside Select. Keep the last inserted anchor
+    // visible between taps without rendering the entire node set.
+    if (inserting) {
+      if (selected.length !== 1) return null;
+      const point = matrix.applyToPoint(node);
+      return { ...active, point, zoom: editor.getZoomLevel(), selectedCount: 1,
+        nodes: [{ ...active, point }], path: '', transform: matrix.toCssString() };
+    }
     const edges = selectedCadSegments(shape.props.contours, selected);
     const path = curvePathData(edges.map(({ contourIndex, nodeIndex }) => {
       const nodes = shape.props.contours[contourIndex].nodes;
@@ -40,11 +51,30 @@ export function CadNodeSelectionOverlay() {
         .map(n=>({...n,point:matrix.applyToPoint(shape.props.contours[n.contourIndex].nodes[n.nodeIndex])})),
       path, transform:matrix.toCssString()};
   },[editor]);
-  if (!state && !marquee && !spline) return null;
-  const scale = 1 / (spline?.zoom ?? state?.zoom ?? zoom);
+  const insert = useValue('Insert node on curve', () => {
+    const hit = nodeInsertState(editor).hover.get();
+    if (!hit || editor.getOnlySelectedShape() !== hit.shape || editor.getInstanceState().isReadonly ||
+        editor.getShapePageTransform(hit.shape).toCssString() !== hit.transform) return null;
+    const nodes = hit.shape.props.contours[hit.contourIndex].nodes;
+    const path = curvePathData([{ closed: false, nodes: [nodes[hit.nodeIndex], nodes[(hit.nodeIndex + 1) % nodes.length]] }]);
+    const settings = readCadSettings(editor), point = settings ? canvasPointToCad(hit.page, settings) : hit.page;
+    const label = 'X ' + Number(point.x.toFixed(3)) + '  Y ' + Number(point.y.toFixed(3)) + ' ' + (settings?.unit ?? 'px');
+    return { ...hit, path, label, zoom: editor.getZoomLevel() };
+  }, [editor]);
+  if (!state && !marquee && !spline && !insert) return null;
+  const scale = 1 / (insert?.zoom ?? spline?.zoom ?? state?.zoom ?? zoom);
   const marqueeColor = marquee?.mode === 'crossing' ? 'var(--rf-cv-crossing, #23855c)' : 'var(--color-selected, #4169e1)';
   return <svg aria-hidden="true" data-testid={state ? 'cad-selected-node' : undefined} data-contour={state && state.contourIndex + 1} data-node={state && state.nodeIndex + 1} data-selected-count={state?.selectedCount}
     width={1} height={1} style={{position:'absolute',overflow:'visible',pointerEvents:'none',zIndex:1000001}}>
+    {insert && <g data-testid="drawing-insert-preview" stroke="var(--color-selected, #4169e1)" fill="none">
+      <path d={insert.path} transform={insert.transform} opacity={.6} strokeWidth={3*scale}/>
+      <g transform={`translate(${insert.page.x} ${insert.page.y}) scale(${scale})`} strokeWidth={1.5}>
+        <rect x={-5} y={-5} width={10} height={10} fill="var(--rf-cv-halo, white)"/>
+        <path d="M-3 0H3 M0 -3V3" />
+        <text x={10} y={-11} fontSize={12} fill="var(--color-selected, #4169e1)" stroke="var(--rf-cv-halo, white)"
+          strokeWidth={3} paintOrder="stroke" className="rf-cv-label">{insert.label}</text>
+      </g>
+    </g>}
     {spline && <g data-testid="drawing-bspline-controls" stroke="var(--color-selected, #4169e1)" fill="none">
       <polyline points={spline.line} strokeDasharray={`${4*scale} ${3*scale}`} strokeWidth={scale}/>
       {spline.selected.slice(-160).map((p,i) => <circle key={i} cx={p.x} cy={p.y} r={7*scale} strokeWidth={2*scale}/>)}

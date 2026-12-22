@@ -88,6 +88,32 @@ async function harness(run: (h: any) => Promise<void>) {
 }
 
 describe('dimension docker defaults and physical annotation editing', () => {
+  it('adds linked overall dimensions with one click, keeps opposite edges attached and undoes the pair together', async () => harness(async h => {
+    const { editor, tl, cad, render, click, select, get, input, act, tick, snapshot } = h;
+    const { dimensionLayout } = await import('../../src/lib/components/canvas/shapes/CadShapes');
+    const id = tl.createShapeId();
+    editor.createShape({ id, type: 'geo', x: 100, y: 120, props: { geo: 'rectangle', w: 60, h: 40 } }); editor.select(id);
+    await render();
+    const before = snapshot(), button = get('drawing-dimension-set-create');
+    await select(get('drawing-dimension-set-placement'), 'topRight');
+    await input(get('drawing-dimension-set-gap'), '-2');
+    assert.equal(button.disabled, true);
+    await input(get('drawing-dimension-set-gap'), '5');
+    await click('drawing-dimension-set-create');
+    const [width, height] = editor.getSelectedShapes();
+    assert.equal(width.props.link.oppositeEdge, true);
+    assert.equal(height.props.link.oppositeEdge, true);
+    const gap = cad.unitLengthToCanvas(5, cad.DEFAULT_CAD_SETTINGS);
+    near(width.props.offset, -gap); near(height.props.offset, gap);
+    await act(async () => editor.undo()); await tick();
+    assert.deepEqual(snapshot(), before);
+    await act(async () => editor.redo()); await tick();
+    await act(async () => editor.updateShape({ id, type: 'geo', x: 150, y: 80, props: { w: 140, h: 70 } })); await tick();
+    const top = dimensionLayout(editor, editor.getShape(width.id)), right = dimensionLayout(editor, editor.getShape(height.id));
+    near(top.length, 140); near(right.length, 70);
+    near(top.midpoint.y + width.y, 80 - gap); near(right.midpoint.x + height.x, 290 + gap);
+  }));
+
   it('places horizontal and vertical dimensions on the third click with the original witness points, axis distance, and one undo', async () => harness(async h => {
     const { editor, pointer, snapshot, act, tick } = h;
     const { dimensionLayout } = await import('../../src/lib/components/canvas/shapes/CadShapes');

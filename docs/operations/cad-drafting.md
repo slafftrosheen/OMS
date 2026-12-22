@@ -110,7 +110,9 @@ The tool preserves authored fill, outline, opacity and production-layer assignme
 
 Select page-level artwork or complete groups and a separate, continuous guide on the same page. Open **Effects → Repeat along path** and choose the guide. A line, polyline, single Bézier contour, arc, ellipse, or unlabelled geometric shape can guide the array.
 
-**Evenly spaced** fills the usable path with the specified copy count. **Fixed pitch** advances by a centre-to-centre distance along the guide. Start and end insets, pitch and side offset use the document units. **Reverse path direction** changes the start and heading. **Rotate copies with the path** turns each motif along the guide, while the default preserves the original orientation. Closed loops leave the seam occupied only once.
+**Evenly spaced** fills the usable path with the specified copy count. **Fixed pitch** advances by the exact centre-to-centre spacing along the sampled guide. Choose **Start**, **Centre** or **End** to place any unused length. **Fit to span** treats the pitch as a maximum and adjusts the interval to fill the span. For example, a 1000 mm open line and a 300 mm maximum give five copies at 250 mm. Closed loops count the seam once.
+
+Start and end insets, pitch and side offset use the document units. **Reverse path direction** changes the start and heading. **Rotate copies with the path** follows the guide. Enter a positive rotation to turn copies counterclockwise, or enable **Turn every second copy 180°** to alternate orientation. Preview arrows show the applied rotation.
 
 **Preview** shows the guide, copy bounds, pitch and number of objects. **Create copies** creates normal editable objects in one undo step and selects them. The original artwork and guide remain in the drawing. Use **Selected objects** in DXF review to export the new copies. Curved spacing is measured against a sampled guide. Use a straight line for exact linear pitch. A preview can contain up to 200 motif placements, subject to the drawing's object and storage limits.
 
@@ -189,6 +191,8 @@ Convert native shapes to curves first. For closed artwork, coincident crossings,
 5. In **Selected path vertices**, edit precise X,Y pairs or open/close the contour. Native straight lines can be converted to editable contours; the conversion replaces the original in one undo step, avoiding duplicated cut paths. Lines with bindings to other objects are refused. Use **Selected arc** to edit centre, radius and angles.
 6. In the **Measure** docker or **Measure & calibrate**, select drawing geometry and choose **Add dimension**. Horizontal and vertical dimensions use physical page-axis extents. Aligned dimensions use the first and last vertices of a single CAD path, or the page-bounds diagonal of other selections. **Link to geometry** is enabled by default. The link follows the originally selected shapes even when their group moves or rotates. Drag the annotation's offset handle to position the measurement away from the part. The two-point dimension tool and existing saved annotations remain manual.
 
+   For overall measurements, choose **Dimension sides** and **Add width and height**. Choose any corner for a pair or **All four sides** for two pairs. **Gap from edge** uses drawing units. Leave it empty to use the page default. Linked annotations track their own edge when a part moves or changes size. One undo removes the set.
+
    Deleting a linked object, moving it to another page, or changing the vertex count or closure of an aligned CAD path displays **Dimension reference missing** in place of the number. Undo restores the reference when the source returns. To reconnect, select the dimension and the new source geometry together, choose the direction, then select **Relink selected dimension**. **Detach dimension** freezes the current valid measurement as a manual annotation. DXF reviews list dimensions under omitted annotation objects. Copied annotations retain their source IDs. Relink the copy after duplicating a part to measure the new geometry.
 
    Choose **Radius** or **Diameter** when one circle or circular arc is selected. Radius measures from the centre to the circumference. Diameter spans the generating circle of an arc, including its opposite side. The leader follows the midpoint of the arc's current sweep. A circle reshaped into an ellipse shows **Dimension reference missing** until it becomes circular again or the annotation is relinked. Detaching keeps the captured value and the R or Ø label.
@@ -223,6 +227,10 @@ Enable **Objects**, **Guidelines** and **Intersections** to snap at the crossing
 When dragging with **Pick** toward an angled guide, the contact targets follow the outermost points of supported curves, arcs, ellipses and rotated artwork. You can also snap the selection centre. For a group, the outermost point can belong to any child. Unsupported geometry or a selection that exhausts the projection budget uses the selection box. Hold **Shift** to constrain the move to one axis.
 
 ## Node and segment inspection
+
+With a curve selected, choose **F10 → Add nodes**. Hover to see the targeted edge and the projected coordinates, then click or tap to insert a node. Hold **Shift** or turn on **Midpoint** for half the measured edge length. Each tap is a separate undo step. **Done** or **Esc** returns to the Shape tool with the last added node selected.
+
+For repeated cuts, select both endpoints of each required edge, or just one node for its outgoing edge. Set **Parts** and press **Enter** to divide each selected segment into equal lengths, including closing edges and holes. The new anchors are selected together. One undo restores every segment. On a Bézier, measured halves can differ from a split at parameter 0.5.
 
 In **F10 → Select nodes**, choose the active contour, open endpoints, or all corner, smooth or symmetric nodes on the current curve. Counts include subpaths and holes. The last picked node stays active if it matches. **Invert selection** swaps selected and unselected nodes across the whole object. **Clear** keeps the object selected. Pick a node on the page or in the inspector to resume editing.
 

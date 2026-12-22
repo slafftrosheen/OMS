@@ -296,6 +296,8 @@ export function relinkCadDimension(editor: Editor, kind: CadDimensionKind): bool
   const sources = dimensionSources(editor, selected.filter(shape => shape.type !== 'cad-dimension').map(shape => shape.id));
   if (!sources.length || sources.length > CAD_DIMENSION_SOURCE_LIMIT) return false;
   const link = makeDimensionLink(sources, kind);
+  const previous = dimensions[0].props.link;
+  if (previous?.oppositeEdge && previous.kind === kind) link.oppositeEdge = true;
   const points = resolveDimensionLink(editor, link, editor.getCurrentPageId());
   return !!points && updateDimensionReference(editor, dimensions[0], points.start, points.end, link, points.angleSweep ?? null);
 }

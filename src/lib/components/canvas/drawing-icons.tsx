@@ -127,6 +127,7 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   join: <><path d="M3 18c3-8 6-8 9-6M21 6c-3 8-6 8-9 6" /><circle cx="12" cy="12" r="2" /></>,
   'text-curves': <><path d="M4 20 12 4l8 16M8 13h8"/><rect x="2" y="18" width="4" height="4"/><rect x="10" y="2" width="4" height="4"/><rect x="18" y="18" width="4" height="4"/></>,
   'outline-object': <><rect x="4" y="4" width="16" height="16" rx="1" /><rect x="7" y="7" width="10" height="10" rx="1" /><path d="M4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3" /></>,
+  'insert-node': <><path d="M2 17c5-12 15 0 20-12M17 14v8m-4-4h8"/><rect x="7" y="9" width="4" height="4" fill="var(--rf-cv-halo, white)"/></>,
   'break-nodes': <><path d="M2 19c2-5 3-6 6-7m8-1c3-1 4-4 6-7" /><rect x="6" y="10" width="4" height="4" /><rect x="14" y="9" width="4" height="4" /></>,
   'node-arrange': <><path d="M4 18C4 4 20 20 20 6" /><rect x="2" y="16" width="4" height="4" /><rect x="18" y="4" width="4" height="4" /><path d="M2 22h20" strokeDasharray="2 2" /></>,
   'node-reduce': <><path d="M3 17c4-10 14-10 18 0" /><rect x="1" y="15" width="4" height="4" /><rect x="19" y="15" width="4" height="4" /><path d="M10 6l4 4m0-4-4 4" /></>,

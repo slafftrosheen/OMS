@@ -25,13 +25,13 @@ interface Span {
  * single ordered table for all requested distances. Even a collinear cubic
  * may have non-uniform speed, so invert inside each span as well. */
 export function divisionParameters(a: CadBezierNode, b: CadBezierNode, mode: SegmentDivision,
-  value: number, tolerance: number): number[] {
+  value: number, tolerance: number, budget = { remaining: 100000 }): number[] {
   const count = mode === 'parts' ? value : 2;
   if (!Number.isFinite(value) || value <= 0 || !Number.isInteger(count) || count < 2 ||
       count > CAD_CURVE_NODE_LIMIT || !Number.isFinite(tolerance) || tolerance <= 0 ||
       !['fromStart', 'fromEnd', 'parts'].includes(mode)) throw new Error('division-range');
 
-  const spans: Span[] = [], budget = { remaining: 100000 };
+  const spans: Span[] = [];
   let total = 0, start = 0;
   if (curved(a, b)) {
     cubicLength(cubicPoints(a, b), tolerance, budget, 0, (points, length, width) => {
@@ -47,7 +47,7 @@ export function divisionParameters(a: CadBezierNode, b: CadBezierNode, mode: Seg
   const margin = spans.length ? tolerance : Number.EPSILON * Math.max(1, total) * 8;
   if (!Number.isFinite(total) || first <= margin || first >= total - margin) throw new Error('division-range');
   // Each inversion takes at most 44 partial-span evaluations per cut.
-  budget.remaining += 44 * (count - 1);
+  if (spans.length) budget.remaining += 44 * (count - 1);
   let index = 0;
   const parameters: number[] = [];
   for (let i = 1; i < count; i++) {

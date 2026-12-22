@@ -192,6 +192,7 @@ const dimensionLinkValidator = T.object({
     if (!ids.length || ids.length > CAD_DIMENSION_SOURCE_LIMIT || new Set(ids).size !== ids.length)
       throw new Error('Invalid dimension sources');
   }),
+  oppositeEdge: T.optional(T.boolean),
   path: T.optional(T.object({ vertices: T.number.check(count => {
     if (!Number.isInteger(count) || count < 2 || count > CAD_MAX_POINTS) throw new Error('Invalid dimension path');
   }), closed: T.boolean })),

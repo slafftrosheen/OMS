@@ -1,10 +1,10 @@
 import { editingBSpline } from './cad-bspline-edit';
 import { cadNodeModeState, cadNodeModes, constrainCadNode } from './cad-node-mode';
-import { getSelectedCadNodes, selectedCadSegments, setSelectedCadNodes } from './cad-node-selection';
+import { getSelectedCadNodes, isCadNodeEditing, selectedCadSegments, setSelectedCadNodes } from './cad-node-selection';
 import { breakCadNodes, cadNodeBreaks, joinCadEndpoints, type NodeIndex } from './cad-node-topology';
 import { getDefaultColorTheme, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
-import { cadMmPerPixel, cadPointToCanvas, canvasPointToCad, unitLengthToCanvas, validateCadSettings, type CadSettings } from './cad-settings';
+import { cadMmPerPixel, cadPointToCanvas, canvasPointToCad, readCadSettings, unitLengthToCanvas, validateCadSettings, type CadSettings } from './cad-settings';
 import { divisionParameters, SEGMENT_LENGTH_TOLERANCE_MM, type SegmentDivision } from './cad-segment-division';
 import { canWriteCadSnapSettings } from './cad-snap-settings';
 import { resolveCadDraftPoint } from './cad-polyline-draft';
@@ -143,22 +143,28 @@ export function getCadCurveSelection(
       }
     : null;
 }
+function checkCurveSize(editor: Editor, shape: CadBezierShape, contours: CadContour[]) {
+  if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
+      JSON.stringify(contours).length - JSON.stringify(shape.props.contours).length > 1_900_000)
+    throw new CadOperationError('save-limit');
+}
+
 function editCurve(editor: Editor, change: (contours: CadContour[]) => void, retainNodes = false): boolean {
-  const shape = editor.getOnlySelectedShape();
+  const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
   if (shape?.type !== 'cad-bezier') return false;
   try {
     assertCadEditable(editor, [shape.id]);
   } catch {
     return false;
   }
-  const contours: CadContour[] = structuredClone((shape.props as any).contours);
+  const contours: CadContour[] = structuredClone(shape.props.contours);
   try {
     change(contours);
     if (!validContours(contours)) return false;
   } catch {
     return false;
   }
-  const nodes = retainNodes ? getSelectedCadNodes(editor) : [];
+  const nodes = getSelectedCadNodes(editor);
   const success = drawingTransaction(editor, () => {
     editor.updateShapes([{ id: shape.id, type: shape.type, props: { contours } }]);
     const saved = editor.getShape(shape.id) as CadBezierShape | undefined;
@@ -166,6 +172,12 @@ function editCurve(editor: Editor, change: (contours: CadContour[]) => void, ret
       throw new CadOperationError('failed');
   });
   if (success && retainNodes) setSelectedCadNodes(editor, nodes);
+  if (!success) {
+    // Rollback can restore an equal copy. Node selections track geometry identity.
+    const restored = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+    if (restored?.id === shape.id && JSON.stringify(restored.props.contours) === JSON.stringify(shape.props.contours))
+      setSelectedCadNodes(editor, nodes);
+  }
   return success;
 }
 /** Apply all selected node types in one history step, keeping the active node last. */
@@ -184,9 +196,7 @@ export function setSelectedCadNodeMode(editor: Editor, mode: CadNodeMode): boole
       if (!next) throw new CadOperationError('geometry');
       contour.nodes[nodeIndex] = next;
     }
-    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
-        JSON.stringify(contours).length - JSON.stringify(shape.props.contours).length > 1_900_000)
-      throw new CadOperationError('save-limit');
+    checkCurveSize(editor, shape, contours);
   }, true);
 }
 
@@ -248,7 +258,12 @@ function splitSegment(contour: CadContour, index: number, t: number) {
 /** Lines split by length fraction; cubics split exactly at parameter t. */
 export function splitCadCurveSegment(editor: Editor, ci: number, ni: number, t = 0.5): boolean {
   if (!Number.isFinite(t) || t <= 0 || t >= 1 || !Number.isInteger(ci) || !Number.isInteger(ni)) return false;
-  return editCurve(editor, contours => splitSegment(contours[ci], ni, t));
+  const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+  if (shape?.type !== 'cad-bezier' || editingBSpline(editor) || editor.getBindingsInvolvingShape(shape.id).length) return false;
+  return editCurve(editor, contours => {
+    splitSegment(contours[ci], ni, t);
+    checkCurveSize(editor, shape, contours);
+  });
 }
 /** Divide the active outgoing edge. One edit covers every new anchor, including
  * the closing edge of a compound contour. Parent transforms are rigid. */
@@ -259,26 +274,64 @@ export function divideCadCurveSegment(editor: Editor, settings: CadSettings, ci:
       editingBSpline(editor) || editor.getBindingsInvolvingShape(shape.id).length) return false;
   const active = getSelectedCadNodes(editor).at(-1);
   if (!active || active.contourIndex !== ci || active.nodeIndex !== ni) return false;
-  const added = mode === 'parts' ? value - 1 : 1;
-  if (!Number.isInteger(added) || added < 1 ||
-      shape.props.contours.reduce((n, c) => n + c.nodes.length, 0) + added > CAD_CURVE_NODE_LIMIT) return false;
-  const applied = editCurve(editor, contours => {
-    const contour = contours[ci], nodes = contour.nodes;
-    if (!contour.closed && ni === nodes.length - 1) throw new CadOperationError('segment');
-    const parameters = divisionParameters(nodes[ni], nodes[(ni + 1) % nodes.length], mode,
-      mode === 'parts' ? value : unitLengthToCanvas(value, settings), SEGMENT_LENGTH_TOLERANCE_MM / cadMmPerPixel(settings));
-    // Keep splitting the left remainder, whose parameter range is [0, end].
-    let end = 1;
-    for (let i = parameters.length - 1; i >= 0; i--) {
-      splitSegment(contour, ni, parameters[i] / end);
-      end = parameters[i];
-    }
-    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
-        JSON.stringify(contours).length - JSON.stringify(shape.props.contours).length > 1_900_000)
-      throw new CadOperationError('save-limit');
+  return cutCadSegments(editor, shape, [active], {
+    mode, value: mode === 'parts' ? value : unitLengthToCanvas(value, settings),
+    tolerance: SEGMENT_LENGTH_TOLERANCE_MM / cadMmPerPixel(settings)
   });
-  if (applied) setSelectedCadNodes(editor, Array.from({ length: added }, (_, i) =>
-    ({ contourIndex: ci, nodeIndex: ni + 1 + i })));
+}
+
+/** Divide each selected edge independently. Refuse a stale property bar and
+ * fail the entire operation if any edge cannot be measured or split. */
+export function divideSelectedCadSegments(editor: Editor, parts: number,
+  expected: { id: string; contours: CadContour[]; nodes: readonly NodeIndex[] }): boolean {
+  const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+  if (shape?.type !== 'cad-bezier' || shape.id !== expected.id || shape.props.contours !== expected.contours ||
+      !isCadNodeEditing(editor) || !canWriteCadSnapSettings(editor) || editingBSpline(editor) ||
+      editor.getBindingsInvolvingShape(shape.id).length) return false;
+  const nodes = getSelectedCadNodes(editor);
+  if (nodes.length !== expected.nodes.length || nodes.some(({ contourIndex, nodeIndex }, i) =>
+    contourIndex !== expected.nodes[i].contourIndex || nodeIndex !== expected.nodes[i].nodeIndex)) return false;
+  const settings = readCadSettings(editor);
+  return cutCadSegments(editor, shape, selectedCadSegments(shape.props.contours, nodes), {
+    mode: 'parts', value: parts, tolerance: settings ? SEGMENT_LENGTH_TOLERANCE_MM / cadMmPerPixel(settings) : 0.0001
+  });
+}
+
+/** Targets are in contour traversal order. Work backwards so every original
+ * index stays valid, then select the cuts in forward order. */
+function cutCadSegments(editor: Editor, shape: CadBezierShape, targets: readonly NodeIndex[],
+  measured?: { mode: SegmentDivision; value: number; tolerance: number }): boolean {
+  const added = measured?.mode === 'parts' ? measured.value - 1 : 1;
+  const nodeCount = shape.props.contours.reduce((n, c) => n + c.nodes.length, 0);
+  if (!targets.length || !Number.isInteger(added) || added < 1 ||
+      nodeCount + added * targets.length > CAD_CURVE_NODE_LIMIT) return false;
+  const applied = editCurve(editor, contours => {
+    const budget = { remaining: 100000 };
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const { contourIndex, nodeIndex } = targets[i];
+      const contour = contours[contourIndex], nodes = contour.nodes;
+      if (!contour.closed && nodeIndex === nodes.length - 1) throw new CadOperationError('segment');
+      const parameters = measured ? divisionParameters(nodes[nodeIndex], nodes[(nodeIndex + 1) % nodes.length],
+        measured.mode, measured.value, measured.tolerance, budget) : [.5];
+      // The left remainder has original parameter range [0, end].
+      let end = 1;
+      for (let j = parameters.length - 1; j >= 0; j--) {
+        splitSegment(contour, nodeIndex, parameters[j] / end);
+        end = parameters[j];
+      }
+    }
+    checkCurveSize(editor, shape, contours);
+  });
+  if (applied) {
+    const inserted: NodeIndex[] = [];
+    let previous = -1, offset = 0;
+    for (const { contourIndex, nodeIndex } of targets) {
+      if (contourIndex !== previous) { previous = contourIndex; offset = 0; }
+      for (let j = 1; j <= added; j++) inserted.push({ contourIndex, nodeIndex: nodeIndex + offset + j });
+      offset += added;
+    }
+    setSelectedCadNodes(editor, inserted);
+  }
   return applied;
 }
 
@@ -425,23 +478,7 @@ export function editSelectedCadSegments(editor: Editor, action: 'split' | 'line'
     }
   }, true);
 
-  const nodeCount = shape.props.contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
-  if (nodeCount + targets.length > CAD_CURVE_NODE_LIMIT) return false;
-  const applied = editCurve(editor, contours => {
-    // Work backwards so a splice leaves every pending original index intact.
-    for (let i = targets.length - 1; i >= 0; i--) {
-      const { contourIndex, nodeIndex } = targets[i];
-      splitSegment(contours[contourIndex], nodeIndex, .5);
-    }
-  });
-  if (applied) {
-    let previous = -1, added = 0;
-    setSelectedCadNodes(editor, targets.map(({ contourIndex, nodeIndex }) => {
-      if (contourIndex !== previous) { previous = contourIndex; added = 0; }
-      return { contourIndex, nodeIndex: nodeIndex + ++added };
-    }));
-  }
-  return applied;
+  return cutCadSegments(editor, shape, targets);
 }
 /** Reverse the traversal without changing any cubic segment or the closed seam. */
 export function reverseCadContour(editor: Editor, ci: number): boolean {

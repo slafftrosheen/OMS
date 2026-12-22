@@ -1,10 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
 import { useCadAdvancedText } from './cad-advanced-copy';
 import { applyCadNodeFilter, cadNodeFilterCounts, cadNodeFilters, type CadNodeFilter } from './cad-node-filters';
 import { cadNodeModes, cadNodeModeState } from './cad-node-mode';
 import { CAD_CURVE_NODE_LIMIT } from './cad-curves';
-import { breakCadCurveNodes, editSelectedCadSegments, joinSelectedCadNodes, setSelectedCadNodeMode } from './cad-editing';
+import { breakCadCurveNodes, divideSelectedCadSegments, editSelectedCadSegments, joinSelectedCadNodes, setSelectedCadNodeMode } from './cad-editing';
 import { getSelectedCadNodes, selectedCadSegments, selectedCadSegmentLength } from './cad-node-selection';
 import { canJoinCadEndpoints, cadNodeBreaks } from './cad-node-topology';
 import { cadMmPerPixel, canvasLengthToUnit, readCadSettings } from './cad-settings';
@@ -14,6 +14,7 @@ import type { CadBezierShape } from './shapes/CadBezierShape';
 
 export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; onResult: (ok: boolean) => void }) {
   const editor = useEditor(), t = useNodeArrangeText();
+  const [parts, setParts] = useState('2');
   const { label: nodeLabel } = useCadAdvancedText();
   const selection = useValue('Selected Bézier nodes', () => {
     const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
@@ -31,12 +32,23 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
     const filters = cadNodeFilterCounts(contours, selectedNodes);
     return { filters, modes: cadNodeModeState(contours, selectedNodes), count: segments.length, line: curves > 0, curve: lines > 0,
       join: canJoinCadEndpoints(contours, selectedNodes), break: !!cadNodeBreaks(contours, selectedNodes),
+      maxParts: segments.length && segments.length === lines + curves
+        ? 1 + Math.floor((CAD_CURVE_NODE_LIMIT - filters.all) / segments.length) : 0,
       split: lines + curves > 0 && filters.all + lines + curves <= CAD_CURVE_NODE_LIMIT,
       measurement: selectedCadSegmentLength(contours, segments, tolerance) };
   }, [contours, selectedNodes, tolerance]);
   if (!state || !selection) return null;
   const { measurement: measured, modes } = state;
   const length = measured && (settings ? canvasLengthToUnit(measured.length, settings) : measured.length);
+  const unavailable = disabled || selection.bound || state.maxParts < 2;
+  const count = Number(parts);
+  const validParts = Number.isInteger(count) && count >= 2 && count <= state.maxParts;
+  const divide = () => {
+    if (unavailable || !validParts) return;
+    const applied = divideSelectedCadSegments(editor, count, selection);
+    onResult(applied);
+    if (applied) editor.focus();
+  };
   const filterLabel = (filter: CadNodeFilter) => {
     if (filter === 'corner' || filter === 'smooth' || filter === 'symmetric') return nodeLabel(filter);
     if (filter === 'contour') return t('activeContour');
@@ -88,6 +100,23 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
         </svg> : <DrawingIcon name={action === 'line' ? 'line' : 'cad-bezier'} />}
       </button>;
     })}
+    <label className="drawing-property-field" style={{ width: 76, minWidth: 76 }} title={t('partsPerSegment')}>
+      <span>{t('parts')}</span>
+      <input type="number" min={2} max={Math.max(2, state.maxParts)} step={1} value={parts}
+        disabled={unavailable} aria-label={t('partsPerSegment')} aria-invalid={!unavailable && !validParts}
+        data-testid="drawing-segments-parts" onChange={event => setParts(event.currentTarget.value)}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if (event.key === 'Enter') { event.preventDefault(); if (!event.repeat) divide(); }
+          if (event.key === 'Escape') { setParts('2'); editor.focus(); }
+        }} />
+    </label>
+    <button type="button" className="drawing-button" disabled={unavailable || !validParts}
+      aria-label={t('divideSegments')} title={t('divideSegments')} data-testid="drawing-segments-divide" onClick={divide}>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+        <path d="M2 12h20M2 6v12M22 6v12M9 8v8m6-8v8"/>
+      </svg>
+    </button>
     {cadNodeModes.map(mode => {
       const pressed = modes?.counts[mode] ? modes.counts[mode] === modes.total || 'mixed' : false;
       const needsCurve = mode === 'symmetric' && modes && !modes.mirror;

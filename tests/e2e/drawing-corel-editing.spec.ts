@@ -451,6 +451,93 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(async () => artwork(page)).toEqual(before);
   });
 
+  test(`${mode} inserts a measured node on the closing edge and returns to F10`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-insert-node').click();
+    await page.getByTestId('drawing-insert-midpoint').click();
+    const p = await page.evaluate(() => (window as any).__drawingFixture.pagePoint({ x: 0, y: 29 }));
+    await page.mouse.move(p.x, p.y);
+    await expect(page.getByTestId('drawing-insert-preview')).toContainText('mm');
+    expect(await artwork(page)).toEqual(before);
+    await page.mouse.click(p.x, p.y);
+    const contours = async () => (await artwork(page)).find((s: any) => s.id === 'shape:corel-a').props.contours;
+    await expect.poll(async () => (await contours()).map((c: any) => c.nodes.length)).toEqual([5, 4]);
+    expect((await contours())[0].nodes[4]).toMatchObject({ x: 0, y: 50 });
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('1');
+    await expect(page.getByTestId('cad-selected-node')).toHaveAttribute('data-node', '5');
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} divides all eight edges into measured thirds in one edit`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-node-selection').selectOption('all');
+    const parts = page.getByTestId('drawing-segments-parts');
+    await parts.fill('2.5');
+    await expect(page.getByTestId('drawing-segments-divide')).toBeDisabled();
+    await parts.fill('3');
+    await parts.press('Enter');
+    await expect.poll(async () => (await artwork(page)).find((s: any) => s.id === 'shape:corel-a')
+      .props.contours.map((c: any) => c.nodes.length)).toEqual([12, 12]);
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('16');
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} creates all four linked sides and retains them through a document reload`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    await page.getByTestId('drawing-measure-toggle').click();
+    await page.getByTestId('drawing-dimension-set-placement').selectOption('allSides');
+    await page.getByTestId('drawing-dimension-set-gap').fill('5');
+    await page.getByTestId('drawing-dimension-set-create').click();
+    const links = async () => (await scene(page)).shapes.filter((s: any) => s.type === 'cad-dimension')
+      .map((s: any) => [s.props.link.kind, !!s.props.link.oppositeEdge, ...s.props.link.sourceIds]).sort();
+    const expected = ['horizontal', 'vertical'].flatMap(axis => [false, true].map(side => [axis, side, 'shape:corel-a'])).sort();
+    await expect.poll(links).toEqual(expected);
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    await expect.poll(links).toEqual(expected);
+  });
+
+  test(`${mode} fits alternating copies within a maximum pitch and invalidates changed previews`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.pathRepeatSample());
+    const before = (await scene(page)).shapes.length;
+    await page.locator('[data-drawing-menu="effects"] > summary').click();
+    await page.locator('[data-command="repeatPath"]').click();
+    const spacing = page.getByTestId('drawing-path-repeat-mode');
+    await spacing.selectOption('pitch');
+    await page.getByTestId('drawing-path-repeat-align').selectOption('center');
+    await page.getByTestId('drawing-path-repeat-pitch').fill('15');
+    await page.getByTestId('drawing-path-repeat-preview').click();
+    const preview = page.getByTestId('drawing-path-repeat-overlay');
+    await expect(preview.locator('polygon')).toHaveCount(4);
+    await spacing.selectOption('fit');
+    await expect(page.getByTestId('drawing-path-repeat-apply')).toBeDisabled();
+    await expect(preview).toHaveCount(0);
+    await page.getByTestId('drawing-path-repeat-rotation').fill('30');
+    await page.getByTestId('drawing-path-repeat-alternate').check();
+    await page.getByTestId('drawing-path-repeat-preview').click();
+    await expect(preview.locator('polygon')).toHaveCount(5);
+    await expect(page.getByTestId('drawing-path-repeat-actual-pitch')).toHaveText('12.57 mm');
+    await page.getByTestId('drawing-path-repeat-apply').click();
+    await expect.poll(async () => (await scene(page)).selected.length).toBe(5);
+    const after = await scene(page);
+    expect(after.shapes.length).toBe(before + 5);
+    const angles = after.shapes.filter((s: any) => after.selected.includes(s.id))
+      .map((s: any) => Math.round(s.rotation * 180 / Math.PI)).sort((a: number, b: number) => a - b);
+    expect(angles).toEqual([150, 150, 330, 330, 330]);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before);
+  });
+
   test(`${mode} subdivides selected compound edges from the Shape property bar`, async ({ page }) => {
     await load(page, mode);
     await page.getByTestId('drawing-objects-toggle').click();

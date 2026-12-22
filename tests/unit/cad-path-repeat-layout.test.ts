@@ -42,7 +42,54 @@ describe('repeat along path spacing', () => {
     assert.ok(Math.abs(result.positions[1].angle - 3 * Math.PI / 4) < 0.012);
   });
 
+  it('fits the span between insets with the fewest intervals at or below the requested maximum', () => {
+    const fit = layout(line, { ...defaults, mode: 'fit', pitch: 30, startInset: 5, endInset: 15 });
+    assert.equal(fit.pitch, 80 / 3);
+    assert.equal(fit.positions.length, 4);
+    assert.equal(fit.positions[0].center.x, 5);
+    assert.equal(fit.positions.at(-1)!.center.x, 85);
+    for (const pitch of [100, 120]) {
+      const pair = layout(line, { ...defaults, mode: 'fit', pitch });
+      assert.equal(pair.pitch, 100);
+      assert.deepEqual(pair.positions.map(p => p.center.x), [0, 100]);
+    }
+  });
+
+  it('includes the closing interval only on full loops', () => {
+    const fit = layout(square, { ...defaults, mode: 'fit', pitch: 65, reverse: true });
+    assert.equal(fit.pitch, 50);
+    assert.deepEqual(fit.positions.map(p => p.center), [{ x: 0, y: 0 }, { x: 0, y: 50 }, { x: 50, y: 50 }, { x: 50, y: 0 }]);
+    const inset = layout(square, { ...defaults, mode: 'fit', pitch: 65, endInset: 20 });
+    assert.equal(inset.pitch, 60);
+    assert.deepEqual(inset.positions.at(-1)!.center, { x: 0, y: 20 });
+    const single = layout(square, { ...defaults, mode: 'fit', pitch: 250 });
+    assert.equal(single.positions.length, 1);
+    assert.equal(single.pitch, 200);
+  });
+
+  it('aligns the remaining space in travel order while preserving fixed pitch', () => {
+    const pitch = { ...defaults, mode: 'pitch', pitch: 30, startInset: 5, endInset: 15 } as const;
+    assert.deepEqual(layout(line, { ...pitch, align: 'center' }).positions.map(p => p.center.x), [15, 45, 75]);
+    const reversed = layout(line, { ...pitch, align: 'end', reverse: true });
+    assert.equal(reversed.positions.length, 3);
+    reversed.positions.forEach((p, i) => assert.ok(Math.abs(p.center.x - (75 - i * 30)) < 1e-8));
+    assert.equal(layout(line, { ...pitch, pitch: 90, align: 'center' }).positions[0].center.x, 45);
+    for (const align of ['start', 'center', 'end'] as const) {
+      const loop = layout(square, { ...defaults, mode: 'pitch', pitch: 50, align });
+      assert.equal(loop.positions.length, 4);
+      assert.equal(new Set(loop.positions.map(p => JSON.stringify(p.center))).size, 4);
+    }
+  });
+
+  it('turns the motif counterclockwise and flips every second copy in travel order', () => {
+    const fixed = layout(line, { ...defaults, mode: 'count', count: 3, rotationDegrees: 90, alternate: true });
+    assert.deepEqual(fixed.positions.map(p => p.angle), [-Math.PI / 2, Math.PI / 2, -Math.PI / 2]);
+  });
+
   it('rejects an invalid layout before allocating its copies', () => {
+    assert.equal(layoutPathCopies(line, { ...defaults, mode: 'fit', pitch: 0.5 }, 0.01), 'pathCopyLimit');
+    assert.equal(layoutPathCopies(line, { ...defaults, mode: 'fit', pitch: 0 }, 0.01), 'pathInvalid');
+    assert.equal(layoutPathCopies(line, { ...defaults, mode: 'fit', pitch: 10, rotationDegrees: NaN }, 0.01), 'pathInvalid');
     assert.equal(layoutPathCopies(line, { ...defaults, mode: 'pitch', pitch: 0.01 }, 0.01), 'pathCopyLimit');
     assert.equal(layoutPathCopies(line, { ...defaults, mode: 'count', count: 5, startInset: 60, endInset: 40 }, 0.01), 'pathInsets');
     assert.equal(layoutPathCopies(line, { ...defaults, mode: 'count', count: 0 }, 0.01), 'pathInvalid');

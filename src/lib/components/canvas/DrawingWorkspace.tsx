@@ -1,3 +1,4 @@
+import { canInsertNode, finishNodeInsertion, nodeInsertState } from './CadNodeInsertTool';
 import { segmentTrimHover } from './CadSegmentTrimTool';
 import {cadSnapIndicator} from './cad-snap';
 import { CadProductionClipart, CadStraightEdgeTools } from './CadProductionTools';
@@ -325,6 +326,22 @@ function ToolButton({ label, icon, active, disabled, onClick, onDoubleClick, chi
     onClick={onClick} onDoubleClick={onDoubleClick} className={`drawing-button ${active ? 'is-active' : ''}`} data-testid={testId}>
     {icon && <Icon name={icon} />}{children}
   </button>;
+}
+
+function NodeInsertionProperties() {
+  const editor = useEditor();
+  const { label } = useCadAdvancedText();
+  const state = nodeInsertState(editor);
+  const midpoint = useValue('Insert mode', () => state.midpoint.get(), [editor]);
+  const hint = useValue<'failed' | 'insertNodeHint' | 'insertBlocked'>('Insert status', () => state.failed.get() ? 'failed' :
+    canInsertNode(editor) ? 'insertNodeHint' : 'insertBlocked', [editor]);
+  return <div className="drawing-property-actions" data-testid="drawing-insert-properties">
+    <ToolButton label={label('insertMidpoint')} active={midpoint} testId="drawing-insert-midpoint"
+      onClick={() => { state.hover.set(null); state.midpoint.set(!midpoint); editor.focus(); }}>{label('insertMidpoint')}</ToolButton>
+    <ToolButton label={label('insertDone')} icon="check" testId="drawing-insert-done"
+      onClick={() => finishNodeInsertion(editor)}>{label('insertDone')}</ToolButton>
+    <span className="drawing-unit" role="status">{label(hint)}</span>
+  </div>;
 }
 
 const toolCategories = drawingToolbox;
@@ -1051,6 +1068,9 @@ export function DrawingChrome() {
         // pointer with all snap targets disabled, even without a mouse move.
         return;
       }
+      if (canvasFocus && event.key === 'Escape' && editor.getCurrentToolId() === 'cad-node-insert') {
+        event.preventDefault(); event.stopPropagation(); finishNodeInsertion(editor); return;
+      }
       if (canvasFocus && event.key === 'Escape' && oneShotZoom.current && editor.isIn('zoom')) {
         event.preventDefault(); event.stopPropagation(); restoreZoomTool(); return;
       }
@@ -1319,7 +1339,7 @@ export function DrawingChrome() {
     return group.id === 'curves' || group.id === 'shapes' || group.id === 'annotations' ? workbenchLabel(group.id) : toolLabel(group.tools[0]);
   };
   const toolActive = (tool: DrawingToolId) => {
-    if (tool === 'nodes') return nodeEditing;
+    if (tool === 'nodes') return nodeEditing || controls.tool === drawingToolTargets.nodes.propertyTool;
     if (tool === 'free-transform') return skewMode;
     if (['fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping', 'outline'].includes(tool)) return false;
     if (tool === 'select') return controls.tool === 'select' && !nodeEditing && !skewMode;
@@ -1619,7 +1639,8 @@ export function DrawingChrome() {
     : `${selectionSummary.count} ${words.ui.objectsSelected}${selectionSummary.type ? ` · ${shapeName(selectionSummary.type)}` : ''}`;
   const inspectingSelection = controls.tool === 'select' && state.selected.length > 0;
   const inspectingPage = controls.tool === 'select' && !inspectingSelection;
-  const activeToolName = controls.tool === 'cad-guide-two' && guideRelation
+  const activeToolName = controls.tool === 'cad-node-insert' ? advancedLabel('insertNodes')
+    : controls.tool === 'cad-guide-two' && guideRelation
     ? guideLabel(guideRelation === 'parallel' ? 'parallelThroughPoint' : 'perpendicularThroughPoint')
     : toolLabel(nodeEditing ? 'nodes' : drawingToolAlias(controls.tool));
   const inspectorTarget = inspectingSelection ? selectionText
@@ -1737,7 +1758,8 @@ export function DrawingChrome() {
           {drawingShapingCommands.map(id => <ToolButton key={id} icon={drawingCommands[id].icon} label={words.commands[id]}
             disabled={id === 'boundary' && !shapingSources.boundary} onClick={() => commandRef.current(id)} testId={`drawing-pick-${id}`}/>)}
         </div>}
-      {controls.tool === 'eyedropper' ? <DrawingEyedropperBar />
+      {controls.tool === 'cad-node-insert' ? <NodeInsertionProperties />
+      : controls.tool === 'eyedropper' ? <DrawingEyedropperBar />
       : selectedText ? <SelectedTextProperties key={state.selected.join('|')} shapes={selectedText} disabled={!controls.canEditSelection}
         onEdit={() => setPanel('text')} onOutlines={() => focusCad('convert')} onFonts={focusFonts} />
       : nextText ? <NextTextProperties disabled={!controls.canStyle} onFonts={focusFonts} />
@@ -1749,6 +1771,11 @@ export function DrawingChrome() {
           : <span className="drawing-unit">{nodeArrangeLabel('none')}</span>}</> : <>
           <CadBSplineProperties disabled={!controls.canEditSelection} onResult={ok => setNotice(ok ? '' : label('changedFailed'))}/>
           {!splineEditing && <><span className="drawing-unit" data-testid="drawing-node-selection-count">{nodeArrangeLabel('selection')} · {nodeCount}</span>
+          <ToolButton icon="insert-node" label={advancedLabel('insertNodes')} testId="drawing-insert-node"
+            disabled={!controls.canEditSelection || !canInsertNode(editor)} onClick={() => {
+              if (!canInsertNode(editor) || !editor.isIn('select.idle')) return;
+              editor.complete(); editor.setCurrentTool(drawingToolTargets.nodes.propertyTool); editor.focus();
+            }} />
           <CadSegmentControls disabled={!controls.canEditSelection} onResult={ok => setNotice(ok ? '' : label('changedFailed'))}/>
           <ToolButton icon="corners" label={words.commands.corners} disabled={!nodeCount || !controls.canEditSelection}
             onClick={() => focusCad('corners')} testId="drawing-property-node-corners" />

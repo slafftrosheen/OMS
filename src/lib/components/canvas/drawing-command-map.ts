@@ -235,12 +235,12 @@ export type DrawingToolId = typeof drawingToolIds[number];
 type DrawingToolTarget =
   | { kind: 'editor'; tool: string; calibratedTool?: string; panel?: DrawingDocker }
   | { kind: 'geometry'; shape: 'rectangle' | 'ellipse' | 'pentagon' | 'star' | 'triangle' | 'diamond'; calibratedTool?: string }
-  | { kind: 'command'; command: DrawingCommandId };
+  | { kind: 'command'; command: DrawingCommandId; propertyTool?: string };
 
 export const drawingToolTargets = {
   select: { kind: 'editor', tool: 'select' },
   'free-transform': { kind: 'command', command: 'skew' },
-  nodes: { kind: 'command', command: 'nodes' },
+  nodes: { kind: 'command', command: 'nodes', propertyTool: 'cad-node-insert' },
   knife: { kind: 'editor', tool: 'cad-knife' },
   'cad-segment-trim': { kind: 'editor', tool: 'cad-segment-trim' },
   eraser: { kind: 'editor', tool: 'eraser' },
@@ -299,7 +299,8 @@ export function isDrawingToolId(value: string): value is DrawingToolId {
 export function drawingToolAlias(editorTool: string): string {
   if (editorTool === 'cad-knife') return 'knife';
   return Object.entries(drawingToolTargets).find(([, target]) =>
-    'calibratedTool' in target && target.calibratedTool === editorTool)?.[0] ?? editorTool;
+    ('calibratedTool' in target && target.calibratedTool === editorTool) ||
+    ('propertyTool' in target && target.propertyTool === editorTool))?.[0] ?? editorTool;
 }
 
 export type DrawingToolSection = 'selectTools' | 'drawTools' | 'annotateTools' | 'effectTools' | 'productionTools';
