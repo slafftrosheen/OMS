@@ -186,6 +186,10 @@ Choose **Circular copies** for additional copies of the complete selection. **Ev
 
 **Review placement** shows the original and result selection bounds, the pivot, angle step and generated object count (including group children). It is a placement preview, not a cut-path or collision review. Any input, selection, document or settings change invalidates the review. Apply is one undo step; partial duplication, rejected updates or payload overflow roll back. Up to 200 additional motifs and 500 generated shapes are allowed, within the existing page, coordinate and document-size limits. Forms, production containers, locked descendants, bound objects and children with frame clipping are rejected. No machine toolpaths, nesting or overlap removal are generated.
 
+## Swapping positions
+
+Select two objects or groups and open **Object → Transformations → Swap positions**. Choose both axes or just horizontal or vertical. The nine reference points use the page-aligned bounds of each object. For example, choose the top-left reference and horizontal only to exchange the left edges of two different-sized signs while keeping each at its current height. Preview the before and after coordinates, then apply. The artwork keeps its size and rotation.
+
 ## Aligning and distributing artwork
 
 Select two or more objects with Pick and choose **Align and distribute** on the property bar, or press **Ctrl+Shift+A**. In the **Arrange** docker, choose the last selected object, selection bounds, a named object or the physical page as the alignment reference. A named object stays fixed. Alignment uses page-axis CAD geometry, including curve and ellipse extrema, and excludes outline thickness. Groups count as one object even when a descendant is also selected.
@@ -206,6 +210,13 @@ Horizontal and vertical operations only translate objects. Geometry, rotation, g
 
 Locks, read-only mode, protected forms and their descendants block mutation. Frames, production containers, frame children, bound objects and clipped artwork are excluded. Supported groups cannot contain these excluded objects. Coordinate, object-count and persistence limits are checked; refused or partially applied native movements roll back together. Changing selection removes an unavailable reference/anchor from the controls.
 
+## Simplifying overlaps
+
+1. Select overlapping closed objects at the same level. Choose **Object → Shaping → Simplify overlaps** or the Simplify button on the Pick property bar. Even a closed outline without a fill cuts a solid area.
+2. Choose **Front objects** to keep the shared area on the front object, or **Back objects** to reverse the priority. The stack determines the order regardless of which object you selected first.
+3. Preview the cuts. The dashed outlines show the originals. Use **Inspect result** to check individual contours and holes, then **All remaining objects** to see them together. Trimmed pieces keep their own style and production layer. Unchanged objects keep their original geometry.
+4. Check the names under **Fully covered**. Apply requires explicit confirmation before removing those objects. If the result would remove the wrong piece, change the priority or stacking order and preview again. Undo restores the whole operation.
+
 ## Compound curves and cutting direction
 
 **Object → Combine** (Ctrl/Command+L in the idle canvas) replaces selected supported shapes with one compound curve. **Break apart** (Ctrl/Command+K) separates a compound into individual contour objects. The same buttons appear in Edit curves & shapes. Some browsers reserve Ctrl/Command+L or K; the Object menu and CAD buttons remain available. These commands are separate from Group/Ungroup and Weld: Combine retains every original path and cubic control; Weld computes a merged region. Even-odd nested paths become holes. Break apart also separates hole contours, which then act as independent solid regions if welded or offset separately.
@@ -213,6 +224,14 @@ Locks, read-only mode, protected forms and their descendants block mutation. Fra
 Combine preserves a common fill rule, uses the last source's outline colour, and refuses a mixed selection of winding-based font outlines and even-odd CAD paths. Convert editable text to outlines first. Combining analytic circles/arcs uses the existing explicit 0.005 mm curve conversion. Existing Bézier controls are retained exactly. Both commands are one undo operation, retain physical coordinates through rotated parent groups, refuse bound/locked/read-only/protected sources, and obey the existing contour and allocation limits.
 
 In the node editor, **Reverse contour direction** swaps incoming/outgoing handles and reverses traversal without moving the cut geometry. Closed contours keep their original seam. **Set node as start** rotates the node order of a closed contour to the chosen node, preserving all segments. Reversing a single font contour can change non-zero winding holes in subsequent shaping; review that result. These controls set geometry traversal only, not CAM lead-ins or machine cut order.
+
+## Joining multiple curves
+
+Select open paths on the same level and production layer with a common fill rule. Open **Object → Shaping → Join multiple curves**. Start with a maximum gap of 0.1 mm and adjust within 0.001–1 mm. If an endpoint has more than one candidate, reduce the gap or select fewer paths.
+
+- **Add straight bridges** preserves the existing segments. **Merge at midpoint** moves each endpoint by half the gap and can change the curve near the join.
+- Leave **Close matching loops** on for closed cut paths. Turn it off to keep a seam open.
+- Preview the largest gap, joins, closed and open contours and unmatched paths. Applying replaces the matched objects with one editable Bézier curve using the first matched object's appearance. Arcs convert at 0.005 mm tolerance. Isolated objects stay in place.
 
 ## Joining, breaking and changing segments
 
@@ -269,6 +288,12 @@ Convert native shapes to curves first. For closed artwork, coincident crossings,
 - Keep the copies selected and move them together. Editing individual positions, styling, group contents or dimensions breaks the shared pattern. Applying a page offset resets the repeat. A rotated repeat needs unbound, unclipped artwork that supports rotation. Order forms, their contents and groups containing them are protected.
 - **Ctrl+R** repeats the last successful Arrange docker operation on the current selection on the same page. It recalculates the placement using current sizes. Exact gaps retain their physical distance when display units change. An explicitly named anchor must still be selected. A last-selected reference uses the new selection order.
 - Finish the current drawing or pointer gesture and leave Shape mode before using the object copy or repeat shortcuts.
+
+### Staggering and turning copies
+
+Open **Effects → Step and repeat**. In a manual grid or **Fit to sheet**, stagger alternate rows or columns by a percentage of the pitch or an **Exact distance** in the document units. The shift must be positive and smaller than the pitch in that direction.
+
+Use **Rotate 180°** to turn alternate rows, alternate columns or a checkerboard pattern. A down arrow marks each rotated cell in the preview. In a 2 × 2 checkerboard the second and third cells turn. The entire selection turns around each cell centre, keeping the parts of a sign together. Check the preview and count before applying, especially for directional material. Undo reverses the layout in one step.
 
 ### Fitting repeated artwork to a sheet
 
@@ -392,6 +417,7 @@ The CAD unit suite exercises the native schema store round trip and native resiz
 ```sh
 node packages/vitest/bin.js tests/unit/cad-drawing.test.ts tests/unit/cad-advanced.test.ts tests/unit/cad-compound.test.ts tests/unit/cad-join.test.ts
 node packages/vitest/bin.js tests/unit/cad-precision-entry.test.ts
+node packages/vitest/bin.js tests/unit/cad-simplify.test.ts tests/unit/cad-join-batch.test.ts tests/unit/drawing-swap.test.ts tests/unit/drawing-repeat-grid.test.ts
 node packages/vitest/bin.js tests/unit/cad-contour-series.test.ts tests/unit/cad-bolt-circle.test.ts tests/unit/cad-spiral.test.ts tests/unit/drawing-replace-colour.test.ts
 node packages/vitest/bin.js tests/unit/cad-blend.test.ts tests/unit/cad-drill-row.test.ts tests/unit/drawing-pick-line.test.ts tests/unit/gradient-fill.test.ts
 node packages/vitest/bin.js tests/unit/drawing-arrange.test.ts tests/unit/cad-circle-offset.test.ts tests/unit/cad-common-tangents.test.ts tests/unit/cad-midline.test.ts

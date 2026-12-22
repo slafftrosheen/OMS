@@ -50,7 +50,7 @@ export function arrangementRoots(editor: Editor): TLShapeId[] {
 }
 const validBounds = (b: Box | undefined): b is Box => !!b && b.w >= 0 && b.h >= 0 &&
   validCadPoint({ x: b.x, y: b.y }) && validCadPoint({ x: b.maxX, y: b.maxY });
-function selection(editor: Editor, minimum = 2): Item[] {
+export function arrangementSelection(editor: Editor, minimum = 2): Item[] {
   const roots = arrangementRoots(editor);
   if (roots.length < minimum || roots.length > 500) throw new CadOperationError('arrangeSelection');
   try { assertCadEditable(editor, roots); } catch { throw new CadOperationError('arrangeProtected'); }
@@ -172,7 +172,7 @@ export function prepareArrangePlan(editor: Editor, options: ArrangeOptions): Arr
   if (!options || !['align', 'align-guide', 'center-page', 'distribute', 'space', 'page-gaps'].includes(options.kind)) throw new CadOperationError('arrangeFailed');
   const angled = (options.kind === 'distribute' || options.kind === 'space') && typeof options.axis === 'object';
   if (options.kind !== 'align-guide' && options.kind !== 'center-page' && !angled && options.axis !== 'x' && options.axis !== 'y') throw new CadOperationError('arrangeFailed');
-  const items = selection(editor, minimumRoots(options));
+  const items = arrangementSelection(editor, minimumRoots(options));
   const deltas = new Map<TLShapeId, CadPoint>();
   let gap: number | undefined;
   if (options.kind === 'center-page') {
@@ -252,7 +252,15 @@ export function prepareArrangePlan(editor: Editor, options: ArrangeOptions): Arr
   // edge plans must also stay inside the page-coordinate envelope in X and Y.
   const edgeBounds = angled || options.kind === 'align-guide' && (options.alignment === 'start' || options.alignment === 'end')
     ? guideAxisBounds(editor, items) : null;
-  const placements = items.map(item => {
+  const placements = arrangementPlacements(editor, items, deltas, edgeBounds);
+  return { revision: cadRevision(editor), selected: [...editor.getSelectedShapeIds()], options: structuredClone(options), gap,
+    placements, moved: placements.filter(p => Math.hypot(p.delta.x, p.delta.y) > EPSILON).length };
+}
+
+/** Check target geometry in page and parent coordinates before preview. */
+export function arrangementPlacements(editor: Editor, items: Item[], deltas: Map<TLShapeId, CadPoint>,
+  edgeBounds?: Map<TLShapeId, Box> | null): ArrangePlan['placements'] {
+  return items.map(item => {
     const delta = deltas.get(item.id)!;
     const shape = editor.getShape(item.id)!, origin = editor.getShapePageTransform(shape).point();
     const target = { x: origin.x + delta.x, y: origin.y + delta.y };
@@ -264,18 +272,21 @@ export function prepareArrangePlan(editor: Editor, options: ArrangeOptions): Arr
         !validCadPoint({ x: exact.maxX + delta.x, y: exact.maxY + delta.y }))) throw new CadOperationError('arrangeBounds');
     return { id: item.id, delta };
   });
-  return { revision: cadRevision(editor), selected: [...editor.getSelectedShapeIds()], options: structuredClone(options), gap,
-    placements, moved: placements.filter(p => Math.hypot(p.delta.x, p.delta.y) > EPSILON).length };
+}
+
+export function applyArrangePlan(editor: Editor, plan: ArrangePlan): boolean {
+  return !!plan && applyArrangementTranslations(editor, plan.revision, () => prepareArrangePlan(editor, plan.options));
 }
 
 /** Recompute after finishing gestures, and verify page-space geometry after
  * native updates. Refused/adjusted or partly applied moves roll back together. */
-export function applyArrangePlan(editor: Editor, plan: ArrangePlan): boolean {
+export function applyArrangementTranslations(editor: Editor, revision: string,
+  rebuild: () => Pick<ArrangePlan, 'placements' | 'moved'> & { options?: ArrangeOptions }): boolean {
   try {
-    if (plan.revision !== cadRevision(editor)) return false;
+    if (revision !== cadRevision(editor)) return false;
     editor.complete(); editor.setCurrentTool('select');
-    if (plan.revision !== cadRevision(editor)) return false;
-    const fresh = prepareArrangePlan(editor, plan.options), items = selection(editor, minimumRoots(plan.options));
+    if (revision !== cadRevision(editor)) return false;
+    const fresh = rebuild(), items = arrangementSelection(editor, fresh.options ? minimumRoots(fresh.options) : 2);
     if (!fresh.moved) return true;
     const updates = fresh.placements.map(({ id, delta }) => {
       const shape = editor.getShape(id)!, origin = editor.getShapePageTransform(shape).point();
@@ -295,7 +306,7 @@ export function applyArrangePlan(editor: Editor, plan: ArrangePlan): boolean {
         }
       }
       const options = fresh.options;
-      if (options.kind === 'align-guide' && (options.alignment === 'start' || options.alignment === 'end')) {
+      if (options?.kind === 'align-guide' && (options.alignment === 'start' || options.alignment === 'end')) {
         if ([...guideAxisBounds(editor, items).values()].some(bounds => !validBounds(bounds)))
           throw new CadOperationError('arrangeBounds');
         const length = Math.hypot(options.normal.x, options.normal.y), unit = { x: options.normal.x / length, y: options.normal.y / length };

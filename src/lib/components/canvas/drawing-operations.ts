@@ -74,6 +74,9 @@ interface RepeatSpacing {
   gapY: number;
   stagger?: 'none' | 'rows' | 'columns';
   staggerPercent?: number;
+  /** Positive length in page units, along the signed pitch. Overrides the default 50%. */
+  staggerDistance?: number;
+  turn?: 'none' | 'rows' | 'columns' | 'checker';
   directionX?: 1 | -1;
   directionY?: 1 | -1;
 }
@@ -92,10 +95,11 @@ export interface RepeatSheetOptions extends RepeatSpacing {
 }
 export type RepeatOptions = RepeatGridOptions | RepeatSheetOptions;
 export type DrawingOperationError = 'selectionRequired' | 'selectionChanged' | 'repeatProtected' | 'repeatLimit' | 'invalidOptions' | 'exportEmpty' | 'exportTooLarge' | 'pageNeedsSize' | 'changedFailed';
-export type RepeatError = DrawingOperationError | 'repeatOutsideSheet' | 'repeatNoRoom';
+export type RepeatError = DrawingOperationError | 'repeatShiftRange' | 'repeatTurnUnavailable' | 'repeatOutsideSheet' | 'repeatNoRoom';
 type Result<T, E = DrawingOperationError> = { ok: true; value: T } | { ok: false; error: E };
 type RepeatBounds = { x: number; y: number; w: number; h: number };
 type RepeatSheet = { bounds: RepeatBounds; move?: { x: number; y: number }; margin: number; limit: 'axis' | 'capacity' | null };
+type RepeatOffset = { x: number; y: number; turned?: true };
 export interface RepeatGridPlan {
   revision: string;
   selected: TLShapeId[];
@@ -105,7 +109,7 @@ export interface RepeatGridPlan {
   rows: number;
   columns: number;
   sheet?: RepeatSheet;
-  offsets: Array<{ x: number; y: number }>;
+  offsets: RepeatOffset[];
   generated: number;
 }
 
@@ -163,9 +167,16 @@ function topLevelIds(editor: Editor, ids: readonly TLShapeId[]): TLShapeId[] {
   });
 }
 
+/** Reflect a root's page origin through the cell centre. A half-turn keeps
+ * the complete motif's page-axis bounds unchanged, even for rotated roots. */
+function halfTurnOrigin(p: { x: number; y: number }, bounds: RepeatBounds) {
+  return { x: 2 * bounds.x + bounds.w - p.x, y: 2 * bounds.y + bounds.h - p.y };
+}
+
 export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expectedIds: readonly TLShapeId[]): Result<RepeatGridPlan, RepeatError> {
   const { gapX, gapY, spacing = 'gap', directionX = 1, directionY = 1 } = options;
-  const { stagger = 'none', staggerPercent = 50 } = options;
+  const { stagger = 'none', staggerPercent = 50, staggerDistance, turn = 'none' } = options;
+  const turning = turn !== 'none';
   const fit = options.mode === 'sheet';
   const anchor = fit && options.anchor !== undefined && options.anchor !== 'original' ? options.anchor : undefined;
   if (anchor !== undefined && !TRANSFORM_ANCHORS.includes(anchor)) return { ok: false, error: 'invalidOptions' };
@@ -174,7 +185,10 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
       options.rows * options.columns < 2)) ||
       (fit && (!Number.isFinite(options.margin) || options.margin < 0 || gapX < 0 || gapY < 0 || spacing !== 'gap')) ||
       !Number.isFinite(gapX) || !Number.isFinite(gapY) || Math.abs(gapX) > 10_000 || Math.abs(gapY) > 10_000 ||
+      !['none', 'rows', 'columns', 'checker'].includes(turn) ||
       !['none', 'rows', 'columns'].includes(stagger) ||
+      (staggerDistance !== undefined && (stagger === 'none' || options.staggerPercent !== undefined ||
+        !Number.isFinite(staggerDistance) || staggerDistance <= 0)) ||
       (stagger !== 'none' && !(Number.isFinite(staggerPercent) && staggerPercent > 0 && staggerPercent < 100)) ||
       !['gap', 'offset'].includes(spacing) || ![1, -1].includes(directionX) || ![1, -1].includes(directionY) ||
       (spacing === 'offset' && (gapX < 0 || gapY < 0))) return { ok: false, error: 'invalidOptions' };
@@ -186,12 +200,13 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
   if (editor.getInstanceState().isReadonly || descendants.some(id => {
     const shape = editor.getShape(id);
     if (!shape || (shape.type !== 'group' && !ARTWORK_TYPES.has(shape.type)) || editor.isShapeOrAncestorLocked(shape) || editor.getShapeMask(id)) return true;
-    if (anchor && (editor.getBindingsInvolvingShape(shape.id).length || (shape.meta.omsVectorPaint as any)?.clips?.length ||
+    if (turning && !['group', 'cad-arc', 'line', 'arrow'].includes(shape.type) && editor.getShapeUtil(shape).hideRotateHandle(shape)) return true;
+    if ((anchor || turning) && (editor.getBindingsInvolvingShape(shape.id).length || (shape.meta.omsVectorPaint as any)?.clips?.length ||
         (shape.type === 'cad-dimension' && (shape.props as any).link))) return true;
     let parent = editor.getShape(shape.parentId as TLShapeId);
     const seen = new Set<string>();
     while (parent && !seen.has(parent.id)) {
-      if (ORDER_FORMS.has(parent.type) || (anchor && parent.type !== 'group')) return true;
+      if (ORDER_FORMS.has(parent.type) || ((anchor || turning) && parent.type !== 'group')) return true;
       seen.add(parent.id); parent = editor.getShape(parent.parentId as TLShapeId);
     }
     return false;
@@ -199,7 +214,7 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
   let bounds: Box | null | undefined;
   try {
     // Use exact CAD extents for the sheet edge and gap calculations.
-    bounds = fit ? getCadSelectionPageBounds(editor) : editor.getSelectionPageBounds();
+    bounds = fit || turning || staggerDistance !== undefined ? getCadSelectionPageBounds(editor) : editor.getSelectionPageBounds();
   } catch {
     return { ok: false, error: 'invalidOptions' };
   }
@@ -241,12 +256,16 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
   const stepX = (spacing === 'gap' ? bounds.w + gapX : gapX) * directionX;
   const stepY = (spacing === 'gap' ? bounds.h + gapY : gapY) * directionY;
   if (columns > 1 && Math.abs(stepX) < 1e-8 || rows > 1 && Math.abs(stepY) < 1e-8) return { ok: false, error: 'invalidOptions' };
-  const offsets: Array<{ x: number; y: number }> = [];
+  const shiftPitch = stagger === 'rows' ? stepX : stepY;
+  if (staggerDistance !== undefined && staggerDistance >= Math.abs(shiftPitch) - 1e-8)
+    return { ok: false, error: 'repeatShiftRange' };
+  const shift = staggerDistance === undefined ? shiftPitch * staggerPercent / 100 : Math.sign(shiftPitch) * staggerDistance;
+  const offsets: RepeatOffset[] = [];
   let lastRow = 0, lastColumn = 0;
   for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
     if (row === 0 && column === 0) continue;
-    const x = stepX * (column + (stagger === 'rows' && row % 2 ? staggerPercent / 100 : 0));
-    const y = stepY * (row + (stagger === 'columns' && column % 2 ? staggerPercent / 100 : 0));
+    const x = stagger === 'rows' && row % 2 ? stepX * column + shift : stepX * column;
+    const y = stagger === 'columns' && column % 2 ? stepY * row + shift : stepY * row;
     if (sheet && stagger !== 'none') {
       const { bounds: page, margin } = sheet;
       const left = bounds.x + x, top = bounds.y + y;
@@ -254,10 +273,13 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
         left + bounds.w > page.x + page.w - margin + 1e-8 || top + bounds.h > page.y + page.h - margin + 1e-8) continue;
       if (offsets.length >= availableCopies) { sheet.limit = 'capacity'; continue; }
     }
-    offsets.push({ x, y });
+    // Determine parity from the actual cell, never the filtered copy index.
+    const parity = turn === 'checker' ? row + column : turn === 'rows' ? row : turn === 'columns' ? column : 0;
+    offsets.push(parity % 2 ? { x, y, turned: true } : { x, y });
     lastRow = Math.max(lastRow, row); lastColumn = Math.max(lastColumn, column);
   }
   if (!offsets.length) return { ok: false, error: sheet?.limit === 'capacity' ? 'repeatLimit' : 'repeatNoRoom' };
+  if (turning && !offsets.some(offset => offset.turned)) return { ok: false, error: 'repeatTurnUnavailable' };
   rows = lastRow + 1; columns = lastColumn + 1;
   const generated = offsets.length * descendants.length;
   if (sheet && anchor) {
@@ -273,14 +295,15 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
     bounds = new Box(position.x, position.y, source.w, source.h);
   }
   const move = sheet?.move;
-  const placements = move ? [move, ...offsets.map(offset => ({ x: move.x + offset.x, y: move.y + offset.y }))] : offsets;
+  const placements: RepeatOffset[] = move ? [move, ...offsets.map(p => ({ ...p, x: move.x + p.x, y: move.y + p.y }))] : offsets;
   if (placements.some(offset => ![source.x + offset.x, source.x + source.w + offset.x,
       source.y + offset.y, source.y + source.h + offset.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000)))
     return { ok: false, error: 'invalidOptions' };
   for (const id of roots) {
     const shape = editor.getShape(id)!, origin = editor.getShapePageTransform(shape).point();
     for (const offset of placements) {
-      const target = { x: origin.x + offset.x, y: origin.y + offset.y };
+      const start = offset.turned ? halfTurnOrigin(origin, source) : origin;
+      const target = { x: start.x + offset.x, y: start.y + offset.y };
       const local = editor.getPointInParentSpace(shape, target);
       if (![target.x, target.y, local.x, local.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000))
         return { ok: false, error: 'invalidOptions' };
@@ -302,7 +325,8 @@ export function applyRepeatGrid(editor: Editor, plan: RepeatGridPlan): Result<nu
   const fresh = refreshed.value;
   if (fresh.sheet?.move?.x !== plan.sheet?.move?.x || fresh.sheet?.move?.y !== plan.sheet?.move?.y ||
       fresh.rows !== plan.rows || fresh.columns !== plan.columns || fresh.generated !== plan.generated ||
-      fresh.offsets.length !== plan.offsets.length || fresh.offsets.some(({ x, y }, i) => x !== plan.offsets[i].x || y !== plan.offsets[i].y)) return { ok: false, error: 'selectionChanged' };
+      fresh.offsets.length !== plan.offsets.length || fresh.offsets.some(({ x, y, turned }, i) =>
+        x !== plan.offsets[i].x || y !== plan.offsets[i].y || turned !== plan.offsets[i].turned)) return { ok: false, error: 'selectionChanged' };
   const descendants = editor.getShapeAndDescendantIds(fresh.roots).size;
   const camera = { ...editor.getCamera() };
   const success = drawingTransaction(editor, () => {
@@ -322,13 +346,13 @@ export function applyRepeatGrid(editor: Editor, plan: RepeatGridPlan): Result<nu
     }
     // Sheet alignment promises exact placement, including in rotated parents.
     // Native duplication may reorder the selected roots, so match by type and position.
-    const origins = move && fresh.roots.map(id => ({
+    const origins = (move || fresh.offsets.some(p => p.turned) || fresh.options.staggerDistance !== undefined) && fresh.roots.map(id => ({
       type: editor.getShape(id)!.type, point: editor.getShapePageTransform(id).point()
     }));
     const created: TLShapeId[] = [];
     for (const offset of fresh.offsets) {
       const before = new Set(editor.getCurrentPageShapeIds());
-      editor.duplicateShapes(fresh.roots, offset);
+      editor.duplicateShapes(fresh.roots, { x: offset.x, y: offset.y });
       const copied = [...editor.getSelectedShapeIds()];
       if (editor.getCurrentPageShapeIds().size - before.size !== descendants ||
           copied.length !== fresh.roots.length || copied.some(id => before.has(id))) throw new Error('Incomplete grid copy');
@@ -340,6 +364,22 @@ export function applyRepeatGrid(editor: Editor, plan: RepeatGridPlan): Result<nu
             Math.hypot(p.x - origin.point.x - offset.x, p.y - origin.point.y - offset.y) <= 1e-6);
           if (index < 0) throw new Error('Sheet copy displaced');
           unmatched.splice(index, 1);
+        }
+      }
+      if (offset.turned) {
+        const cell = { ...fresh.bounds, x: fresh.bounds.x + offset.x, y: fresh.bounds.y + offset.y };
+        const targets = copied.map(id => {
+          const shape = editor.getShape(id)!, matrix = editor.getShapePageTransform(shape);
+          const point = halfTurnOrigin(matrix.point(), cell);
+          const local = editor.getPointInParentSpace(shape, point);
+          const rotation = (shape.rotation + Math.PI) % (2 * Math.PI);
+          return { point, angle: matrix.rotation() + Math.PI, update: { id, type: shape.type, x: local.x, y: local.y, rotation } };
+        });
+        editor.updateShapes(targets.map(t => t.update));
+        for (const { point, angle, update } of targets) {
+          const matrix = editor.getShapePageTransform(update.id), actual = matrix.point();
+          if (!(Math.hypot(actual.x - point.x, actual.y - point.y) <= 1e-6 &&
+              Math.abs(Math.sin((matrix.rotation() - angle) / 2)) <= 1e-8)) throw new Error('Grid rotation refused');
         }
       }
       created.push(...copied);

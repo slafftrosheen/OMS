@@ -3,7 +3,7 @@ import {useEditor,useValue,type Editor,type TLShapeId} from '@tldraw/tldraw';
 import {applyRepeatGrid,MAX_REPEAT_AXIS,prepareRepeatGrid,repeatDrawingRevision,type RepeatError,type RepeatGridOptions,type RepeatGridPlan,type RepeatOptions} from './drawing-operations';
 import {canvasLengthToUnit,DEFAULT_CAD_SETTINGS,unitLengthToCanvas,type CadSettings} from './cad-settings';
 import {drawingPageBounds,fitDrawingPage} from './drawing-pages';
-import {drawingRepeatPreview} from './DrawingRepeatOverlay';
+import {drawingRepeatPreview,RepeatTurnMarker} from './DrawingRepeatOverlay';
 import {useDrawingText} from './drawing-copy';
 import {useCadText} from './cad-copy';
 import {TRANSFORM_ANCHORS,type TransformAnchor} from './drawing-transform';
@@ -24,6 +24,7 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
 }){
   const editor=useEditor(),t=useRepeatText(),{label}=useDrawingText(),{label:cadLabel}=useCadText();
   const errorText=(code:RepeatError)=>{
+    if(code==='repeatShiftRange'||code==='repeatTurnUnavailable')return t(code);
     if(code==='repeatProtected')return t('protected');
     if(code==='repeatLimit')return t('limit');
     if(code==='repeatOutsideSheet'||code==='repeatNoRoom'||code==='pageNeedsSize')
@@ -37,8 +38,11 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
   const hasSheet=useValue('repeat drawing page',()=>!!drawingPageBounds(editor),[editor]);
   const section=useRef<HTMLDetailsElement>(null),layoutInput=useRef<HTMLSelectElement>(null),errorId=useId();
   const [values,setValues]=useState(()=>({rows:String(initial.rows),columns:String(initial.columns),
+    shift:display(initial.staggerDistance ?? defaultMargin,settings),
     gapX:display(initial.gapX,settings),gapY:display(initial.gapY,settings),margin:display(initial.margin,settings)}));
   const [stagger,setStagger] = useState<NonNullable<RepeatGridOptions['stagger']>>(initial.stagger ?? 'none');
+  const [turn,setTurn] = useState<NonNullable<RepeatGridOptions['turn']>>(initial.turn ?? 'none');
+  const [exact,setExact] = useState(initial.staggerDistance !== undefined);
   const [percent,setPercent] = useState(String(initial.staggerPercent ?? 50));
   const [spacing,setSpacing]=useState<'gap'|'offset'>(initial.spacing??'gap');
   const [directionX,setDirectionX]=useState<1|-1>(initial.directionX??1),[directionY,setDirectionY]=useState<1|-1>(initial.directionY??1);
@@ -62,14 +66,15 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
         const distance=toCanvas(value,previous);
         return Number.isFinite(distance)?display(distance,settings):value;
       };
-      return {...current,gapX:convert(current.gapX),gapY:convert(current.gapY),margin:convert(current.margin)};
+      return {...current,shift:convert(current.shift),gapX:convert(current.gapX),gapY:convert(current.gapY),margin:convert(current.margin)};
     });
     previousSettings.current=settings;
   },[settings?.unit,settings?.scale]);
   const rows=number(values.rows),columns=number(values.columns),gapX=toCanvas(values.gapX,settings),gapY=toCanvas(values.gapY,settings);
   const margin=toCanvas(values.margin,settings);
   const staggerPercent = number(percent);
-  const pattern = stagger === 'none' ? { stagger } : { stagger, staggerPercent };
+  const staggerDistance = toCanvas(values.shift,settings);
+  const pattern = {turn,stagger,...(stagger==='none'?{}:exact?{staggerDistance}:{staggerPercent})};
   const manual:RepeatGridOptions={...pattern,rows,columns,gapX,gapY,spacing,directionX,directionY};
   const options:RepeatOptions=fit?{...pattern,mode:'sheet',anchor,margin,gapX,gapY,directionX,directionY}:manual;
   const effectiveSpacing=fit?'gap':spacing;
@@ -85,13 +90,14 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
   },[editor,preview]);
   const validCounts=Number.isInteger(rows)&&Number.isInteger(columns)&&rows>=1&&columns>=1&&
     rows<=MAX_REPEAT_AXIS&&columns<=MAX_REPEAT_AXIS&&rows*columns>=2;
-  const validShift = stagger === 'none' || (staggerPercent > 0 && staggerPercent < 100);
+  const validShift = stagger === 'none' || (exact ? Number.isFinite(staggerDistance) && staggerDistance > 0
+    : staggerPercent > 0 && staggerPercent < 100);
   const valid=validShift && [gapX,gapY].every(value=>Number.isFinite(value)&&Math.abs(value)<=10000)&&
     (fit ? Number.isFinite(margin)&&margin>=0&&gapX>=0&&gapY>=0 : validCounts&&
       (spacing!=='offset'||(gapX>=0&&gapY>=0&&(columns===1||gapX>0)&&(rows===1||gapY>0))));
   useEffect(()=>{
     if(valid&&validCounts&&Number.isFinite(margin)&&margin>=0)preferences.set(editor,{...manual,fit,margin});
-  },[editor,valid,validCounts,rows,columns,gapX,gapY,spacing,directionX,directionY,fit,margin,stagger,staggerPercent]);
+  },[editor,valid,validCounts,rows,columns,gapX,gapY,spacing,directionX,directionY,fit,margin,stagger,staggerPercent,turn,exact,staggerDistance]);
   const unit=settings?.unit??'px',limit=settings?canvasLengthToUnit(10000,settings):10000;
   const distance=(value:number)=>(settings?canvasLengthToUnit(value,settings):value).toFixed(settings?.precision??2);
   function update(field:keyof typeof values,value:string){
@@ -126,23 +132,38 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
           </label>
         </> : <>
           {(['rows','columns'] as const).map(field=><label key={field}><span>{label(field)}</span>
-            <input type="number" min={1} max={MAX_REPEAT_AXIS} step={1} required value={values[field]}
+            <input data-testid={'drawing-repeat-'+field} type="number" min={1} max={MAX_REPEAT_AXIS} step={1} required value={values[field]}
               onChange={event=>update(field,event.target.value)}/>
           </label>)}
           <label><span>{t('spacing')}</span><select aria-label={t('spacing')} value={spacing} onChange={event=>{setSpacing(event.target.value as typeof spacing);setMessage('');}}>
             <option value="gap">{t('edgeGap')}</option><option value="offset">{t('offset')}</option>
           </select></label>
         </>}
-        <label><span>{t('pattern')}</span><select value={stagger} onChange={event=>{
+        <label><span>{t('pattern')}</span><select data-testid="drawing-repeat-stagger" value={stagger} onChange={event=>{
           setStagger(event.target.value as typeof stagger);setMessage('');
         }}>
           <option value="none">{t('straight')}</option><option value="rows">{t('staggerRows')}</option><option value="columns">{t('staggerColumns')}</option>
         </select></label>
-        {stagger !== 'none' && <label><span>{t('shiftPercent')}</span><input type="number" step="any" required
-          aria-invalid={!validShift} value={percent} onChange={event=>setPercent(event.target.value)} /></label>}
+        {stagger !== 'none' && <>
+          <label><span>{t('shiftBy')}</span><select data-testid="drawing-repeat-shift-by" value={exact?'distance':'percent'}
+            onChange={event=>{setExact(event.target.value==='distance');setMessage('');}}>
+            <option value="percent">{t('pitchPercent')}</option><option value="distance">{t('exactDistance')}</option>
+          </select></label>
+          <label><span>{exact?t('shiftDistance')+' ('+unit+')':t('shiftPercent')}</span>
+            <input data-testid="drawing-repeat-shift" type="number" step="any" required aria-invalid={!validShift}
+              value={exact?values.shift:percent} onChange={event=>{
+                if(exact)update('shift',event.target.value);else{setPercent(event.target.value);setMessage('');}
+              }}/>
+          </label>
+        </>}
+        <label><span>{t('turn')}</span><select data-testid="drawing-repeat-turn" value={turn}
+          onChange={event=>{setTurn(event.target.value as typeof turn);setMessage('');}}>
+          <option value="none">{t('noTurn')}</option><option value="rows">{t('turnRows')}</option>
+          <option value="columns">{t('turnColumns')}</option><option value="checker">{t('checker')}</option>
+        </select></label>
         {(['gapX','gapY'] as const).map(field=><label key={field}>
           <span>{effectiveSpacing==='gap'?cadLabel(field):t(field==='gapX'?'horizontal':'vertical')} ({unit})</span>
-          <input type="number" step="any" min={fit||effectiveSpacing==='offset'?0:-limit} max={limit} required value={values[field]}
+          <input data-testid={'drawing-repeat-'+field} type="number" step="any" min={fit||effectiveSpacing==='offset'?0:-limit} max={limit} required value={values[field]}
             onChange={event=>update(field,event.target.value)}/>
         </label>)}
         <label><span>{t('horizontal')}</span><select aria-label={t('horizontal')} value={directionX} onChange={event=>setDirectionX(Number(event.target.value) as 1|-1)}>
@@ -158,7 +179,7 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
         <p className="drawing-help">{t('sheetNeedsPage')}</p>
         {onSetup&&<button type="button" onClick={onSetup}>{label('pageSetup')}</button>}
       </div>}
-      {!valid&&<p id={errorId} className="drawing-help is-error" role="alert">{t(!validShift ? 'invalidShift' : fit?'invalidSheet':'invalid')}</p>}
+      {!valid&&<p id={errorId} className="drawing-help is-error" role="alert">{t(!validShift ? exact?'repeatShiftRange':'invalidShift' : fit?'invalidSheet':'invalid')}</p>}
     </form>
     {review&&<div className="drawing-cad-report">
       <GridPreview plan={review.plan}/>
@@ -171,9 +192,12 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
           </>}
         </>}
         <dt>{t('generated')}</dt><dd>{review.plan.generated}</dd>
+        {review.plan.offsets.some(p=>p.turned)&&<>
+          <dt>{t('turnedCount')}</dt><dd data-testid="drawing-repeat-turn-count">{review.plan.offsets.filter(p=>p.turned).length}</dd>
+        </>}
         <dt>{t('extent')}</dt><dd>{distance(review.plan.bounds.w+Math.max(...review.plan.offsets.map(p=>Math.abs(p.x))))} × {distance(review.plan.bounds.h+Math.max(...review.plan.offsets.map(p=>Math.abs(p.y))))} {unit}</dd>
       </dl>
-      <p className="drawing-help">{t('previewHelp')}</p>
+      <p className="drawing-help">{t(review.plan.offsets.some(p=>p.turned)?'turnHelp':'previewHelp')}</p>
       {review.plan.sheet?.limit==='axis'&&<p className="drawing-help" role="status">{t('sheetCap').replaceAll('{limit}',String(MAX_REPEAT_AXIS))}</p>}
       {review.plan.sheet?.limit==='capacity'&&<p className="drawing-help" role="status">{t((review.plan.options.stagger ?? 'none') === 'none' ? 'sheetCapacity' : 'staggerCapacity')}</p>}
       {stale&&<p role="status">{t('stale')}</p>}
@@ -287,7 +311,8 @@ function GridPreview({plan}:{plan:RepeatGridPlan}){
         {sheet.margin>0&&<rect className="drawing-repeat-margin" x={view.x+sheet.margin} y={view.y+sheet.margin}
           width={view.w-2*sheet.margin} height={view.h-2*sheet.margin} vectorEffect="non-scaling-stroke"/>}
       </>}
-      {plan.offsets.map((offset,index)=><polygon key={index} points={points(offset.x,offset.y)} vectorEffect="non-scaling-stroke"/>)}
+      {plan.offsets.map((offset,index)=><polygon key={index} data-turned={offset.turned} points={points(offset.x,offset.y)} vectorEffect="non-scaling-stroke"/>)}
+      {plan.offsets.filter(p=>p.turned).map((p,i)=><RepeatTurnMarker key={i} x={p.x} y={p.y} w={w} h={h}/> )}
       <polygon className="is-original" points={points(0,0)} vectorEffect="non-scaling-stroke"/>
     </svg>
     <p className="drawing-radial-legend"><span className="is-original">{t('original')}</span><span>{t('copies')}</span>

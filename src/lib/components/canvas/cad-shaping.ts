@@ -1,13 +1,14 @@
 import ClipperLib from 'clipper-lib';
-import type { Editor, TLShape } from '@tldraw/tldraw';
+import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { CAD_MAX_COORDINATE, cadMmPerPixel, unitMm, validCadPoint, type CadSettings } from './cad-settings';
-import { CAD_FLATTEN_LIMIT, flattenContours, mapContours } from './cad-curves';
+import { CAD_FLATTEN_LIMIT, CAD_PLAN_GEOMETRY_LIMITS, flattenContours, mapContours, validContours, type CadContour } from './cad-curves';
 import { restoreShapingCurves, shapingSpan, type Polygon, type PolygonPoint } from './cad-shaping-curves';
 import { cadSelectedShapes, convertedCurvePaint, shapeCadContours, shapeCadLocalContours } from './cad-editing';
 import { transformAppearance } from './cad-appearance';
 import { paintMetadata } from './cad-vector';
 import { assertCadMergeContext, cadReferencePaintWarnings, sourceCurveResult } from './cad-source-result';
-import { makeCadPlan, CadOperationError, type CadPlan } from './cad-plans';
+import { makeCadPlan, CadOperationError, type CadPlan, type CadPlannedShape } from './cad-plans';
+import { isProductionLayerProtected } from './cad-production-layers';
 import { newCadOutlinePaint } from './drawing-outline-defaults';
 import { offsetOpenPolyline } from './cad-open-offset';
 import { contourSpacingMm, prepareContourSeries, type ContourSeriesOptions } from './cad-contour-series';
@@ -16,7 +17,7 @@ import { prepareMidline, type MidlineMatching, type MidlinePairing } from './cad
 import { prepareCommonTangentPlan, type CommonTangentFamily } from './cad-common-tangents';
 import type { CadArcShape, CadEllipseShape } from './shapes/CadShapes';
 
-export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary', 'offset', 'midline', 'blend', 'commonTangents'] as const;
+export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'simplify', 'boundary', 'offset', 'midline', 'blend', 'commonTangents'] as const;
 export type ShapingOperation = typeof shapingOperations[number];
 
 export function isShapingOperation(value: string | undefined): value is ShapingOperation {
@@ -34,6 +35,7 @@ export interface CadShapingOptions {
   join: 'round' | 'miter' | 'square';
   keepSources: boolean;
   targetId?: string;
+  simplifyFrom?: 'front' | 'back';
   keepTrimTarget?: boolean;
   keepTrimCutters?: boolean;
   midlinePairing?: MidlinePairing;
@@ -131,6 +133,68 @@ function clip(a: Polygon[], b: Polygon[], operation: number, evenOdd = false, ex
   if (!engine.Execute(operation, result, fill, fill)) throw new CadOperationError('geometry');
   return result;
 }
+
+/** Subtract only higher-priority solids. Each result keeps the coordinate
+ * system and appearance of its own source. Never convert untouched objects. */
+function simplifyStack(
+  editor: Editor, settings: CadSettings, shapes: TLShape[], sources: CadContour[][],
+  solids: Polygon[][], spans: ReturnType<typeof shapingSpan>[], clearance: number,
+  toPage: (point: PolygonPoint) => { x: number; y: number }
+): CadPlan {
+  const context = sources.flat();
+  if (!validContours(context, CAD_PLAN_GEOMETRY_LIMITS)) throw new CadOperationError('limit');
+  const bounds = solids.map(paths => {
+    if (!paths.length) throw new CadOperationError('geometry');
+    let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity, size = 0;
+    for (const path of paths) for (const { X, Y } of path) {
+      left = Math.min(left, X); right = Math.max(right, X);
+      bottom = Math.min(bottom, Y); top = Math.max(top, Y); size++;
+    }
+    return { left, bottom, right, top, size };
+  });
+  const retainedIds: TLShapeId[] = [], removeIds: TLShapeId[] = [];
+  const output: CadPlannedShape[] = [], contours: CadContour[] = [];
+  const reviewPieces: NonNullable<CadPlan['reviewPieces']> = [];
+  let work = 0, restored = 0, nodes = 0;
+  for (const [i, source] of shapes.entries()) {
+    const box = bounds[i], cutters: Polygon[] = [];
+    // The highest priority object comes last. Ignore disjoint and touching
+    // boxes, and bound total clipping work on dense imported selections.
+    for (let j = i + 1; j < shapes.length; j++) {
+      const other = bounds[j];
+      if (other.left >= box.right || other.right <= box.left || other.bottom >= box.top || other.top <= box.bottom) continue;
+      work += other.size;
+      if (work > CAD_FLATTEN_LIMIT * 8) throw new CadOperationError('limit');
+      cutters.push(...solids[j]);
+    }
+    if (!cutters.length || !clip(solids[i], cutters, ClipperLib.ClipType.ctIntersection).length) {
+      retainedIds.push(source.id);
+      reviewPieces.push({ id: source.id, contours: sources[i],
+        fillRule: (source.props as { fillRule?: string }).fillRule === 'nonzero' ? 'nonzero' : 'evenodd' });
+      contours.push(...sources[i]);
+      continue;
+    }
+    if (editor.getBindingsInvolvingShape(source.id).length) throw new CadOperationError('bound');
+    removeIds.push(source.id);
+    // All solids were normalized separately. Non-zero fill treats overlapping
+    // cutters as a union and leaves counters inside compound paths open.
+    const remainder = clip(solids[i], cutters, ClipperLib.ClipType.ctDifference);
+    if (!remainder.length) continue;
+    const result = restoreShapingCurves(remainder, spans, clearance, toPage);
+    nodes += result.contours.reduce((n, c) => n + c.nodes.length, 0);
+    if (nodes > CAD_PLAN_GEOMETRY_LIMITS.maxNodes || !validContours(result.contours)) throw new CadOperationError('limit');
+    reviewPieces.push({ id: source.id, contours: result.contours, fillRule: 'nonzero' });
+    restored += result.restored;
+    contours.push(...result.contours);
+    output.push(sourceCurveResult(editor, source, result.contours, 'nonzero'));
+  }
+  if (!removeIds.length) throw new CadOperationError('no-overlap');
+  return makeCadPlan(editor, settings, contours, {
+    name: 'Simplify', reviewPieces, reviewContext: context, sourceIds: shapes.map(s => s.id), removeIds, retainedIds,
+    shapes: output, warnings: output.length ? ['curves-approximated', ...(restored ? ['curves-retained'] : [])] : []
+  });
+}
+
 export function prepareCadShaping(editor: Editor, settings: CadSettings, options: CadShapingOptions): CadPlan {
   const shapes = cadSelectedShapes(editor, true);
   if (options.operation === 'commonTangents') return prepareCommonTangentPlan(editor, settings, shapes, options.tangentFamily ?? 'all');
@@ -149,16 +213,21 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
   const difference = isShapingDifference(options.operation);
   if (!boundary && options.operation !== 'offset' && shapes.length < 2) throw new CadOperationError('selection');
   assertCadMergeContext(shapes, shapes[0]);
-  const ordered = !!series || options.operation === 'frontMinusBack' || options.operation === 'backMinusFront' || boundary;
+  const simplify = options.operation === 'simplify';
+  if (simplify && options.simplifyFrom !== undefined && !['front', 'back'].includes(options.simplifyFrom))
+    throw new CadOperationError('geometry');
+  if (simplify && shapes.some(isProductionLayerProtected)) throw new CadOperationError('locked');
+  const ordered = simplify || !!series || options.operation === 'frontMinusBack' || options.operation === 'backMinusFront' || boundary;
   if (ordered) {
     if (new Set(shapes.map(shape => shape.index)).size !== shapes.length) throw new CadOperationError('geometry');
     shapes.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0);
   }
+  if (simplify && options.simplifyFrom === 'back') shapes.reverse();
   const target = options.operation === 'trim' ? shapes.findIndex(s => s.id === options.targetId)
     : options.operation === 'backMinusFront' ? 0 : shapes.length - 1;
   if (target < 0) throw new CadOperationError('selection');
   const reference = shapes[target];
-  if ((boundary || series) && shapes.some(shape => editor.getShapeMask(shape.id) || (shape.meta.omsVectorPaint as { clips?: unknown[] })?.clips?.length))
+  if ((boundary || series || simplify) && shapes.some(shape => editor.getShapeMask(shape.id) || (shape.meta.omsVectorPaint as { clips?: unknown[] })?.clips?.length))
     throw new CadOperationError('unsupported');
   const sourceCurves = shapes.map(shape => shapeCadContours(editor, shape, tolerance / factor / 8));
   if (options.operation === 'blend') return prepareCadBlend(editor, settings, shapes, sourceCurves, tolerance,
@@ -263,6 +332,7 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
     // use even-odd holes. Combine the normalized separate solids with non-zero.
     return clip(paths, [], ClipperLib.ClipType.ctUnion, (shape.props as { fillRule?: string }).fillRule !== 'nonzero');
   });
+  if (simplify) return simplifyStack(editor, settings, shapes, sourceCurves, polygons, spans, tolerance * SCALE + 2, toPage);
   let result: Polygon[];
   if (difference) {
     const cutters = clip(polygons.filter((_, i) => i !== target).flat(), [], ClipperLib.ClipType.ctUnion);

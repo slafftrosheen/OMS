@@ -14,7 +14,7 @@ export type DrawingMenuId = typeof drawingMenuIds[number];
 export const drawingDockers = ['properties', 'objects', 'text', 'arrange', 'measure', 'guides', 'snap', 'views', 'pen', 'cad', 'clipart'] as const;
 export type DrawingDocker = typeof drawingDockers[number];
 
-export const drawingShapingCommands = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary'] as const;
+export const drawingShapingCommands = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'simplify', 'boundary'] as const;
 
 export interface DrawingCommandSpec {
   icon: string;
@@ -126,6 +126,7 @@ export const drawingCommands = {
   'flip-horizontal': { icon: 'flip-horizontal', testId: 'drawing-action-flip-horizontal' },
   'flip-vertical': { icon: 'flip-vertical', testId: 'drawing-action-flip-vertical' },
   mirrorCopy: { icon: 'flip-horizontal' },
+  swapPositions: { icon: 'swapPositions' },
   skew: { icon: 'skew', check: true, testId: 'drawing-menu-skew-mode' },
   'align-left': { icon: 'align-left', keys: 'L', testId: 'drawing-action-align-left' },
   'align-right': { icon: 'align-right', keys: 'R', testId: 'drawing-action-align-right' },
@@ -140,7 +141,8 @@ export const drawingCommands = {
   shaping: { icon: 'fx-shaping' },
   weld: { icon: 'weld' }, trim: { icon: 'trim' }, intersect: { icon: 'intersect' },
   frontMinusBack: { icon: 'frontMinusBack' }, backMinusFront: { icon: 'backMinusFront' }, boundary: { icon: 'boundary' },
-  join: { icon: 'join' },
+  simplify: { icon: 'simplify' },
+  join: { icon: 'join' }, joinBatch: { icon: 'joinBatch' },
   knife: { icon: 'knife' },
   corners: { icon: 'corners' },
   convert: { icon: 'text-curves', keys: 'Ctrl+Q' },
@@ -207,9 +209,9 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
   { id: 'object', items: [
     'group', 'ungroup', 'combine', 'breakApart', 'lock', 'productionLayers', '-',
     { sub: 'order', items: ['front', 'back', 'frontLayer', 'backLayer', 'forward', 'backward', '-', 'reverseOrder', 'relativeOrder'] },
-    { sub: 'transformations', items: ['transform', 'rotate-left', 'rotate-right', 'flip-horizontal', 'flip-vertical', 'mirrorCopy', '-', 'skew'] },
+    { sub: 'transformations', items: ['transform', 'rotate-left', 'rotate-right', 'flip-horizontal', 'flip-vertical', 'mirrorCopy', 'swapPositions', '-', 'skew'] },
     { sub: 'alignDistribute', items: ['align-left', 'align-center', 'align-right', 'align-top', 'align-middle', 'align-bottom', '-', 'distribute-horizontal', 'distribute-vertical', '-', 'centerToPage', 'arrange'] },
-    { sub: 'shapingTools', items: [...drawingShapingCommands, '-', 'shaping', 'join', 'knife', 'corners'] },
+    { sub: 'shapingTools', items: [...drawingShapingCommands, '-', 'shaping', 'join', 'joinBatch', 'knife', 'corners'] },
     'artworkClip', '-', 'convert', 'outlineObject', '-',
     { sub: 'nodeTools', items: ['nodes', 'nodeArrange', 'nodeReduce'] },
     { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'spiral', 'blockArrow', 'ellipseSegments'] },

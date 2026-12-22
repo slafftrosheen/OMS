@@ -288,6 +288,27 @@
             props: { points: [{ x: 0, y: 0 }, { x: 190, y: 0 }], closed: false }, meta: { omsObjectName: 'Path repeat guide' } });
           editor.setSelectedShapes([motif, guide]);
         },
+      stackSample: () => {
+        const panel = (id: string, x: number, w: number, fill: string) => ({
+          id: 'shape:stack-' + id, type: 'cad-path', x, y: 0,
+          props: { closed: true, color: 'black', points: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: 60 }, { x: 0, y: 60 }] },
+          meta: { omsObjectName: id, omsVectorPaint: { ...VECTOR_DEFAULT_PAINT, fill } }
+        });
+        const items = [panel('base', 0, 100, '#2266aa'), panel('hidden', 80, 10, '#771144'), panel('face', 50, 80, '#00aa88')];
+        editor.createShapes(items);
+        editor.setSelectedShapes(items.map(s => s.id).reverse());
+      },
+      brokenFrameSample: () => {
+        // Four independent edges, one reversed and one 0.05 mm short.
+        const gap = unitLengthToCanvas(.05, readCadSettings(editor)!);
+        const edges = [[0, 0, 120, 0], [120, 80, 120, 0], [120, 80, 0, 80], [0, 80, 0, gap]];
+        const items = edges.map(([x, y, endX, endY], i) => ({
+          id: 'shape:edge-' + i, type: 'cad-path', x, y,
+          props: { closed: false, color: 'black', points: [{ x: 0, y: 0 }, { x: endX - x, y: endY - y }] }
+        }));
+        editor.createShapes(items);
+        editor.setSelectedShapes(items.map(s => s.id));
+      },
       artworkClipSample: () => {
         const { x, y } = editor.getViewportPageBounds().center;
         const artwork = 'shape:clip-artwork', guide = 'shape:clip-guide';

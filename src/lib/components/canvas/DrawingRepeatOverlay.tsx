@@ -17,6 +17,14 @@ export function drawingRepeatPreview(editor: Editor) {
   return preview;
 }
 
+/** The same orientation cue is used in the docker and the camera overlay.
+ * Its aspect ratio is independent of the cell's width-to-height ratio. */
+export function RepeatTurnMarker({x,y,w,h}:{x:number;y:number;w:number;h:number}) {
+  const size = Math.min(w || h, h || w) * .28;
+  return <path d={`M ${x+w/2-size} ${y+h/2-size/2} l ${size} ${size} l ${size} ${-size}`}
+    fill="none" stroke="var(--color-selected, #4169e1)" strokeWidth={2} vectorEffect="non-scaling-stroke" />;
+}
+
 /** The tldraw camera already transforms this layer from drawing to screen coordinates. */
 export function DrawingRepeatOverlay() {
   const editor = useEditor();
@@ -31,7 +39,8 @@ export function DrawingRepeatOverlay() {
       width={sheet.bounds.w - 2 * sheet.margin} height={sheet.bounds.h - 2 * sheet.margin} vectorEffect="non-scaling-stroke" />}
     {sheet?.move && <rect x={x} y={y} width={w} height={h} fill="none" stroke="var(--color-selected, #4169e1)"
       strokeWidth={2} vectorEffect="non-scaling-stroke" data-testid="drawing-repeat-first-cell"/>}
-    {plan.offsets.map((offset, index) => <path key={index} className="drawing-repeat-overlay-copy"
+    {plan.offsets.map((offset, index) => <path key={index} className="drawing-repeat-overlay-copy" data-turned={offset.turned}
       d={`M ${x + offset.x} ${y + offset.y} h ${w} v ${h} h ${-w} Z`} vectorEffect="non-scaling-stroke" />)}
+    {plan.offsets.filter(p=>p.turned).map((p,i)=><RepeatTurnMarker key={i} x={x+p.x} y={y+p.y} w={w} h={h}/>)}
   </svg>;
 }

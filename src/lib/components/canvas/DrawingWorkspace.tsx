@@ -4,6 +4,7 @@ import {cadSnapIndicator} from './cad-snap';
 import { CadProductionClipart, CadStraightEdgeTools } from './CadProductionTools';
 import { NestPanel } from './NestPanel';
 import { PathRepeatPanel } from './PathRepeatPanel';
+import { DrawingSwapPanel } from './DrawingSwapPanel';
 import { MirrorCopyPanel } from './MirrorCopyPanel';
 import { ArtworkClipPanel } from './ArtworkClipPanel';
 import { useProductionToolsText } from './production-tools-copy';
@@ -556,6 +557,7 @@ export function DrawingChrome() {
   const nodeArrangeLabel = useNodeArrangeText();
   const preflightLabel = usePreflightText();
   const [arrangeTask, setArrangeTask] = useState<ArrangeTask>('align');
+  const [swapRequest, setSwapRequest] = useState(0);
   const [transformFocusRequest, setTransformFocusRequest] = useState(0);
   const workbenchLabel = useWorkbenchText();
   const snapLabel = useSnapText();
@@ -1510,6 +1512,7 @@ export function DrawingChrome() {
       case 'relativeOrder': return make(true, openObjectOrder);
       case 'productionLayers': return make(true, openProductionLayers);
       case 'transform': return make(true, openTransform);
+      case 'swapPositions': return make(true, () => { openArrange('swap'); setSwapRequest(value => value + 1); });
       case 'mirrorCopy': return make(true, () => openArrange('mirror'));
       case 'skew': return { ...make(skewMode || !skewSelection.error, togglePickSkew, skewMode), title: skewSelection.error ? skewErrorText(skewSelection.error) : pickSkewLabel('help') };
       case 'arrange': return make(true, () => openArrange('align'));
@@ -1517,6 +1520,8 @@ export function DrawingChrome() {
         return cad(id, !!settings && !!(id === 'boundary' ? shapingSources?.boundary : shapingSources?.multiple));
       case 'shaping': return cad('shaping');
       case 'join': return cad('join');
+      case 'joinBatch': return cad('joinBatch');
+      case 'simplify': return cad('simplify', !!settings && !!shapingSources?.multiple && shapingSources.boundary);
       case 'knife': return cad('knife');
       case 'corners': return cad('corners');
       case 'convert': return make(controls.canEditSelection, () => {
@@ -1810,7 +1815,7 @@ export function DrawingChrome() {
       {controls.tool === 'select' && !nodeEditing && settings && shapingSources?.multiple &&
         <div className="drawing-property-actions" role="group" aria-label={words.submenus.shapingTools} data-testid="drawing-pick-shaping">
           {drawingShapingCommands.map(id => <ToolButton key={id} icon={drawingCommands[id].icon} label={words.commands[id]}
-            disabled={id === 'boundary' && !shapingSources.boundary} onClick={() => commandRef.current(id)} testId={`drawing-pick-${id}`}/>)}
+            disabled={(id === 'boundary' || id === 'simplify') && !shapingSources.boundary} onClick={() => commandRef.current(id)} testId={`drawing-pick-${id}`}/>)}
         </div>}
       {controls.tool === 'zoom' ? <div className="drawing-property-actions" data-testid="drawing-zoom-properties">
         <DrawingViewTools resolve={commandState}/>
@@ -1892,7 +1897,7 @@ export function DrawingChrome() {
           <CadStraightEdgeTools settings={settings} drillRequest={drillRequest} boltRequest={boltRequest} />
         </> : mode === 'clipart' ? <CadProductionClipart settings={settings} onSetup={() => focusCad('document')} /> : mode === 'arrange' ? <>
           <label className="drawing-cad-task"><span>{arrangeTaskLabel('task')}</span><select value={arrangeTask} data-testid="drawing-arrange-task" onChange={event => setArrangeTask(event.target.value as ArrangeTask)}>
-            {(['transform','align','mirror','artworkClip','repeat','pathRepeat','radial','nest'] as const).map(task => <option key={task} value={task}>{arrangeTaskLabel(task)}</option>)}
+            {(['transform','align','swap','mirror','artworkClip','repeat','pathRepeat','radial','nest'] as const).map(task => <option key={task} value={task}>{arrangeTaskLabel(task)}</option>)}
           </select></label>
           <div hidden={arrangeTask !== 'transform'}><DrawingTransformPanel settings={settings} focusRequest={arrangeTask === 'transform' ? transformFocusRequest : 0}/></div>
           <div hidden={arrangeTask !== 'align'}><ArrangePanel settings={settings} onApplied={plan => {
@@ -1904,6 +1909,7 @@ export function DrawingChrome() {
             onSetup={() => focusCad('pageSetup')} expanded/></div>
           <div hidden={arrangeTask !== 'radial'}><RadialArrange settings={settings} expanded/></div>
           {arrangeTask === 'pathRepeat' && panel === 'arrange' && <PathRepeatPanel settings={settings} onSetup={() => focusCad('document')} />}
+          {arrangeTask === 'swap' && <DrawingSwapPanel settings={settings} active={panel === 'arrange'} focusRequest={swapRequest}/>}
           {arrangeTask === 'mirror' && panel === 'arrange' && <MirrorCopyPanel settings={settings} onSetup={() => focusCad('document')} />}
           {arrangeTask === 'artworkClip' && panel === 'arrange' && <ArtworkClipPanel />}
           <div hidden={arrangeTask !== 'nest'}>{arrangeTask === 'nest' && <NestPanel settings={settings} disabled={!controls.canEditSelection} onSetup={() => focusCad('document')}/>}</div>

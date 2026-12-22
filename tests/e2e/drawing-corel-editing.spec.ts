@@ -904,10 +904,10 @@ for (const mode of ['idea', 'order']) {
     await tree.getByRole('treeitem', { name: 'Panel C', exact: true }).click({ modifiers: ['Control'] });
     const before = await scene(page);
     const buttons = page.getByTestId('drawing-pick-shaping');
-    await expect(buttons.getByRole('button')).toHaveCount(6);
+    await expect(buttons.getByRole('button')).toHaveCount(7);
     const shaping = page.getByTestId('drawing-cad-shaping');
     const operation = shaping.getByRole('combobox', { name: 'Operation', exact: true });
-    for (const id of ['weld', 'trim', 'intersect', 'backMinusFront']) {
+    for (const id of ['weld', 'trim', 'intersect', 'backMinusFront', 'simplify']) {
       await buttons.getByTestId(`drawing-pick-${id}`).click();
       await expect(operation).toHaveValue(id);
     }
@@ -1568,5 +1568,133 @@ for (const mode of ['idea', 'order']) {
     expect(after.filter((shape: any) => !letter(shape))).toEqual(before.filter((shape: any) => !letter(shape)));
     await page.getByTestId('drawing-undo').click();
     await expect.poll(() => artwork(page)).toEqual(before);
+  });
+}
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} reviews covered objects before Simplify and preserves different inks on the survivors`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.stackSample());
+    const before = await scene(page);
+    await page.getByTestId('drawing-pick-simplify').click();
+    const panel = page.getByTestId('drawing-cad-shaping');
+    const preview = panel.getByRole('button', { name: 'Prepare preview', exact: true });
+    const apply = panel.getByTestId('drawing-cad-apply-plan');
+    await preview.click();
+    await expect(panel.getByTestId('drawing-simplify-results')).toContainText('hidden');
+    const piece = panel.getByTestId('drawing-simplify-piece');
+    await piece.selectOption('shape:stack-base');
+    await expect(panel.locator('path[data-inspected-source="shape:stack-base"]')).toHaveCount(1);
+    await expect(apply).toBeDisabled();
+    await panel.getByTestId('drawing-simplify-confirm').check();
+    await expect(apply).toBeEnabled();
+    await panel.getByTestId('drawing-simplify-order').selectOption('back');
+    await expect(apply).toBeDisabled();
+    await preview.click();
+    await expect(panel.getByTestId('drawing-simplify-confirm')).not.toBeChecked();
+    await panel.getByTestId('drawing-simplify-confirm').check();
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+    await apply.click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length - 1);
+    const after = await scene(page);
+    const selected = after.shapes.filter((s: any) => after.selected.includes(s.id));
+    expect(selected).toHaveLength(2);
+    expect(selected.find((s: any) => s.id === 'shape:stack-base')).toEqual(before.shapes.find((s: any) => s.id === 'shape:stack-base'));
+    const trimmed = selected.find((s: any) => s.type === 'cad-bezier');
+    expect(trimmed.meta.omsVectorPaint.fill).toBe('#00aa88');
+    const xs = trimmed.props.contours[0].nodes.map((n: any) => n.x + trimmed.x);
+    expect(Math.min(...xs)).toBeCloseTo(100, 2);
+    expect(Math.max(...xs)).toBeCloseTo(130, 2);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before.shapes);
+  });
+
+  test(`${mode} joins four loose edges at a measured gap, then restores them in one undo`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.brokenFrameSample());
+    const before = await scene(page);
+    await page.locator('[data-drawing-menu="object"] > summary').click();
+    const menu = page.locator('[data-drawing-menu="object"] [data-drawing-submenu="shapingTools"]');
+    await menu.locator(':scope > summary').click();
+    await menu.locator('[data-command="joinBatch"]').click();
+    const panel = page.getByTestId('drawing-join-batch');
+    const preview = panel.getByTestId('drawing-join-batch-review');
+    await panel.getByTestId('drawing-join-batch-tolerance').fill('0.01');
+    await preview.click();
+    const results = panel.getByTestId('drawing-join-batch-results');
+    await expect(results.locator('circle')).toHaveCount(3);
+    await panel.getByTestId('drawing-join-batch-tolerance').fill('0.1');
+    await panel.getByTestId('drawing-join-batch-mode').selectOption('merge');
+    const apply = panel.getByTestId('drawing-join-batch-apply');
+    await expect(apply).toBeDisabled();
+    await preview.click();
+    await expect(results.locator('circle')).toHaveCount(4);
+    await apply.click();
+    await expect.poll(async () => (await scene(page)).selected.length).toBe(1);
+    const after = await scene(page);
+    const result = after.shapes.find((s: any) => s.id === after.selected[0]);
+    expect(result.props.contours).toHaveLength(1);
+    expect(result.props.contours[0].closed).toBe(true);
+    expect(result.props.contours[0].nodes).toHaveLength(4);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before.shapes);
+  });
+
+  test(`${mode} swaps two panels horizontally with a fresh preview and preserves stack order`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    await tree.getByRole('treeitem', { name: 'Panel B', exact: true }).click();
+    await tree.getByRole('treeitem', { name: 'Panel C', exact: true }).click({ modifiers: ['Control'] });
+    const before = await artwork(page);
+    await page.locator('[data-drawing-menu="object"] > summary').click();
+    const menu = page.locator('[data-drawing-menu="object"] [data-drawing-submenu="transformations"]');
+    await menu.locator(':scope > summary').click();
+    await menu.locator('[data-command="swapPositions"]').click();
+    const preview = page.getByTestId('drawing-swap-preview'), apply = page.getByTestId('drawing-swap-apply');
+    await preview.click();
+    await expect(page.getByTestId('drawing-swap-results').locator('svg')).toHaveCount(2);
+    await page.getByTestId('drawing-swap-axis').selectOption('x');
+    await page.getByTestId('drawing-swap-reference-0').click();
+    await expect(apply).toBeDisabled();
+    await preview.click();
+    await apply.click();
+    const expected = before.map((shape: any) => shape.id === 'shape:corel-b' ? { ...shape, x: 400 } :
+      shape.id === 'shape:corel-c' ? { ...shape, x: 200 } : shape);
+    await expect.poll(() => artwork(page)).toEqual(expected);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} previews a staggered checkerboard and turns two of its four cells`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await scene(page);
+    await page.locator('[data-drawing-menu="effects"] > summary').click();
+    await page.locator('[data-drawing-menu="effects"] [data-command="repeat"]').click();
+    const panel = page.locator('[data-testid="drawing-repeat"]:visible');
+    await panel.getByTestId('drawing-repeat-mode').selectOption('manual');
+    for (const field of ['columns', 'rows']) await panel.getByTestId('drawing-repeat-' + field).fill('2');
+    for (const field of ['gapX', 'gapY']) await panel.getByTestId('drawing-repeat-' + field).fill('10');
+    await panel.getByTestId('drawing-repeat-stagger').selectOption('rows');
+    await panel.getByTestId('drawing-repeat-shift-by').selectOption('distance');
+    await panel.getByTestId('drawing-repeat-shift').fill('4');
+    await panel.getByTestId('drawing-repeat-turn').selectOption('checker');
+    const preview = panel.getByTestId('drawing-repeat-preview'), apply = panel.getByTestId('drawing-repeat-apply');
+    await preview.click();
+    await expect(panel.getByTestId('drawing-repeat-turn-count')).toHaveText('2');
+    await expect(page.getByTestId('drawing-repeat-overlay').locator('[data-turned]')).toHaveCount(2);
+    await panel.getByTestId('drawing-repeat-shift').fill('5');
+    await expect(apply).toBeDisabled();
+    await preview.click();
+    await apply.click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 3);
+    const copies = (await scene(page)).shapes.filter((s: any) => !before.shapes.some((b: any) => s.id === b.id));
+    expect(copies.filter((s: any) => Math.abs(s.rotation - Math.PI) < 1e-6)).toHaveLength(2);
+    const upright = copies.find((s: any) => s.rotation === 0);
+    expect(upright.x).toBeCloseTo(160 + 15 * 96 / 25.4, 4);
+    expect(upright.y).toBeCloseTo(100 + 10 * 96 / 25.4, 4);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before.shapes);
   });
 }

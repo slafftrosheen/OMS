@@ -103,7 +103,13 @@ function DrawingContextMenuContent({ handOffFocus }: { handOffFocus: () => void 
     try { assertCadEditable(editor, [...editor.getSelectedShapeIds()]); } catch { editable = false; }
     const stack = captureDrawingObjectStack(editor);
     const shapingSources = editable && readCadSettings(editor) ? closedShapingSelection(editor) : null;
-    return { controls, editable, shapingSources, canCopyAppearance: canCopyDrawingAppearance(editor), canReverse: !!stack && stack.selected.length > 1,
+    return { controls, editable, shapingSources, pair: shapes.length === 2,
+      joinable: shapes.length > 0 && shapes.every(s => {
+        if (s.type === 'cad-path') return !(s.props as { closed: boolean }).closed;
+        if (s.type === 'cad-bezier') return (s.props as { contours: { closed: boolean }[] }).contours.every(c => !c.closed);
+        return s.type === 'cad-arc' || s.type === 'line' && s.props.spline === 'line';
+      }),
+      canCopyAppearance: canCopyDrawingAppearance(editor), canReverse: !!stack && stack.selected.length > 1,
       canMoveToLayerFront: editable && !!prepareDrawingObjectOrder(editor, { kind: 'layer-edge', side: 'front' }),
       canMoveToLayerBack: editable && !!prepareDrawingObjectOrder(editor, { kind: 'layer-edge', side: 'behind' }),
       text: shapes.length === 1 && shapes[0].type === 'text',
@@ -146,12 +152,14 @@ function DrawingContextMenuContent({ handOffFocus }: { handOffFocus: () => void 
       {command('ungroup', tr('toolkit.toolbar.ungroup'), editable && controls.canUngroup, '$u')}
     </TldrawUiMenuGroup>
     <TldrawUiMenuGroup id="oms-arrange">
+      {command('joinBatch', commands.joinBatch, editable && state.joinable)}
       {state.shapingSources && <TldrawUiMenuSubmenu id="oms-shaping" label={submenus.shapingTools}>
-        {drawingShapingCommands.map(id => command(id, commands[id], id === 'boundary' ? !!state.shapingSources?.boundary : !!state.shapingSources?.multiple))}
+        {drawingShapingCommands.map(id => command(id, commands[id], id === 'boundary' ? !!state.shapingSources?.boundary : !!state.shapingSources?.multiple && (id !== 'simplify' || !!state.shapingSources.boundary)))}
       </TldrawUiMenuSubmenu>}
       <TldrawUiMenuSubmenu id="oms-transform" label={arrange('transform')} disabled={!editable}>
         {panel('transform', arrange('transform'))}
         {panel('align', arrange('align'), controls.canAlign)}
+        {command('swapPositions', commands.swapPositions, editable && state.pair)}
         {panel('repeat', label('repeatGrid'))}
         {panel('radial', arrange('radial'))}
         <TldrawUiMenuGroup id="oms-mirror">

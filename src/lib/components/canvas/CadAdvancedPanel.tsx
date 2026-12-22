@@ -24,6 +24,7 @@ import { CAD_CURVE_NODE_LIMIT, curveBounds, curvePathData, type CadBezierNode } 
 import { applyCadPlan, cadRevision, type CadPlan } from './cad-plans';
 import { getCadCurveSelection, updateCadCurveNode, splitCadCurveSegment, divideCadCurveSegment, deleteCadCurveNode, setCadCurveClosed, convertSelectionToCurves, getCadCurveConversionIssue, reverseCadContour, setCadContourStart, breakCadCurveAtNode, setCadSegmentKind, setCadStraightSegment } from './cad-editing';
 import { getSelectedCadNodes, selectCadNode, setCadNodeEditing } from './cad-node-selection';
+import { CadJoinBatchPanel } from './CadJoinBatchPanel';
 import { prepareCadJoin, type CadJoinOptions, type CadJoinPlan } from './cad-join';
 import { drawnKnifeReview } from './CadKnifeTool';
 import { isKnifeTarget, prepareCadKnife, type CadKnifePlan } from './cad-knife';
@@ -42,7 +43,7 @@ import { drawingFileKind, DXF_FILE_ACCEPT } from './drawing-file-types';
 import type { DrawingImportQueue, QueuedImportControls } from './drawing-ui-requests';
 import { useDrawingText } from './drawing-copy';
 
-export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'fitTextPath' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'exportCdr' | 'importVector' | 'publishPdf' | 'printSeparations' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'printInks' | 'gradientFill' | 'ellipse' | 'polygon' | 'blockArrow' | 'spiral' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
+export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'fitTextPath' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'exportCdr' | 'importVector' | 'publishPdf' | 'printSeparations' | 'shaping' | ShapingOperation | 'join' | 'joinBatch' | 'knife' | 'corners' | 'trace' | 'paint' | 'printInks' | 'gradientFill' | 'ellipse' | 'polygon' | 'blockArrow' | 'spiral' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
 export type CadTask = 'draw' | 'edit' | 'paint' | 'document' | 'files' | 'trace' | 'preflight';
 type SharedProps = { settings: CadSettings | null; revision: string; disabled: boolean };
 type Review<T extends CadPlan = CadPlan> = { plan: T; inputKey: string };
@@ -59,6 +60,7 @@ function canChange(editor: Editor, selection = true) {
 }
 function errorLabel(error: unknown, fallback: CadAdvancedLabel = 'failed'): CadAdvancedLabel {
   const code = (error as { code?: string })?.code ?? (error as Error)?.message;
+  if (code === 'no-overlap') return 'simplifyNone';
   if (code === 'series-spacing') return 'seriesSpacingError';
   if (code === 'series-open') return 'seriesOpenError';
   if (code === 'series-limit') return 'seriesLimit';
@@ -142,6 +144,8 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
     <CompoundControls disabled={disabled || !settings} settings={settings} />
     <CurveNodes settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && (focusRequest?.section === 'nodes' || focusRequest?.section === 'convert' && !state.text)} sequence={focusRequest?.sequence} onCorner={() => setCornerFocus(value => value + 1)} />
     <JoinCurves settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && focusRequest?.section === 'join'} sequence={focusRequest?.sequence} />
+    <CadJoinBatchPanel settings={settings} revision={revision} disabled={disabled}
+      focusSequence={task === 'edit' && focusRequest?.section === 'joinBatch' ? focusRequest.sequence : undefined} />
     <KnifeCurves settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && focusRequest?.section === 'knife'} sequence={focusRequest?.sequence} />
     <Shaping settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && (focusRequest?.section === 'shaping' || !!requestedShaping)} sequence={focusRequest?.sequence}
       requestedOperation={task === 'edit' ? requestedShaping : undefined} />
@@ -193,8 +197,8 @@ function CompoundControls({ settings, disabled }: { settings: CadSettings | null
   </section>;
 }
 
-function PlanReview({ review, inputKey, revision, disabled, onApplied, blocked = false, markers, children }: {
-  review: Review; inputKey: string; revision: string; disabled: boolean; onApplied: (success: boolean) => void; blocked?: boolean; markers?: readonly CadPoint[]; children?: ReactNode;
+function PlanReview({ review, inputKey, revision, disabled, onApplied, blocked = false, markers, piece, children }: {
+  review: Review; inputKey: string; revision: string; disabled: boolean; onApplied: (success: boolean) => void; blocked?: boolean; markers?: readonly CadPoint[]; piece?: string; children?: ReactNode;
 }) {
   const editor = useEditor(); const { label } = useCadAdvancedText();
   const plan = review.plan; const stale = plan.revision !== revision || review.inputKey !== inputKey;
@@ -203,13 +207,17 @@ function PlanReview({ review, inputKey, revision, disabled, onApplied, blocked =
   const padding = Math.max(bounds.w, bounds.h, 1) * 0.06;
   const closed = plan.contours.filter(contour => contour.closed).length;
   const hasGeometry = plan.contours.length > 0;
-  const path = hasGeometry ? curvePathData(plan.contours) : '';
+  const inspected = !stale && piece ? plan.reviewPieces?.find(item => item.id === piece) : undefined;
+  const path = hasGeometry ? curvePathData(inspected?.contours ?? plan.contours) : '';
   return <div className="drawing-cad-report drawing-cad-plan" data-testid="drawing-cad-plan">
     <p className="drawing-cad-preview-title">{label('result')}</p>
     {hasGeometry && <svg className="drawing-cad-preview" role="img" aria-label={label('result')} viewBox={`${bounds.x - padding} ${bounds.y - padding} ${Math.max(bounds.w, 0.001) + padding * 2} ${Math.max(bounds.h, 0.001) + padding * 2}`}>
       {context.length > 0 && <path d={curvePathData(context)} className="drawing-cad-preview-context"
         data-testid="drawing-cad-source-preview" vectorEffect="non-scaling-stroke" />}
-      <path d={path} className={!context.length && closed === plan.contours.length ? 'is-closed' : undefined} fillRule={plan.fillRule ?? 'evenodd'} vectorEffect="non-scaling-stroke" />
+      <path d={path} className={!context.length && closed === plan.contours.length ? 'is-closed' : undefined}
+        data-inspected-source={inspected?.id} fillRule={inspected?.fillRule ?? plan.fillRule ?? 'evenodd'}
+        style={inspected ? { fill: 'var(--brand)', fillOpacity: .18, stroke: 'var(--brand)' } : undefined}
+        vectorEffect="non-scaling-stroke" />
       {markers?.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={padding / 4}
         fill="var(--bg-1)" stroke="var(--ink-primary)" vectorEffect="non-scaling-stroke" />)}
     </svg>}
@@ -648,6 +656,10 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
   }), [editor]);
   const [operation, setOperation] = useState<CadShapingOptions['operation']>(requestedOperation ?? 'weld');
   const [tolerance, setTolerance] = useState('0.02'); const [values, setValues] = useUnitDraft(settings, { offset: '1', series: '1' });
+  const simplifying = operation === 'simplify';
+  const [simplifyFrom, setSimplifyFrom] = useState<'front' | 'back'>('front');
+  const [piece, setPiece] = useState('');
+  const [confirmCovered, setConfirmCovered] = useState(false);
   const [side, setSide] = useState<ContourSeriesOptions['side'] | 'single'>('single');
   const [steps, setSteps] = useState('3'), [groupSteps, setGroupSteps] = useState(true);
   const [distance, setDistance] = useState<ContourSeriesOptions['distance']>('step');
@@ -678,7 +690,9 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
   const blend = blending ? { count: number(count), position: single ? number(position) : undefined, spacing, swap, mixColors, group } : undefined;
   const [review, setReview] = useState<Review | null>(null); const [message, setMessage] = useState<CadAdvancedLabel | ''>(''); const [failed, setFailed] = useState(false);
   useEffect(() => { if (requestedOperation) { setOperation(requestedOperation); setMessage(''); } }, [requestedOperation, sequence]);
-  const inputKey = JSON.stringify([operation, tolerance, amount, series, join, keepSources, keepTrimTarget, keepTrimCutters, targetId, midlinePairing, midlineMatching, tangentFamily, blend, settings]);
+  const inputKey = JSON.stringify([operation, tolerance, amount, simplifyFrom, series, join, keepSources, keepTrimTarget, keepTrimCutters, targetId, midlinePairing, midlineMatching, tangentFamily, blend, settings]);
+  const stackPlan = simplifying && review?.inputKey === inputKey && review.plan.revision === revision ? review.plan : undefined;
+  const covered = stackPlan?.removeIds.filter(id => !stackPlan.shapes?.some(shape => shape.aboveSourceId === id)) ?? [];
   const valid = (tangents || Number.isFinite(number(tolerance)) && number(tolerance) >= 0.001 && number(tolerance) <= 1) &&
     (!blend || Number.isInteger(blend.count) && blend.count >= 1 && blend.count <= MAX_BLEND_STEPS &&
       (!single || number(position) >= .01 && number(position) <= 99.99)) &&
@@ -686,15 +700,21 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
     (operation !== 'offset' || (series ? pitch > 0 : Number.isFinite(amount) && amount !== 0 && Math.abs(amount) <= 1_000_000)) && (operation !== 'trim' || selected.some(shape => shape.id === targetId));
   return <details ref={section} className="drawing-cad-section" data-testid="drawing-cad-shaping">
     <summary>{label('shaping')}</summary>
-    <p className="drawing-help">{label(series ? 'seriesHelp' : blending ? 'blendHelp' : tangents ? 'tangentHelp' : operation === 'midline' ? 'midlineHelp' : operation === 'boundary' ? 'boundaryHelp' : operation === 'frontMinusBack' ? 'frontMinusBackHelp' : operation === 'backMinusFront' ? 'backMinusFrontHelp' : 'selectionHelp')}</p>
+    <p className="drawing-help">{label(simplifying ? 'simplifyHelp' : series ? 'seriesHelp' : blending ? 'blendHelp' : tangents ? 'tangentHelp' : operation === 'midline' ? 'midlineHelp' : operation === 'boundary' ? 'boundaryHelp' : operation === 'frontMinusBack' ? 'frontMinusBackHelp' : operation === 'backMinusFront' ? 'backMinusFrontHelp' : 'selectionHelp')}</p>
     <form onSubmit={event => {
       event.preventDefault(); if (!settings || !valid || disabled || !canChange(editor)) return;
       setMessage(''); setReview(null);
-      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, toleranceMm: number(tolerance), offset: amount, series, join, keepSources, keepTrimTarget, keepTrimCutters, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching, tangentFamily, blend }), inputKey }); }
+      setConfirmCovered(false); setPiece('');
+      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, simplifyFrom, toleranceMm: number(tolerance), offset: amount, series, join, keepSources, keepTrimTarget, keepTrimCutters, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching, tangentFamily, blend }), inputKey }); }
       catch (error) { setFailed(true); setMessage(errorLabel(error)); }
     }}>
       <fieldset className="drawing-cad-fields" disabled={disabled || !settings}>
         <Field label={label('operation')}><select value={operation} onChange={event => { setOperation(event.target.value as typeof operation); setMessage(''); }}>{shapingOperations.map(value => <option key={value} value={value}>{label(value)}</option>)}</select></Field>
+        {simplifying && <Field label={label('simplifyOrder')}><select data-testid="drawing-simplify-order" value={simplifyFrom}
+          onChange={event => { setSimplifyFrom(event.target.value as typeof simplifyFrom); setConfirmCovered(false); setMessage(''); }}>
+          <option value="front">{label('simplifyFront')}</option>
+          <option value="back">{label('simplifyBack')}</option>
+        </select></Field>}
         {tangents && <Field label={label('tangentFamily')}><select value={tangentFamily} data-testid="drawing-common-tangent-family"
           onChange={event => { setTangentFamily(event.target.value as typeof tangentFamily); setMessage(''); }}>
           <option value="all">{label('tangentAll')}</option><option value="outer">{label('tangentOuter')}</option><option value="crossed">{label('tangentCrossed')}</option>
@@ -758,12 +778,36 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
         {difference ? <>
           <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimTarget} onChange={event => setKeepTrimTarget(event.target.checked)} /><span>{label('keepTrimTarget')}</span></label>
           <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimCutters} onChange={event => setKeepTrimCutters(event.target.checked)} /><span>{label('keepTrimCutters')}</span></label>
-        </> : operation !== 'boundary' && !series && !blending && !tangents && <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>}
+        </> : operation !== 'boundary' && !simplifying && !series && !blending && !tangents && <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>}
         <button type="submit" disabled={!valid}>{label('preview')}</button>
       </fieldset>
     </form>
-    {operation !== 'midline' && !series && !blending && !tangents && <p className="drawing-help">{label('shapingHelp')}</p>}
-    {review && <PlanReview review={review} inputKey={inputKey} revision={revision} disabled={disabled || !settings} onApplied={success => { setFailed(!success); setMessage(success ? 'applied' : 'failed'); if (success) setReview(null); }}>
+    {operation !== 'midline' && !simplifying && !series && !blending && !tangents && <p className="drawing-help">{label('shapingHelp')}</p>}
+    {stackPlan?.reviewPieces && <Field label={label('inspectPiece')}>
+      <select value={piece} data-testid="drawing-simplify-piece" onChange={event => setPiece(event.target.value)}>
+        <option value="">{label('allPieces')}</option>
+        {stackPlan.reviewPieces.map(({ id }, index) => <option key={id} value={id}>
+          {index + 1} · {selected.find(shape => shape.id === id)?.name ?? id} · {label(stackPlan.retainedIds?.includes(id) ? 'simplifyKept' : 'simplifyTrimmed')}
+        </option>)}
+      </select>
+    </Field>}
+    {review && <PlanReview review={review} inputKey={inputKey} revision={revision} disabled={disabled || !settings}
+      blocked={covered.length > 0 && !confirmCovered} piece={piece}
+      onApplied={success => { setFailed(!success); setMessage(success ? 'applied' : 'failed'); if (success) setReview(null); }}>
+      {stackPlan && <div data-testid="drawing-simplify-results">
+        <dl className="drawing-cad-values">
+          <dt>{label('simplifyKept')}</dt><dd>{stackPlan.retainedIds?.length}</dd>
+          <dt>{label('simplifyTrimmed')}</dt><dd>{stackPlan.shapes?.length}</dd>
+          <dt>{label('simplifyRemoved')}</dt><dd>{covered.length}</dd>
+        </dl>
+        {covered.length > 0 && <>
+          <ul className="drawing-cad-warnings">{covered.map(id =>
+            <li key={id}>{selected.find(shape => shape.id === id)?.name ?? id}</li>)}</ul>
+          <label className="drawing-cad-check"><input type="checkbox" data-testid="drawing-simplify-confirm" checked={confirmCovered}
+            disabled={disabled} onChange={event => setConfirmCovered(event.target.checked)} />
+            <span>{label('simplifyConfirm')}</span></label>
+        </>}
+      </div>}
       {series && review.inputKey === inputKey && review.plan.shapes && <p className="drawing-help" data-testid="drawing-contour-result">
         {label('seriesObjects')} {review.plan.shapes.length} · {label('seriesSpan')} {formatDistance(pitch * (side === 'center' ? review.plan.shapes.length : series.steps))} {settings?.unit}
       </p>}

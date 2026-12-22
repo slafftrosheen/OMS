@@ -29,9 +29,14 @@ export interface CadPlan {
   contours: CadContour[];
   /** Source geometry shown in a preview. Only contours/shapes are committed. */
   reviewContext?: CadContour[];
+  /** Page-space results for inspecting an individual cut independently. */
+  reviewPieces?: { id: TLShapeId; contours: CadContour[]; fillRule: 'evenodd' | 'nonzero' }[];
   fillRule?: 'evenodd' | 'nonzero';
   sourceIds: string[];
   removeIds: string[];
+  /** Unmodified sources that form part of the reviewed result, e.g. the
+   * top objects in Simplify. Preserve native geometry and original IDs. */
+  retainedIds?: TLShapeId[];
   name: string;
   warnings: string[];
   widthMm: number;
@@ -71,7 +76,7 @@ export function assertCadEditable(editor: Editor, ids: string[] = []): void {
 /** The preview of many independent shapes has a separate aggregate budget.
  * Each persisted Bézier shape still has the ordinary per-object limits. */
 export function validCadPlanContours(contours: CadContour[], shapes?: CadPlannedShape[]): boolean {
-  if (!shapes?.length) return validContours(contours);
+  if (!shapes) return validContours(contours);
   return validContours(contours, CAD_PLAN_GEOMETRY_LIMITS) &&
     shapes.every(shape => shape.type !== 'cad-bezier' || validContours(shape.props.contours as CadContour[]));
 }
@@ -156,11 +161,16 @@ export function applyCadPlan(editor: Editor, plan: CadPlan, onCreated?: (ids: TL
         meta: source?.meta.omsVectorPaint ? { omsVectorPaint: source.meta.omsVectorPaint } : undefined
       }
     ];
+    const retained = plan.retainedIds ?? [];
+    if (retained.length && (plan.groupResult || !plan.shapes || !plan.removeIds.length ||
+        new Set(retained).size !== retained.length ||
+        retained.some(id => !plan.sourceIds.includes(id) || plan.removeIds.includes(id) || !editor.getShape(id))))
+      return false;
     const grouped = plan.groupResult === true && shapes.length > 1;
     const groupName = plan.groupName ?? plan.name;
     const groupRecord = grouped ? { type: 'group', meta: { omsObjectName: groupName } } : undefined;
     if (
-      !shapes.length ||
+      (!shapes.length && !retained.length) ||
       shapes.length > 2000 ||
       editor.getCurrentPageShapeIds().size + shapes.length + Number(grouped) > editor.options.maxShapesPerPage
     )
@@ -185,6 +195,7 @@ export function applyCadPlan(editor: Editor, plan: CadPlan, onCreated?: (ids: TL
     }));
     const parentId = plan.placement?.parentId ?? editor.getCurrentPageId();
     const placedParents = new Set([...placements.values()].map(placement => placement.parentId));
+    for (const id of retained) placedParents.add(editor.getShape(id)!.parentId);
     const finishGroups: Array<(committed: boolean) => void> = [];
     let committed = false;
     try {
@@ -232,6 +243,10 @@ export function applyCadPlan(editor: Editor, plan: CadPlan, onCreated?: (ids: TL
           return !shape || shape.parentId !== placement.parentId || shape.index <= placement.above.index ||
             !!placement.nextSibling && shape.index >= placement.nextSibling.index;
         })) throw new CadOperationError('placement');
+        // A silently refused deletion would leave two overlapping cut paths.
+        if (plan.removeIds.some(id => editor.getShape(id as TLShapeId)) || retained.some(id => !editor.getShape(id)))
+          throw new CadOperationError('failed');
+        if (retained.length) selected = [...selected, ...retained];
         editor.setSelectedShapes(selected);
         if (plan.productionLayers) applyProductionLayerDefinitions(editor, plan.productionLayers);
         if (sourceSheet) {

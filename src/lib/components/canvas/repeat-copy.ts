@@ -3,6 +3,11 @@ import {get} from 'svelte/store';
 import {locale} from 'svelte-i18n';
 
 const en = {
+  shiftBy:'Set shift by', pitchPercent:'Pitch percentage', exactDistance:'Exact distance', shiftDistance:'Shift',
+  turn:'Rotate 180°', noTurn:'No rotation', turnRows:'Alternate rows', turnColumns:'Alternate columns', checker:'Checkerboard',
+  turnedCount:'Cells rotated 180°', turnHelp:'A down arrow marks each cell rotated 180° around its centre. Each copy keeps the whole selection together.',
+  repeatShiftRange:'Use a positive shift smaller than the pitch in the shift direction.',
+  repeatTurnUnavailable:'No cell in this layout would rotate. Add a row or column, or change the rotation pattern.',
   pattern:'Grid pattern', straight:'Straight grid', staggerRows:'Stagger alternate rows', staggerColumns:'Stagger alternate columns', shiftPercent:'Shift (% of pitch)', invalidShift:'Enter a shift greater than 0% and less than 100%.', staggerCapacity:'The preview fills the sheet row by row up to the remaining drawing capacity.',
   protected:'Select editable artwork. Order forms, frames, clipped objects and locked objects cannot be repeated.',
   limit:'This layout exceeds 500 new objects, the page limit or the drawing capacity. Reduce rows or columns.',
@@ -36,6 +41,11 @@ const en = {
 };
 type Key=keyof typeof en;
 const ru:Record<Key,string>={
+  shiftBy:'Задать сдвиг', pitchPercent:'В процентах от шага', exactDistance:'Точное расстояние', shiftDistance:'Сдвиг',
+  turn:'Поворот на 180°', noTurn:'Без поворота', turnRows:'Каждый второй ряд', turnColumns:'Каждый второй столбец', checker:'В шахматном порядке',
+  turnedCount:'Ячеек с поворотом на 180°', turnHelp:'Стрелка вниз отмечает ячейки с поворотом на 180° вокруг их центра. Выделение поворачивается целиком.',
+  repeatShiftRange:'Сдвиг должен быть больше нуля и меньше шага в направлении сдвига.',
+  repeatTurnUnavailable:'В этой сетке ни одна ячейка не повернётся. Добавьте ряд или столбец либо измените схему поворота.',
   pattern:'Расположение сетки', straight:'Прямая сетка', staggerRows:'Сдвиг каждого второго ряда', staggerColumns:'Сдвиг каждого второго столбца', shiftPercent:'Сдвиг (% от шага)', invalidShift:'Укажите сдвиг больше 0% и меньше 100%.', staggerCapacity:'Лист заполняется по рядам до максимально допустимого количества объектов.',
   protected:'Выберите редактируемый рисунок. Формы заказа, рамки, обрезанные и заблокированные объекты нельзя повторять.',
   limit:'Расположение превышает 500 новых объектов, предел страницы или объём чертежа. Уменьшите число строк или столбцов.',
@@ -68,6 +78,11 @@ const ru:Record<Key,string>={
   duplicateFailed:'Не удалось сохранить смещение. Чертёж может быть доступен только для чтения или достиг предела объёма.'
 };
 const lv:Record<Key,string>={
+  shiftBy:'Nobīdes veids', pitchPercent:'Procenti no soļa', exactDistance:'Precīzs attālums', shiftDistance:'Nobīde',
+  turn:'Pagriezt par 180°', noTurn:'Bez pagrieziena', turnRows:'Katru otro rindu', turnColumns:'Katru otro kolonnu', checker:'Šaha kārtībā',
+  turnedCount:'Par 180° pagrieztās šūnas', turnHelp:'Lejupvērsta bultiņa apzīmē šūnas ar 180° pagriezienu ap to centru. Katrā šūnā visa atlase tiek pagriezta kopā.',
+  repeatShiftRange:'Nobīdei jābūt lielākai par nulli un mazākai par soli nobīdes virzienā.',
+  repeatTurnUnavailable:'Šajā izkārtojumā neviena šūna netiks pagriezta. Pievienojiet rindu vai kolonnu vai mainiet pagrieziena veidu.',
   pattern:'Režģa izkārtojums', straight:'Taisns režģis', staggerRows:'Nobīdīt katru otro rindu', staggerColumns:'Nobīdīt katru otro kolonnu', shiftPercent:'Nobīde (% no soļa)', invalidShift:'Ievadiet nobīdi, kas lielāka par 0% un mazāka par 100%.', staggerCapacity:'Priekšskatījums aizpilda loksni pa rindām līdz atlikušajam zīmējuma ietilpības ierobežojumam.',
   protected:'Atlasiet rediģējamus zīmējuma objektus. Pasūtījuma formas, rāmjus, apgrieztus un bloķētus objektus nevar atkārtot.',
   limit:'Izkārtojums pārsniedz 500 jaunu objektu, lapas vai zīmējuma ietilpības ierobežojumu. Samaziniet rindu vai kolonnu skaitu.',
