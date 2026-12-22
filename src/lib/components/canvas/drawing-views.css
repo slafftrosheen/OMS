@@ -1,0 +1,34 @@
+.drawing-workspace .drawing-view-tools,
+.drawing-views form,
+.drawing-view-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.drawing-view-tools { flex-wrap: wrap; }
+.drawing-views .drawing-view-tools { padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.drawing-views form { margin: 8px 0; }
+.drawing-views form input { flex: 1; min-width: 0; }
+.drawing-view-row { padding-block: 3px; border-bottom: 1px solid var(--border); }
+.drawing-views .drawing-view-go {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  padding: 6px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.drawing-view-go span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drawing-view-go small { color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+.drawing-views .drawing-view-go:hover,
+.drawing-views .drawing-view-go[aria-current] { background: color-mix(in srgb, var(--brand) 13%, transparent); }
+.drawing-views .drawing-view-go[aria-current] { box-shadow: inset 2px 0 var(--brand); }
+.drawing-views .drawing-view-go:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }

@@ -6,6 +6,8 @@ import {drawingPageBounds,fitDrawingPage} from './drawing-pages';
 import {drawingRepeatPreview} from './DrawingRepeatOverlay';
 import {useDrawingText} from './drawing-copy';
 import {useCadText} from './cad-copy';
+import {TRANSFORM_ANCHORS,type TransformAnchor} from './drawing-transform';
+import {useTransformText} from './transform-copy';
 import {useRepeatText} from './repeat-copy';
 import {drawingDuplicateOffsetFromDisplay,drawingDuplicateOffsetToDisplay,MAX_DRAWING_DUPLICATE_OFFSET,readDrawingDuplicateOffset,writeDrawingDuplicateOffset} from './drawing-duplicate';
 import {canWriteCadSnapSettings} from './cad-snap-settings';
@@ -30,6 +32,8 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
   };
   const initial=preferences.get(editor)??{rows:2,columns:2,gapX:24,gapY:24,fit:false,margin:defaultMargin};
   const [fit,setFit]=useState(initial.fit);
+  const transformText=useTransformText();
+  const [anchor,setAnchor]=useState<'original'|TransformAnchor>('original');
   const hasSheet=useValue('repeat drawing page',()=>!!drawingPageBounds(editor),[editor]);
   const section=useRef<HTMLDetailsElement>(null),layoutInput=useRef<HTMLSelectElement>(null),errorId=useId();
   const [values,setValues]=useState(()=>({rows:String(initial.rows),columns:String(initial.columns),
@@ -67,7 +71,7 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
   const staggerPercent = number(percent);
   const pattern = stagger === 'none' ? { stagger } : { stagger, staggerPercent };
   const manual:RepeatGridOptions={...pattern,rows,columns,gapX,gapY,spacing,directionX,directionY};
-  const options:RepeatOptions=fit?{...pattern,mode:'sheet',margin,gapX,gapY,directionX,directionY}:manual;
+  const options:RepeatOptions=fit?{...pattern,mode:'sheet',anchor,margin,gapX,gapY,directionX,directionY}:manual;
   const effectiveSpacing=fit?'gap':spacing;
   const key=JSON.stringify(options),stale=!!review&&(review.key!==key||review.plan.revision!==revision);
   const preview=active&&sectionOpen&&showOverlay&&!disabled&&!stale?review?.plan:undefined;
@@ -104,14 +108,23 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
       if(result.ok===true)setReview({plan:result.value,key});else setMessage(errorText(result.error));
     }}>
       <fieldset className="drawing-style-fields" disabled={disabled} aria-describedby={!valid?errorId:undefined}>
-        <label><span>{t('mode')}</span><select ref={layoutInput} aria-label={t('mode')} value={fit?'sheet':'manual'} onChange={event=>{
+        <label><span>{t('mode')}</span><select data-testid="drawing-repeat-mode" ref={layoutInput} aria-label={t('mode')} value={fit?'sheet':'manual'} onChange={event=>{
           setFit(event.target.value==='sheet');setReview(undefined);setMessage('');
         }}>
           <option value="manual">{t('manual')}</option><option value="sheet">{t('sheet')}</option>
         </select></label>
-        {fit ? <label><span>{t('margin')} ({unit})</span>
-          <input type="number" min={0} step="any" required value={values.margin} onChange={event=>update('margin',event.target.value)}/>
-        </label> : <>
+        {fit ? <>
+          <label><span>{t('anchor')}</span>
+            <select data-testid="drawing-repeat-sheet-anchor" value={anchor}
+              onChange={event=>{setAnchor(event.target.value as typeof anchor);setMessage('');}}>
+              <option value="original">{t('keepOriginal')}</option>
+              {TRANSFORM_ANCHORS.map(id=><option key={id} value={id}>{transformText(id)}</option>)}
+            </select>
+          </label>
+          <label><span>{t('margin')} ({unit})</span>
+            <input data-testid="drawing-repeat-margin" type="number" min={0} step="any" required value={values.margin} onChange={event=>update('margin',event.target.value)}/>
+          </label>
+        </> : <>
           {(['rows','columns'] as const).map(field=><label key={field}><span>{label(field)}</span>
             <input type="number" min={1} max={MAX_REPEAT_AXIS} step={1} required value={values[field]}
               onChange={event=>update(field,event.target.value)}/>
@@ -138,9 +151,9 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
         <label><span>{t('vertical')}</span><select aria-label={t('vertical')} value={directionY} onChange={event=>setDirectionY(Number(event.target.value) as 1|-1)}>
           <option value={1}>{t('down')}</option><option value={-1}>{t('up')}</option>
         </select></label>
-        <button type="submit" disabled={!valid||(fit&&!hasSheet)}>{t('preview')}</button>
+        <button data-testid="drawing-repeat-preview" type="submit" disabled={!valid||(fit&&!hasSheet)}>{t('preview')}</button>
       </fieldset>
-      <p className="drawing-help">{t(fit?'sheetHelp':spacing==='gap'?'gapHelp':'offsetHelp')}</p>
+      <p className="drawing-help">{t(fit?(anchor==='original'?'sheetHelp':'anchorHelp'):spacing==='gap'?'gapHelp':'offsetHelp')}</p>
       {fit&&!hasSheet&&<div className="drawing-repeat-setup">
         <p className="drawing-help">{t('sheetNeedsPage')}</p>
         {onSetup&&<button type="button" onClick={onSetup}>{label('pageSetup')}</button>}
@@ -153,6 +166,9 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
         {review.plan.sheet&&<>
           <dt>{t('sheetSize')}</dt><dd>{distance(review.plan.sheet.bounds.w)} × {distance(review.plan.sheet.bounds.h)} {unit}</dd>
           <dt>{t('layout')}</dt><dd>{review.plan.rows} × {review.plan.columns}</dd>
+          {review.plan.sheet.move&&<>
+            <dt>{t('sourceMove')}</dt><dd data-testid="drawing-repeat-source-move">X {distance(review.plan.sheet.move.x)} · Y ↑ {distance(-review.plan.sheet.move.y)} {unit}</dd>
+          </>}
         </>}
         <dt>{t('generated')}</dt><dd>{review.plan.generated}</dd>
         <dt>{t('extent')}</dt><dd>{distance(review.plan.bounds.w+Math.max(...review.plan.offsets.map(p=>Math.abs(p.x))))} × {distance(review.plan.bounds.h+Math.max(...review.plan.offsets.map(p=>Math.abs(p.y))))} {unit}</dd>
@@ -168,11 +184,11 @@ export function RepeatGrid({selected,disabled,settings,focusRequest=0,expanded=f
           if(!fitDrawingPage(editor))setMessage(label('changedFailed'));
         }}>{label('pageFit')}</button>}
       </div>
-      <button type="button" disabled={disabled||stale} onClick={()=>{
+      <button type="button" data-testid="drawing-repeat-apply" disabled={disabled||stale} onClick={()=>{
         const result=applyRepeatGrid(editor,review.plan);
         setMessage(result.ok===true?`${label('copiesCreated')}: ${result.value}`:errorText(result.error));
         setReview(undefined);if(result.ok)editor.focus();
-      }}>{t('apply')}</button>
+      }}>{t(review.plan.sheet?.move?'applyAnchored':'apply')}</button>
     </div>}
     {message&&<p className="drawing-help" role="status">{message}</p>}
     <DuplicateOffsetControls settings={settings}/>

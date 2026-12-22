@@ -451,6 +451,111 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(async () => artwork(page)).toEqual(before);
   });
 
+  test(`${mode} saves a detail with the page and travels both ways through zoom history`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    await page.keyboard.press('Control+F2');
+    const panel = page.getByTestId('drawing-views-panel');
+    const zoom = page.locator('.drawing-zoom select');
+    await expect(panel).toBeVisible();
+    await zoom.selectOption('0.1');
+    await panel.getByTestId('drawing-view-name').fill('Return to detail');
+    await panel.getByTestId('drawing-view-save').click();
+    await expect(panel.getByTestId('drawing-view-row')).toContainText('Return to detail');
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    await zoom.selectOption('0.25');
+    await zoom.selectOption('view:0');
+    await expect(zoom).toHaveValue('0.1');
+    await zoom.selectOption('previous');
+    await expect(zoom).toHaveValue('0.25');
+    await zoom.selectOption('next');
+    await expect(zoom).toHaveValue('0.1');
+    await page.getByRole('button', { name: 'Toggle read only', exact: true }).click();
+    await expect(panel.getByTestId('drawing-view-save')).toHaveCount(0);
+    await zoom.selectOption('0.5');
+    await panel.getByRole('button', { name: 'Return to detail', exact: true }).click();
+    await expect(zoom).toHaveValue('0.1');
+  });
+
+  test(`${mode} spaces selected nodes between two fixed endpoints in Shape mode`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    const contours = async () => (await artwork(page)).find((s: any) => s.id === 'shape:corel-a').props.contours;
+    const hole = (await contours())[1];
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-property-node-arrange').click();
+    const selection = page.getByTestId('node-arrange-selection');
+    await selection.selectOption([]);
+    await selection.selectOption(['0:0', '0:1', '0:2']);
+    await page.getByTestId('node-arrange-action').selectOption('spaceLine');
+    await page.getByTestId('node-arrange-preview').click();
+    await expect(page.getByTestId('node-arrange-line')).toBeVisible();
+    expect(await artwork(page)).toEqual(before);
+    await page.getByTestId('node-arrange-apply').click();
+    await expect.poll(async () => (await contours())[0].nodes[1]).toMatchObject({ x: 80, y: 50 });
+    expect((await contours())[1]).toEqual(hole);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} fits three clockwise copies to an arc through the Effects menu`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await scene(page);
+    await page.locator('[data-drawing-menu="effects"] > summary').click();
+    await page.locator('[data-drawing-menu="effects"] [data-command="radial"]').click();
+    const panel = page.locator('[data-testid="drawing-radial"]:visible');
+    await panel.getByTestId('drawing-radial-action').selectOption('copy');
+    await panel.getByTestId('drawing-radial-center').selectOption('origin');
+    await panel.getByTestId('drawing-radial-copies').fill('3');
+    await panel.getByTestId('drawing-radial-spacing').selectOption('sweep');
+    await panel.getByTestId('drawing-radial-sweep').fill('-120');
+    await expect(panel.getByTestId('drawing-radial-step-value')).toHaveText('-40°');
+    await expect(panel.getByTestId('drawing-radial-last-angle')).toHaveText('-120°');
+    await panel.getByTestId('drawing-radial-preview').click();
+    await panel.getByTestId('drawing-radial-apply').click();
+    const copies = async () => (await scene(page)).shapes.filter((shape: any) =>
+      !before.shapes.some((original: any) => original.id === shape.id));
+    await expect.poll(async () => (await copies()).length).toBe(3);
+    const angles = (await copies()).map((s: any) => Math.round(s.rotation * 180 / Math.PI) % 360);
+    expect(angles.sort((a: number, b: number) => a - b)).toEqual([40, 80, 120]);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(copies).toHaveLength(0);
+  });
+
+  test(`${mode} centres a repeat on a sheet and undoes the original move with the copies`, async ({ page }) => {
+    await load(page, mode);
+    await page.locator('[data-drawing-menu="tools"] > summary').click();
+    await page.locator('[data-drawing-menu="tools"]').getByRole('button', { name: 'Page setup', exact: true }).click();
+    const setup = page.getByTestId('drawing-page-setup');
+    await setup.getByLabel('Page width (mm)', { exact: true }).fill('127');
+    await setup.getByLabel('Page height (mm)', { exact: true }).fill('101.6');
+    await setup.getByRole('button', { name: 'Apply page setup', exact: true }).click();
+    await expect.poll(async () => (await scene(page)).page.meta.omsPageSize).toEqual({ widthMm: 127, heightMm: 101.6 });
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    const count = (await scene(page)).shapes.length;
+    await page.locator('[data-drawing-menu="effects"] > summary').click();
+    await page.locator('[data-drawing-menu="effects"] [data-command="repeat"]').click();
+    const panel = page.locator('[data-testid="drawing-repeat"]:visible');
+    await panel.getByTestId('drawing-repeat-mode').selectOption('sheet');
+    await expect(panel.getByTestId('drawing-repeat-sheet-anchor')).toHaveValue('original');
+    await panel.getByTestId('drawing-repeat-sheet-anchor').selectOption('center');
+    await panel.getByTestId('drawing-repeat-margin').fill('10');
+    await panel.getByTestId('drawing-repeat-preview').click();
+    await expect(panel.getByTestId('drawing-repeat-source-move')).toBeVisible();
+    expect(await artwork(page)).toEqual(before);
+    await panel.getByTestId('drawing-repeat-apply').click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(count + 3);
+    const original = (await artwork(page)).find((s: any) => s.id === 'shape:corel-a');
+    expect(original.x).toBeGreaterThan(0);
+    expect(original.y).toBeGreaterThan(0);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+    expect((await scene(page)).shapes).toHaveLength(count);
+  });
+
   test(`${mode} inserts a measured node on the closing edge and returns to F10`, async ({ page }) => {
     await load(page, mode);
     await pick(page, 'shape:corel-a');

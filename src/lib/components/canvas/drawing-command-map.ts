@@ -11,7 +11,7 @@
 export const drawingMenuIds = ['file', 'edit', 'view', 'layout', 'object', 'effects', 'bitmaps', 'text', 'tools', 'window', 'help'] as const;
 export type DrawingMenuId = typeof drawingMenuIds[number];
 
-export const drawingDockers = ['properties', 'objects', 'text', 'arrange', 'measure', 'guides', 'snap', 'pen', 'cad', 'clipart'] as const;
+export const drawingDockers = ['properties', 'objects', 'text', 'arrange', 'measure', 'guides', 'snap', 'views', 'pen', 'cad', 'clipart'] as const;
 export type DrawingDocker = typeof drawingDockers[number];
 
 export const drawingShapingCommands = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary'] as const;
@@ -72,7 +72,10 @@ export const drawingCommands = {
   fit: { icon: 'fit', keys: 'F4', readOnly: true, testId: 'drawing-action-fit' },
   'fit-selection': { icon: 'fit-selection', keys: 'Shift+F2', readOnly: true, testId: 'drawing-action-fit-selection' },
   fitArtwork: { icon: 'fit', readOnly: true },
-  previousView: { icon: 'zoom', readOnly: true },
+  previousView: { icon: 'view-back', readOnly: true },
+  nextView: { icon: 'view-next', readOnly: true },
+  fitPageWidth: { icon: 'fit-width', readOnly: true },
+  fitPageHeight: { icon: 'fit-height', readOnly: true },
   fitPage: { icon: 'fit-page', keys: 'Shift+F4', readOnly: true },
   'zoom-reset': { icon: 'zoom-reset', keys: 'Shift+0', native: true, readOnly: true, testId: 'drawing-action-zoom-reset' },
   fullscreen: { icon: 'fullscreen', keys: 'F9', check: true, readOnly: true },
@@ -174,6 +177,7 @@ export const drawingCommands = {
   'dock-measure': { icon: 'measure', check: true, readOnly: true },
   'dock-guides': { icon: 'guides', check: true, readOnly: true },
   'dock-snap': { icon: 'snap', check: true, readOnly: true },
+  'dock-views': { icon: 'views', keys: 'Ctrl+F2', check: true, readOnly: true },
   'dock-pen': { icon: 'pen', check: true, readOnly: true },
   'dock-cad': { icon: 'cad', check: true, readOnly: true },
   'dock-clipart': { icon: 'clipart', check: true, readOnly: true },
@@ -192,7 +196,7 @@ export type DrawingMenuEntry = DrawingCommandId | '-' | { sub: DrawingSubmenuId;
 export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly DrawingMenuEntry[] }> = [
   { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'exportCdr', 'publishPdf', 'printSeparations', '-', 'files', 'preflight'] },
   { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectText', 'selectBitmaps', 'selectGroups', 'selectNodes', '-', 'selectNext', 'selectPrevious', '-', 'selectOpenCurves', 'selectClosedCurves', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
-  { id: 'view', items: ['wireframe', '-', { sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
+  { id: 'view', items: ['wireframe', '-', { sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', 'nextView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'fitPageWidth', 'fitPageHeight', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
   { id: 'layout', items: ['pageSetup', 'document', { sub: 'pages', items: ['insertPageBefore', 'insertPageAfter', 'renamePage', '-', 'movePageEarlier', 'movePageLater', '-', 'previousPage', 'nextPage'] }, '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
   { id: 'object', items: [
     'group', 'ungroup', 'combine', 'breakApart', 'lock', 'productionLayers', '-',
@@ -214,7 +218,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
     'togglePick', 'pageSetup', 'preflight', 'nest', '-', { embed: 'toolDirectory' },
   ] },
   { id: 'window', items: [
-    { sub: 'dockers', items: ['dock-properties', 'dock-objects', 'dock-text', 'dock-arrange', 'dock-measure', 'dock-guides', 'dock-snap', 'dock-pen', 'dock-cad', 'dock-clipart'] },
+    { sub: 'dockers', items: ['dock-properties', 'dock-objects', 'dock-text', 'dock-arrange', 'dock-measure', 'dock-guides', 'dock-snap', 'dock-views', 'dock-pen', 'dock-cad', 'dock-clipart'] },
     'closeDocker', '-', 'rulers', 'fullscreen',
   ] },
   { id: 'help', items: ['quickAccess', 'shortcuts'] },

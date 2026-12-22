@@ -105,6 +105,11 @@ describe('OMS Draw command map', () => {
     assert.equal(key('F11'), 'gradientFill');
     assert.equal(key('F12', { shiftKey: true }), 'outlineColor');
     assert.equal(key('F2'), 'zoomArea');
+    assert.equal(key('F2', { ctrlKey: true }), 'dock-views');
+    for (const id of ['nextView', 'fitPageWidth', 'fitPageHeight'] as const) {
+      assert.equal(drawingCommands[id].readOnly, true);
+      assert.deepEqual(drawingCommandPath(id), ['view', 'zoomViews']);
+    }
     assert.equal(key('F2', { shiftKey: true }), 'fit-selection');
     assert.equal(key('y', { altKey: true }), 'snapGrid');
     assert.equal(key('z', { altKey: true }), 'snapObjects');

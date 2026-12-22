@@ -1,3 +1,5 @@
+import { hasCanvasDraft } from './canvas-document';
+import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
 import { atom, type Editor, type TLCameraOptions, type TLPageId } from '@tldraw/tldraw';
 
 // CAD imports are in drawing units and can span several hundred metres.
@@ -13,21 +15,68 @@ export function fitDrawingSelection(editor: Editor): boolean {
   return true;
 }
 
-type DrawingView = { page: TLPageId; x: number; y: number; zoom: number };
+export type DrawingCameraPose = { x: number; y: number; zoom: number };
+type DrawingView = DrawingCameraPose & { page: TLPageId };
+
+function cameraAvailable(editor: Editor) {
+  return !editor.getCameraOptions().isLocked && !editor.getInstanceState().followingUserId;
+}
+
+export function canMoveDrawingView(editor: Editor) {
+  return cameraAvailable(editor) && !editor.inputs.isPointing && !editor.inputs.isDragging && !editor.inputs.isPinching &&
+    !editor.getEditingShapeId() && !hasCanvasDraft(editor) && !isDrawingPointerGestureActive(editor);
+}
+
+function poseForCamera(editor: Editor, camera: { x: number; y: number; z: number }): DrawingCameraPose {
+  const { w, h } = editor.getViewportScreenBounds();
+  return { x: w / (2 * camera.z) - camera.x, y: h / (2 * camera.z) - camera.y, zoom: camera.z };
+}
+
+export function currentDrawingPose(editor: Editor) {
+  return poseForCamera(editor, editor.getCamera());
+}
+
+export function showDrawingPose(editor: Editor, pose: DrawingCameraPose): boolean {
+  if (!canMoveDrawingView(editor)) return false;
+  const { w, h } = editor.getViewportScreenBounds();
+  const base = editor.getBaseZoom(), { zoomSteps } = editor.getCameraOptions();
+  if (![w, h, base, pose.zoom].every(n => Number.isFinite(n) && n > 0) ||
+      !Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !zoomSteps.length) return false;
+  const z = Math.max(zoomSteps[0] * base, Math.min(zoomSteps.at(-1)! * base, pose.zoom));
+  editor.setCamera({ x: w / (2 * z) - pose.x, y: h / (2 * z) - pose.y, z });
+  return true;
+}
+
 const MAX_DRAWING_VIEWS = 24;
 
 /** Camera-only session history. Save the page-space centre so opening a docker
  * or resizing the window before returning still centres the same detail. */
 export function createDrawingViewHistory(editor: Editor) {
   const views = atom<DrawingView[]>('previous drawing views', []);
+  const forward = atom<DrawingView[]>('next drawing views', []);
   let restoring = false;
-  const lastIndex = () => {
+  const lastIndex = (stack: typeof views) => {
     const page = editor.getCurrentPageId();
-    return views.get().findLastIndex(view => view.page === page);
+    return stack.get().findLastIndex(view => view.page === page);
   };
-  const canMove = () => !editor.getCameraOptions().isLocked && !editor.getInstanceState().followingUserId;
+  const travel = (from: typeof views, to: typeof views) => {
+    const index = lastIndex(from);
+    if (index < 0 || !canMoveDrawingView(editor)) return false;
+    const target = from.get()[index], current = currentDrawingPose(editor);
+    restoring = true;
+    try {
+      if (!showDrawingPose(editor, target)) return false;
+      from.set(from.get().filter((_, i) => i !== index));
+      to.set([...to.get(), { page: target.page, ...current }].slice(-MAX_DRAWING_VIEWS));
+      return true;
+    } finally { restoring = false; }
+  };
   return {
-    available: () => canMove() && lastIndex() >= 0,
+    // Pointer flags are transient and non-reactive. Recheck them at invocation.
+    available: () => cameraAvailable(editor) && lastIndex(views) >= 0,
+    hasNext: () => cameraAvailable(editor) && lastIndex(forward) >= 0,
+    restore: () => travel(views, forward),
+    next: () => travel(forward, views),
     listen(root: HTMLElement) {
       let lastMove = -Infinity, lastWheel = -Infinity, lastPage: TLPageId | undefined;
       const gap = 250;
@@ -49,9 +98,8 @@ export function createDrawingViewHistory(editor: Editor) {
         if (restoring) { begin(); return; }
         const page = editor.getCurrentPageId(), now = performance.now();
         if (page !== lastPage || lastMove === -Infinity || (!editor.inputs.isPointing && now - lastMove > gap)) {
-          const { w, h } = editor.getViewportScreenBounds();
-          const view = { page, x: w / (2 * before.z) - before.x, y: h / (2 * before.z) - before.y, zoom: before.z };
-          views.set([...views.get(), view].slice(-MAX_DRAWING_VIEWS));
+          views.set([...views.get(), { page, ...poseForCamera(editor, before) }].slice(-MAX_DRAWING_VIEWS));
+          if (forward.get().length) forward.set(forward.get().filter(view => view.page !== page));
         }
         lastPage = page;
         lastMove = now;
@@ -63,17 +111,6 @@ export function createDrawingViewHistory(editor: Editor) {
         root.removeEventListener('change', begin, true);
         root.removeEventListener('wheel', wheel, true);
       };
-    },
-    restore() {
-      const index = lastIndex();
-      if (index < 0 || !canMove()) return false;
-      const previous = views.get()[index], { w, h } = editor.getViewportScreenBounds();
-      restoring = true;
-      try {
-        editor.setCamera({ x: w / (2 * previous.zoom) - previous.x, y: h / (2 * previous.zoom) - previous.y, z: previous.zoom });
-        views.set(views.get().filter((_, i) => i !== index));
-      } finally { restoring = false; }
-      return true;
     }
   };
 }

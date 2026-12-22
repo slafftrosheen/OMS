@@ -1,6 +1,6 @@
 import React, {useEffect,useId,useRef,useState} from 'react';
 import {atom,useEditor,useValue,type Editor} from '@tldraw/tldraw';
-import {applyRadialPlan,prepareRadialPlan,type RadialPlan} from './drawing-radial';
+import {applyRadialPlan,prepareRadialPlan,radialCopyAngles,validRadialStep,type RadialPlan,type RadialSpacing} from './drawing-radial';
 import {cadRevision,CadOperationError} from './cad-plans';
 import {getCadSelectionPageBounds} from './cad-bounds';
 import {cadPointToCanvas,canvasPointToCad,validCadPoint,type CadPoint,type CadSettings} from './cad-settings';
@@ -15,13 +15,13 @@ const numeric=(s:string)=>s.trim()?Number(s):NaN;
 const toPage=(point:CadPoint,settings:CadSettings|null)=>settings?cadPointToCanvas(point,settings):{x:point.x,y:-point.y};
 const fromPage=(point:CadPoint,settings:CadSettings|null)=>settings?canvasPointToCad(point,settings):{x:point.x,y:-point.y};
 
-type RadialDraft={action:'rotate'|'copy';centerMode:'pick'|'selection'|'origin'|'custom';anchor:TransformAnchor;x:string;y:string;angle:string;copies:string;spacing:'full'|'step';rotateCopies:boolean};
+type RadialDraft={action:'rotate'|'copy';centerMode:'pick'|'selection'|'origin'|'custom';anchor:TransformAnchor;x:string;y:string;angle:string;copies:string;spacing:RadialSpacing;sweep:string;clockwise:boolean;rotateCopies:boolean};
 type RadialSession={draft:RadialDraft;settings:CadSettings|null};
 const preferences=new WeakMap<Editor,ReturnType<typeof atom<RadialSession>>>();
 function session(editor:Editor,settings:CadSettings|null){
   let value=preferences.get(editor);
   if(!value){
-    value=atom<RadialSession>('rotation and circular copy options',{settings,draft:{action:'rotate',centerMode:'pick',anchor:'center',x:'0',y:'0',angle:'30',copies:'5',spacing:'full',rotateCopies:true}});
+    value=atom<RadialSession>('rotation and circular copy options',{settings,draft:{action:'rotate',centerMode:'pick',anchor:'center',x:'0',y:'0',angle:'30',copies:'5',spacing:'full',sweep:'180',clockwise:false,rotateCopies:true}});
     preferences.set(editor,value);
   }
   return value;
@@ -57,19 +57,22 @@ export function RadialArrange({settings,expanded=false,embedded=false,focusReque
     return ()=>{mounted=false;editor.off('event',changed);events.forEach(event=>win?.removeEventListener(event,changed,true));};
   },[editor]);
   const saved=useValue('shared radial options',()=>session(editor,settings).get(),[editor]);
-  const draft=displayDraft(saved,settings),{action,centerMode,anchor,x,y,angle,copies,spacing,rotateCopies}=draft;
+  const draft=displayDraft(saved,settings),{action,centerMode,anchor,x,y,angle,copies,spacing,sweep,clockwise,rotateCopies}=draft;
   const state=useValue('radial arrangement',()=>({revision:cadRevision(editor),bounds:getCadSelectionPageBounds(editor),pivot:readDrawingRotationPivot(editor),selected:[...editor.getSelectedShapeIds()],
     readonly:editor.getInstanceState().isReadonly,available:canWriteCadSnapSettings(editor),locked:[...editor.getShapeAndDescendantIds(editor.getSelectedShapeIds())].some(shapeId=>editor.isShapeOrAncestorLocked(shapeId))}),[editor,activity]);
   const [review,setReview]=useState<{plan:RadialPlan;key:string}>(),[message,setMessage]=useState<keyof typeof enRadial>();
   useEffect(()=>{if(focusRequest)first.current?.focus();},[focusRequest]);
   const update=(patch:Partial<RadialDraft>)=>{session(editor,settings).set({draft:{...displayDraft(session(editor,settings).get(),settings),...patch},settings});setMessage(undefined);};
   const center=centerFor(draft,settings,state.bounds,state.pivot);
-  const count=action==='copy'?numeric(copies):0,step=action==='copy'&&spacing==='full'?360/(count+1):numeric(angle);
+  const count=action==='copy'?numeric(copies):0;
+  const angles=action==='copy'?radialCopyAngles(count,spacing,numeric(spacing==='sweep'?sweep:angle),clockwise):null;
+  const step=action==='copy'?(angles?.step??NaN):numeric(angle);
+  const degrees=(value:number)=>Number(value.toPrecision(12))+'°';
   const key=reviewKey(draft,settings,center);
   const stale=!!review&&(review.key!==key||review.plan.revision!==state.revision);
   const disabled=!state.available||state.locked||!state.selected.length;
   const validCenter=!!center&&validCadPoint(center),validCount=Number.isInteger(count)&&count>=0&&count<=200&&(action!=='copy'||count>=1);
-  const validAngle=Number.isFinite(step)&&Math.abs(step)>=1e-8&&Math.abs(step)<360&&(!count||Math.abs(step)*count<360-1e-8);
+  const validAngle=action==='copy'?!!angles:validRadialStep(step,0);
   const valid=validCenter&&validCount&&validAngle,errorId=!valid&&!disabled?id+'-invalid':undefined;
   const centerDisplay=center?fromPage(center,settings):undefined,unit=settings?.unit??'px';
   const fmt=(n:number)=>n.toFixed(settings?.precision??2);
@@ -100,17 +103,27 @@ export function RadialArrange({settings,expanded=false,embedded=false,focusReque
         <p className="drawing-help">{t('radialReferenceHelp')}</p>
         {action==='copy'&&<>
           <label><span>{t('radialCopies')}</span><input type="number" min={1} max={200} step={1} required value={copies} aria-invalid={!validCount||undefined} aria-describedby={errorId} onChange={e=>update({copies:e.target.value})} data-testid="drawing-radial-copies"/></label>
-          <label><span>{t('radialSpacing')}</span><select value={spacing} onChange={e=>update({spacing:e.target.value as typeof spacing})} data-testid="drawing-radial-spacing"><option value="full">{t('radialFull')}</option><option value="step">{t('radialStep')}</option></select></label>
+          <label><span>{t('radialSpacing')}</span><select value={spacing} onChange={e=>update({spacing:e.target.value as typeof spacing})} data-testid="drawing-radial-spacing"><option value="full">{t('radialFull')}</option><option value="step">{t('radialStep')}</option><option value="sweep">{t('radialSweep')}</option></select></label>
+          {spacing==='sweep'&&<label><span>{t('radialSweepAngle')}</span>
+            <input type="number" step="any" required value={sweep} aria-invalid={!validAngle||undefined} aria-describedby={errorId}
+              onChange={e=>update({sweep:e.target.value})} data-testid="drawing-radial-sweep"/></label>}
+          {spacing==='full'&&<label className="drawing-cad-check">
+            <input type="checkbox" checked={clockwise} data-testid="drawing-radial-clockwise"
+              onChange={e=>update({clockwise:e.target.checked})}/><span>{t('radialClockwise')}</span></label>}
           <label className="drawing-cad-check"><input type="checkbox" checked={rotateCopies} onChange={e=>update({rotateCopies:e.target.checked})}/><span>{t('radialOrientation')}</span></label>
         </>}
         {(action==='rotate'||spacing==='step')&&<label><span>{t('radialAngle')}</span><input type="number" min={-359.999999} max={359.999999} step="any" required value={angle} aria-invalid={!validAngle||undefined} aria-describedby={errorId} onChange={e=>update({angle:e.target.value})} data-testid="drawing-radial-angle"/></label>}
+        {angles&&<p className="drawing-help" aria-live="polite">
+          {t('radialStepValue')} <strong data-testid="drawing-radial-step-value">{degrees(angles.step)}</strong>
+          {' · '}{t('radialLastAngle')} <strong data-testid="drawing-radial-last-angle">{degrees(angles.last)}</strong>
+        </p>}
         {errorId&&<p id={errorId} className="drawing-help" role="alert">{t('radialInvalid')}</p>}
         <button type="submit" disabled={!valid} aria-describedby={errorId} data-testid="drawing-radial-preview">{t('radialPreview')}</button>
       </fieldset>
     </form>
     {review&&<div className="drawing-cad-report">
       <PlacementPreview plan={review.plan}/>
-      <dl className="drawing-cad-values"><dt>{t('radialStepValue')}</dt><dd>{review.plan.options.angle.toFixed(4)}°</dd><dt>{t('radialGenerated')}</dt><dd>{review.plan.generated}</dd></dl>
+      <dl className="drawing-cad-values"><dt>{t('radialStepValue')}</dt><dd>{degrees(review.plan.options.angle)}</dd><dt>{t('radialGenerated')}</dt><dd>{review.plan.generated}</dd></dl>
       <p className="drawing-help">{t('radialPreviewHelp')}</p>
       {stale&&<p className="drawing-help" role="status">{t('radialStale')}</p>}
       <button type="button" disabled={disabled||stale} data-testid="drawing-radial-apply" onClick={()=>{

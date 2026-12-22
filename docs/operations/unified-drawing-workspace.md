@@ -12,7 +12,7 @@ On the vertical colour palette, left-click applies a fill and right-click applie
 
 Rectangle, Ellipse/circles and polygon shapes have separate toolbox positions. The small arrow opens the alternatives for a tool group. **F12** opens **Outline Pen**. The paint button opens fill controls, including gradient and material sections; **Ctrl/⌘+Shift+Q** opens **Convert outline to object**. The toolbox scrolls on short screens; flyouts are positioned outside that scrolling area.
 
-The rail beside the colour palette groups ten dockers by object editing, precision and production. Click a tab or use the named selector at the top to switch panels. Collapse the panel from its title and click a tab to reopen it. **Properties** follows the selected object or drawing tool. On a narrow screen the docker overlays the drawing. On the left, holding a grouped toolbox icon opens its flyout. Slide onto a tool and release to select it.
+The rail beside the colour palette groups eleven dockers by object editing, precision and production. **View Manager** (Ctrl+F2) saves named views per page. The zoom list also provides direct access to those views, previous and next views, and fitting by sheet width or height. Click a tab or use the named selector at the top to switch panels. Collapse the panel from its title and click a tab to reopen it. **Properties** follows the selected object or drawing tool. On a narrow screen the docker overlays the drawing. On the left, holding a grouped toolbox icon opens its flyout. Slide onto a tool and release to select it.
 
 ### Drawing and repairing a sign outline
 

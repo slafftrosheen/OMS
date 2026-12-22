@@ -145,6 +145,105 @@ describe('Fit to production sheet', () => {
     assert.equal(f.shapes.has(f.a.id), true);
   });
 
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
+  function looseArtwork() {
+    const f = sheetFixture();
+    f.sheet.widthMm = 440; f.sheet.heightMm = 210;
+    Object.assign(f.a, { x: 450, y: -80 });
+    Object.assign(f.b, { x: 550, y: -80 });
+    f.editor.getBindingsInvolvingShape = () => [];
+    const duplicate = f.editor.duplicateShapes;
+    f.editor.duplicateShapes = (ids: string[], offset: { x: number; y: number }) => {
+      duplicate(ids, offset);
+      for (const id of f.selected()) {
+        if (ids.includes(id)) continue;
+        const copy = f.shapes.get(id);
+        copy.x += offset.x;
+        copy.y += offset.y;
+      }
+    };
+    f.editor.getShapePageTransform = (value: any) => {
+      const shape = typeof value === 'string' ? f.shapes.get(value) : value;
+      return { point: () => ({ x: shape.x, y: shape.y }) };
+    };
+    f.editor.getShapePageBounds = (shape: any) => new Box(shape.x, shape.y, shape.id === f.a.id ? 100 : 20, 50);
+    return f;
+  }
+
+  it('fits from outside the sheet and aligns the actual grid to each of nine margin anchors', () => {
+    const f = looseArtwork();
+    const anchors = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'] as const;
+    for (const [i, anchor] of anchors.entries()) {
+      const result = prepareRepeatGrid(f.editor, { ...options, anchor }, f.selected());
+      assert.ok(result.ok);
+      const { bounds, sheet, rows, columns } = result.value;
+      assert.deepEqual([rows, columns], [3, 3]);
+      near(bounds.x, 10 + 20 * (i % 3)); near(bounds.y, 10 + 15 * Math.floor(i / 3));
+      assert.deepEqual(sheet?.move, { x: bounds.x - 450, y: bounds.y + 80 });
+    }
+    assert.deepEqual(prepareRepeatGrid(f.editor, { ...options, anchor: 'original' }, f.selected()),
+      { ok: false, error: 'repeatOutsideSheet' });
+    assert.deepEqual(prepareRepeatGrid(f.editor, { ...options, anchor: 'unknown' } as any, f.selected()),
+      { ok: false, error: 'invalidOptions' });
+    assert.equal(f.calls.length, 0);
+  });
+
+  it('centres staggered lanes running up and left, including the shifted outer column', () => {
+    const f = looseArtwork(); f.sheet.widthMm = 490;
+    const result = prepareRepeatGrid(f.editor, { ...options, anchor: 'center', directionX: -1, directionY: -1, stagger: 'rows' }, f.selected());
+    assert.ok(result.ok);
+    const { bounds, offsets } = result.value;
+    near(bounds.x, 347.5); near(bounds.y, 135);
+    assert.deepEqual(offsets[4], { x: -325, y: -55 });
+    assert.deepEqual(applyRepeatGrid(f.editor, result.value), { ok: true, value: 16 });
+    near(f.shapes.get(f.a.id).x, 347.5);
+    near(f.shapes.get(f.b.id).x, 447.5);
+    near(f.shapes.get(f.b.id).y, 135);
+    near(f.shapes.get(f.a.id + ':5').x, 22.5);
+    near(f.shapes.get(f.a.id + ':5').y, 80);
+    const marks = f.calls.filter(call => call[0] === 'mark').map(([, name]) => name);
+    assert.deepEqual(marks, [marks[0], marks[0] + '-complete']);
+    f.editor.bailToMark(marks[0]);
+    assert.equal(f.shapes.get(f.a.id).x, 450);
+    assert.equal(f.shapes.size, 2);
+  });
+
+  it('anchors only surviving cells after capacity limits and rechecks the reviewed move', () => {
+    const f = looseArtwork();
+    f.editor.options.maxShapesPerPage = 6;
+    const result = prepareRepeatGrid(f.editor, { ...options, anchor: 'bottom-right', stagger: 'rows' }, f.selected());
+    assert.ok(result.ok);
+    const { bounds, sheet } = result.value;
+    assert.equal(sheet?.limit, 'capacity');
+    near(bounds.x, 50); near(bounds.y, 150);
+    sheet!.move!.x++;
+    assert.deepEqual(applyRepeatGrid(f.editor, result.value), { ok: false, error: 'selectionChanged' });
+    assert.equal(f.calls.length, 0);
+  });
+
+  it('rejects bound selections and rolls back a refused move or later copy', () => {
+    const blocked = looseArtwork();
+    blocked.editor.getBindingsInvolvingShape = () => [{}];
+    assert.deepEqual(prepareRepeatGrid(blocked.editor, { ...options, anchor: 'center' }, blocked.selected()),
+      { ok: false, error: 'repeatProtected' });
+    for (const failure of ['move', 'copy', 'displace']) {
+      const f = looseArtwork();
+      const plan = prepareRepeatGrid(f.editor, { ...options, anchor: 'center' }, f.selected());
+      assert.ok(plan.ok);
+      if (failure === 'move') f.editor.updateShapes = () => {};
+      else if (failure === 'copy') f.state.failAt = 2;
+      else {
+        const duplicate = f.editor.duplicateShapes;
+        f.editor.duplicateShapes = (ids: string[], offset: { x: number; y: number }) =>
+          duplicate(ids, { ...offset, x: offset.x + 1 });
+      }
+      assert.deepEqual(applyRepeatGrid(f.editor, plan.value), { ok: false, error: 'changedFailed' });
+      assert.equal(f.shapes.get(f.a.id).x, 450);
+      assert.equal(f.shapes.size, 2);
+      assert.deepEqual(f.selected(), [f.a.id, f.b.id]);
+    }
+  });
+
   it('staggers alternate rows and clips only cells outside the sheet margin', () => {
     const f = sheetFixture(), result = prepareRepeatGrid(f.editor, { ...options, stagger: 'rows' }, f.selected());
     assert.ok(result.ok);
@@ -208,7 +307,8 @@ describe('Fit to production sheet', () => {
   it('checks exact CAD arc extrema against the margin instead of generic selection bounds', () => {
     const f = sheetFixture();
     f.a.type = 'cad-arc'; f.a.props = { radius: 14, startAngle: 0, endAngle: 180 };
-    f.editor.getShapePageTransform = () => ({ point: () => ({ x: 24, y: 20 }), rotation: () => 0 });
+    f.editor.getShapePageTransform = () => ({ point: () => ({ x: 24, y: 20 }), rotation: () => 0,
+      applyToPoint: (p: { x: number; y: number }) => ({ x: 24 + p.x, y: 20 + p.y }) });
     f.editor.setSelectedShapes([f.a.id]);
     assert.deepEqual(prepareRepeatGrid(f.editor, options, f.selected()), { ok: false, error: 'repeatOutsideSheet' });
     assert.equal(f.calls.length, 0);

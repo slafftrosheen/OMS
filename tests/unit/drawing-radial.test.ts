@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Editor,getIndices} from '@tldraw/tldraw';
 import DxfParser from 'dxf-parser';
 import {fixture} from '../helpers/cad-editor';
-import {applyRadialPlan,prepareRadialPlan,type RadialOptions} from '../../src/lib/components/canvas/drawing-radial';
+import {applyRadialPlan,prepareRadialPlan,radialCopyAngles,type RadialOptions} from '../../src/lib/components/canvas/drawing-radial';
 import {buildCadDxf} from '../../src/lib/components/canvas/cad-dxf';
 import {DEFAULT_CAD_SETTINGS,cadPointToCanvas,unitLengthToCanvas} from '../../src/lib/components/canvas/cad-settings';
 const close=(a:number,b:number)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);
@@ -20,6 +20,37 @@ function setup(){
   f.editor.setSelectedShapes(['shape:line']);return f;
 }
 describe('precise rotation and circular copies',()=>{
+  it('includes the signed sweep endpoint and preserves the original through preview, apply and Undo',()=>{
+    for(const degrees of [-132.5, 132.5]){
+      const f=setup(),before=structuredClone(f.only());
+      const angles=radialCopyAngles(3,'sweep',degrees)!;
+      close(angles.last,degrees);close(angles.step,degrees/3);
+      const plan=prepareRadialPlan(f.editor,{...base,copies:3,angle:angles.step});
+      assert.equal(plan.generated,3);assert.deepEqual(f.only(),before);
+      assert.ok(applyRadialPlan(f.editor,plan));
+      const copies=f.editor.getSelectedShapes().filter((s:any)=>s.id!==before.id);
+      assert.equal(copies.length,3);assert.deepEqual(f.editor.getShape(before.id),before);
+      copies.forEach((s:any,i:number)=>{
+        const angle=-(i+1)*degrees/3*Math.PI/180;
+        close(s.x,100*Math.cos(angle));close(s.y,100*Math.sin(angle));
+        close(plan.placements[i][0].x,s.x);close(plan.placements[i][0].y,s.y);
+      });
+      f.editor.bailToMark(f.marks[0].id);assert.deepEqual(f.only(),before);assert.equal(f.shapes.size,1);
+    }
+  });
+  it('reserves the closing interval in either full-circle direction and keeps step and sweep independent',()=>{
+    assert.deepEqual(radialCopyAngles(7,'full',NaN),{step:45,last:315});
+    assert.deepEqual(radialCopyAngles(7,'full',NaN,true),{step:-45,last:-315});
+    assert.deepEqual(radialCopyAngles(3,'step',25,true),{step:25,last:75});
+    assert.deepEqual(radialCopyAngles(3,'sweep',-75),{step:-25,last:-75});
+    assert.deepEqual(radialCopyAngles(1,'sweep',180),{step:180,last:180});
+    assert.ok(radialCopyAngles(200,'full',0));
+  });
+  it('rejects invalid counts, non-finite angles, tiny steps and duplicate endpoints',()=>{
+    for(const count of [NaN,0,-1,1.5,201])assert.equal(radialCopyAngles(count,'full',90),null);
+    for(const degrees of [0,1e-8,NaN,Infinity,-360,360,360.5])assert.equal(radialCopyAngles(3,'sweep',degrees),null);
+    for(const degrees of [-120,120,121])assert.equal(radialCopyAngles(3,'step',degrees),null);
+  });
   it('rotates around a custom physical pivot and independently verifies full-size DXF coordinates',()=>{
     const f=setup(),settings={...DEFAULT_CAD_SETTINGS,scale:10,unit:'in' as const,originX:300,originY:500};
     const origin=cadPointToCanvas({x:2,y:3},settings),pivot=cadPointToCanvas({x:1,y:3},settings);

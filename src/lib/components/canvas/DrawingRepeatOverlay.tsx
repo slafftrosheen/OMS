@@ -29,6 +29,8 @@ export function DrawingRepeatOverlay() {
     {sheet && sheet.margin > 0 && <rect className="drawing-repeat-overlay-margin"
       x={sheet.bounds.x + sheet.margin} y={sheet.bounds.y + sheet.margin}
       width={sheet.bounds.w - 2 * sheet.margin} height={sheet.bounds.h - 2 * sheet.margin} vectorEffect="non-scaling-stroke" />}
+    {sheet?.move && <rect x={x} y={y} width={w} height={h} fill="none" stroke="var(--color-selected, #4169e1)"
+      strokeWidth={2} vectorEffect="non-scaling-stroke" data-testid="drawing-repeat-first-cell"/>}
     {plan.offsets.map((offset, index) => <path key={index} className="drawing-repeat-overlay-copy"
       d={`M ${x + offset.x} ${y + offset.y} h ${w} v ${h} h ${-w} Z`} vectorEffect="non-scaling-stroke" />)}
   </svg>;

@@ -119,6 +119,37 @@ describe('numeric rotation and copies in Transformations', () => {
     await preview(); await click('drawing-radial-discard'); assert.equal(panel().querySelector('.drawing-cad-report'), null);
   }));
 
+  it('shares sweep and direction options, invalidates a changed preview and creates copies on the chosen arc', async () => harness(async h => {
+    const { editor, add, begin, get, panel, select, input, preview, click, points, snapshot, act, tick } = h;
+    const id = add(); editor.select(id); editor.mark('rotation-sweep-start');
+    const before = snapshot(), original = points(id)[0];
+    await begin(true);
+    const field = (name:string) => get('drawing-radial-' + name,panel());
+    await select(field('center'),'origin');
+    await select(field('action'),'copy');
+    await input(field('copies'),'3');
+    await click('drawing-radial-clockwise');
+    assert.equal(field('step-value').textContent,'-90°');
+    assert.equal(field('last-angle').textContent,'-270°');
+    await preview();
+    await select(field('spacing'),'sweep');
+    assert.ok(field('apply').disabled);
+    await input(field('sweep'),'-360');
+    assert.ok(field('preview').disabled);
+    await input(field('sweep'),'-120');
+    assert.equal(field('step-value').textContent,'-40°');
+    assert.equal(field('last-angle').textContent,'-120°');
+    const other = get('drawing-radial',get('circular-docker'));
+    assert.equal(get('drawing-radial-sweep',other).value,'-120');
+    await preview(); assert.deepEqual(snapshot(),before);
+    await click('drawing-radial-apply');
+    const copies = editor.getSelectedShapeIds().filter((shapeId:string) => shapeId !== id);
+    assert.equal(copies.length,3);
+    copies.forEach((shapeId:string,i:number) => nearPoint(points(shapeId)[0],rotated(original,{x:0,y:0},-40*(i+1))));
+    await act(async () => editor.undo()); await tick();
+    assert.deepEqual(snapshot(),before);
+  }));
+
   it('rotates grouped vector copies around a selection reference point without changing originals or style', async () => harness(async h => {
     const { editor, tl, add, begin, get, panel, select, input, preview, click, points, snapshot, getCadSelectionPageBounds, act, tick } = h;
     const group = tl.createShapeId(); editor.createShape({id:group,type:'group',x:200,y:100,rotation:.37});

@@ -2,6 +2,7 @@ import { Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { getCadSelectionPageBounds, getCadShapePageBounds } from './cad-bounds';
 import { curveBounds, mapContours } from './cad-curves';
+import { TRANSFORM_ANCHORS, transformAnchorPoint, type TransformAnchor } from './drawing-transform';
 import { drawingPageBounds } from './drawing-pages';
 import { CAD_APPEARANCE_TYPES, cadAppearanceGeometry, cadPaintHasFill, cadPaintHasStroke, cadShapePaint } from './cad-shape-appearance';
 
@@ -84,6 +85,8 @@ export interface RepeatGridOptions extends RepeatSpacing {
 }
 export interface RepeatSheetOptions extends RepeatSpacing {
   mode: 'sheet';
+  /** Explicit anchors move the original into the first cell on apply. */
+  anchor?: 'original' | TransformAnchor;
   margin: number;
   spacing?: 'gap';
 }
@@ -92,7 +95,7 @@ export type DrawingOperationError = 'selectionRequired' | 'selectionChanged' | '
 export type RepeatError = DrawingOperationError | 'repeatOutsideSheet' | 'repeatNoRoom';
 type Result<T, E = DrawingOperationError> = { ok: true; value: T } | { ok: false; error: E };
 type RepeatBounds = { x: number; y: number; w: number; h: number };
-type RepeatSheet = { bounds: RepeatBounds; margin: number; limit: 'axis' | 'capacity' | null };
+type RepeatSheet = { bounds: RepeatBounds; move?: { x: number; y: number }; margin: number; limit: 'axis' | 'capacity' | null };
 export interface RepeatGridPlan {
   revision: string;
   selected: TLShapeId[];
@@ -164,6 +167,8 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
   const { gapX, gapY, spacing = 'gap', directionX = 1, directionY = 1 } = options;
   const { stagger = 'none', staggerPercent = 50 } = options;
   const fit = options.mode === 'sheet';
+  const anchor = fit && options.anchor !== undefined && options.anchor !== 'original' ? options.anchor : undefined;
+  if (anchor !== undefined && !TRANSFORM_ANCHORS.includes(anchor)) return { ok: false, error: 'invalidOptions' };
   if ((!fit && (!Number.isInteger(options.rows) || !Number.isInteger(options.columns) ||
       options.rows < 1 || options.columns < 1 || options.rows > MAX_REPEAT_AXIS || options.columns > MAX_REPEAT_AXIS ||
       options.rows * options.columns < 2)) ||
@@ -181,10 +186,12 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
   if (editor.getInstanceState().isReadonly || descendants.some(id => {
     const shape = editor.getShape(id);
     if (!shape || (shape.type !== 'group' && !ARTWORK_TYPES.has(shape.type)) || editor.isShapeOrAncestorLocked(shape) || editor.getShapeMask(id)) return true;
+    if (anchor && (editor.getBindingsInvolvingShape(shape.id).length || (shape.meta.omsVectorPaint as any)?.clips?.length ||
+        (shape.type === 'cad-dimension' && (shape.props as any).link))) return true;
     let parent = editor.getShape(shape.parentId as TLShapeId);
     const seen = new Set<string>();
     while (parent && !seen.has(parent.id)) {
-      if (ORDER_FORMS.has(parent.type)) return true;
+      if (ORDER_FORMS.has(parent.type) || (anchor && parent.type !== 'group')) return true;
       seen.add(parent.id); parent = editor.getShape(parent.parentId as TLShapeId);
     }
     return false;
@@ -199,7 +206,18 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
   if (!descendants.length || !bounds || ![bounds.x, bounds.y, bounds.w, bounds.h].every(Number.isFinite) ||
       bounds.w < 0 || bounds.h < 0) return { ok: false, error: 'selectionRequired' };
   let rows: number, columns: number, sheet: RepeatSheet | undefined;
+  const source = bounds;
   if (fit) {
+    if (anchor) {
+      // Start at the leading corner to find all cells the sheet can hold.
+      // Alignment uses the actual survivors after stagger and capacity checks.
+      const page = drawingPageBounds(editor);
+      if (!page) return { ok: false, error: 'pageNeedsSize' };
+      if (bounds.w > page.w - 2 * options.margin + 1e-8 || bounds.h > page.h - 2 * options.margin + 1e-8)
+        return { ok: false, error: 'repeatNoRoom' };
+      bounds = new Box(page.x + (directionX === 1 ? options.margin : page.w - options.margin - bounds.w),
+        page.y + (directionY === 1 ? options.margin : page.h - options.margin - bounds.h), bounds.w, bounds.h);
+    }
     const result = fitSheetRepeat(editor, bounds, options);
     if (result.ok === false) return result;
     ({ rows, columns, sheet } = result.value);
@@ -242,12 +260,26 @@ export function prepareRepeatGrid(editor: Editor, options: RepeatOptions, expect
   if (!offsets.length) return { ok: false, error: sheet?.limit === 'capacity' ? 'repeatLimit' : 'repeatNoRoom' };
   rows = lastRow + 1; columns = lastColumn + 1;
   const generated = offsets.length * descendants.length;
-  if (offsets.some(offset => ![bounds.x + offset.x, bounds.x + bounds.w + offset.x,
-      bounds.y + offset.y, bounds.y + bounds.h + offset.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000)))
+  if (sheet && anchor) {
+    const { bounds: page, margin } = sheet;
+    const dx = [0, ...offsets.map(p => p.x)], dy = [0, ...offsets.map(p => p.y)];
+    const left = Math.min(...dx), top = Math.min(...dy);
+    const slackX = page.w - 2 * margin - bounds.w - (Math.max(...dx) - left);
+    const slackY = page.h - 2 * margin - bounds.h - (Math.max(...dy) - top);
+    if (slackX < -1e-8 || slackY < -1e-8) return { ok: false, error: 'repeatNoRoom' };
+    const position = transformAnchorPoint({ x: page.x + margin - left, y: page.y + margin - top,
+      w: Math.max(0, slackX), h: Math.max(0, slackY) }, anchor);
+    sheet.move = { x: position.x - source.x, y: position.y - source.y };
+    bounds = new Box(position.x, position.y, source.w, source.h);
+  }
+  const move = sheet?.move;
+  const placements = move ? [move, ...offsets.map(offset => ({ x: move.x + offset.x, y: move.y + offset.y }))] : offsets;
+  if (placements.some(offset => ![source.x + offset.x, source.x + source.w + offset.x,
+      source.y + offset.y, source.y + source.h + offset.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000)))
     return { ok: false, error: 'invalidOptions' };
   for (const id of roots) {
     const shape = editor.getShape(id)!, origin = editor.getShapePageTransform(shape).point();
-    for (const offset of offsets) {
+    for (const offset of placements) {
       const target = { x: origin.x + offset.x, y: origin.y + offset.y };
       const local = editor.getPointInParentSpace(shape, target);
       if (![target.x, target.y, local.x, local.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000))
@@ -268,11 +300,31 @@ export function applyRepeatGrid(editor: Editor, plan: RepeatGridPlan): Result<nu
   const refreshed = prepareRepeatGrid(editor, plan.options, plan.selected);
   if (refreshed.ok === false) return refreshed;
   const fresh = refreshed.value;
-  if (fresh.rows !== plan.rows || fresh.columns !== plan.columns || fresh.generated !== plan.generated ||
+  if (fresh.sheet?.move?.x !== plan.sheet?.move?.x || fresh.sheet?.move?.y !== plan.sheet?.move?.y ||
+      fresh.rows !== plan.rows || fresh.columns !== plan.columns || fresh.generated !== plan.generated ||
       fresh.offsets.length !== plan.offsets.length || fresh.offsets.some(({ x, y }, i) => x !== plan.offsets[i].x || y !== plan.offsets[i].y)) return { ok: false, error: 'selectionChanged' };
   const descendants = editor.getShapeAndDescendantIds(fresh.roots).size;
   const camera = { ...editor.getCamera() };
   const success = drawingTransaction(editor, () => {
+    const move = fresh.sheet?.move;
+    if (move && (move.x || move.y)) {
+      const targets = fresh.roots.map(id => {
+        const shape = editor.getShape(id)!, origin = editor.getShapePageTransform(shape).point();
+        const point = { x: origin.x + move.x, y: origin.y + move.y };
+        const local = editor.getPointInParentSpace(shape, point);
+        return { point, update: { id, type: shape.type, x: local.x, y: local.y } };
+      });
+      editor.updateShapes(targets.map(t => t.update));
+      for (const { point, update } of targets) {
+        const actual = editor.getShapePageTransform(update.id).point();
+        if (!(Math.hypot(actual.x - point.x, actual.y - point.y) <= 1e-6)) throw new Error('Sheet move refused');
+      }
+    }
+    // Sheet alignment promises exact placement, including in rotated parents.
+    // Native duplication may reorder the selected roots, so match by type and position.
+    const origins = move && fresh.roots.map(id => ({
+      type: editor.getShape(id)!.type, point: editor.getShapePageTransform(id).point()
+    }));
     const created: TLShapeId[] = [];
     for (const offset of fresh.offsets) {
       const before = new Set(editor.getCurrentPageShapeIds());
@@ -280,6 +332,16 @@ export function applyRepeatGrid(editor: Editor, plan: RepeatGridPlan): Result<nu
       const copied = [...editor.getSelectedShapeIds()];
       if (editor.getCurrentPageShapeIds().size - before.size !== descendants ||
           copied.length !== fresh.roots.length || copied.some(id => before.has(id))) throw new Error('Incomplete grid copy');
+      if (origins) {
+        const unmatched = [...origins];
+        for (const id of copied) {
+          const type = editor.getShape(id)?.type, p = editor.getShapePageTransform(id).point();
+          const index = unmatched.findIndex(origin => origin.type === type &&
+            Math.hypot(p.x - origin.point.x - offset.x, p.y - origin.point.y - offset.y) <= 1e-6);
+          if (index < 0) throw new Error('Sheet copy displaced');
+          unmatched.splice(index, 1);
+        }
+      }
       created.push(...copied);
     }
     if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new Error('Drawing payload limit');

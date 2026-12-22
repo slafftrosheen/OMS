@@ -22,6 +22,12 @@ The **Text** docker offers **New outline lettering…**, including when no text 
 
 The shared CAD docker has a **CAD task** selector: **Create geometry & text**, **Edit curves & shapes**, **Document & measurements**, and **Import / export DXF**. Only the selected task is visible; switching tasks retains drafts and prepared previews. File → DXF opens interchange, Layout → Document opens settings, F10 opens nodes, and Ctrl/Command+Q opens selected-text conversion or geometry conversion. Object → Arrange contains stacking, rotation, mirror, alignment and distribution commands.
 
+## Returning to a drawing detail
+
+Open **Window → Dockers → View Manager** with **Ctrl+F2**. Zoom and pan to a detail, enter a unique name and save. Use the row or the zoom list to return to its centre and magnification, even after resizing the window. Each page holds up to 32 views with names of up to 64 characters. Use the row controls to update a view from the current camera, rename it or delete it. These changes are undoable and saved with the page. Read-only users can recall a view.
+
+**Previous view** and **Next view** retrace recent camera moves on this page during the current session. A new move after going back clears the forward history for this page. Camera navigation leaves the artwork undo stack alone. On a sized sheet, **Zoom to page width** and **Zoom to page height** centre the sheet with 16 screen pixels of clearance on each fitted edge, subject to zoom limits. The other dimension may extend beyond the window.
+
 ## Centrelines and common tangents
 
 Select two open paths or two closed paths and choose **Effects → Centreline**. Closed paths with matching node counts align their starting points and pair the nodes around the loop. This preserves the averaged Bézier handles. For differently spaced nodes, use **Distance along each path**. The result follows corresponding distances around each loop and the preview reports when it uses sampled segments or fitted Béziers. Choose the path direction if the automatic pairing is unsuitable. Each source must be a single contour.
@@ -126,7 +132,7 @@ For one object, the reference follows its local bounds. Multiple objects and gro
 
 **Arrange → Rotate / circular copies** rotates a selection around its centre, the document origin, or a custom X/Y point. Coordinates follow the saved drawing unit, origin and scale; uncalibrated documents explicitly use px with Y up. Positive angles turn counterclockwise. The operation preserves native geometry, text, images, curve controls and group ancestry rather than flattening them.
 
-Choose **Circular copies** for additional copies of the complete selection. **Evenly around a full circle** uses `360 / (copies + 1)` so the original is included once, with no extra copy at 360°. **Fixed angle step** supports clockwise or counterclockwise patterns spanning less than one turn. **Rotate copies with the pattern** rotates each motif; turning it off translates the complete selection by the movement of its centre, preserving every member's orientation and relative spacing. Upright copies with a coincident pivot are rejected because they would all occupy the original position.
+Choose **Circular copies** for additional copies of the complete selection. **Evenly around a full circle** uses `360 / (copies + 1)` so the original is included once, with no extra copy at 360°. Enable **Clockwise** to reverse the ring. **Fixed angle step** supports clockwise or counterclockwise patterns spanning less than one turn. **Fit to arc** includes the end of a signed sweep. For example, enter three additional copies and −120° to place copies at −40°, −80° and −120°. **Rotate copies with the pattern** rotates each motif; turning it off translates the complete selection by the movement of its centre, preserving every member's orientation and relative spacing. Upright copies with a coincident pivot are rejected because they would all occupy the original position.
 
 **Review placement** shows the original and result selection bounds, the pivot, angle step and generated object count (including group children). It is a placement preview, not a cut-path or collision review. Any input, selection, document or settings change invalidates the review. Apply is one undo step; partial duplication, rejected updates or payload overflow roll back. Up to 200 additional motifs and 500 generated shapes are allowed, within the existing page, coordinate and document-size limits. Forms, production containers, locked descendants, bound objects and children with frame clipping are rejected. No machine toolpaths, nesting or overlap removal are generated.
 
@@ -214,6 +220,12 @@ Convert native shapes to curves first. For closed artwork, coincident crossings,
 - **Ctrl+R** repeats the last successful Arrange docker operation on the current selection on the same page. It recalculates the placement using current sizes. Exact gaps retain their physical distance when display units change. An explicitly named anchor must still be selected. A last-selected reference uses the new selection order.
 - Finish the current drawing or pointer gesture and leave Shape mode before using the object copy or repeat shortcuts.
 
+### Fitting repeated artwork to a sheet
+
+Set the physical page size and select the artwork. Open **Effects → Step and repeat → Fit to sheet**. **Keep original in place** starts at the current selection. To reposition the whole grid, choose one of the nine sheet alignment positions. Set the margin, horizontal and vertical gaps, directions and optional stagger. The alignment uses only the cells that fit after stagger and capacity limits.
+
+Review **Move original by** before applying. Positive Y moves up. The original moves to the first cell together with the copies in one undo step. Anchored repeats reject protected, bound or clipped artwork. The preview checks the sheet margins and available space for the pattern. Check for overlaps with other artwork separately.
+
 ## Guide layouts
 
 Open **Guidelines → Margins, columns and rows**. Fit the layout to the physical page or the selected artwork. Enter one linked margin or clear the link and set each side separately. Enter the number of columns and rows, then set the two gutter widths in document units.
@@ -253,6 +265,10 @@ For a measured midpoint, choose **Equal lengths** and enter **2**. The inspector
 In **F10**, select nodes on one or more contours of a single curve. Open **Transform and align nodes** and choose rotation, scaling or mirroring. The pivot can be the centre of the selected anchors' bounds or the last selected node. The cross in the preview marks that pivot. Positive angles rotate counterclockwise. Unlock the scale ratio to stretch in just one page axis.
 
 The selected handles transform with their anchors, including inside rotated groups. Neighbouring segments can change as a result. Other nodes keep their positions and handle offsets. Check the preview and apply. Changing the selection, the active node or the drawing requires reviewing again.
+
+### Straightening and spacing nodes
+
+In **F10 → Transform and align nodes**, select at least three nodes. Pick the first fixed node, then the interior nodes in order, then the last fixed node. **Project onto a line** moves each interior node perpendicularly onto the line through the fixed nodes, which can extend beyond them. **Space evenly along a line** places the interior nodes in selection order between the endpoints. The preview identifies the two fixed nodes and shows the line. Handles move with their nodes and keep their offsets, so curved segments can stay curved. Coincident nodes on that line or a straight edge that doubles back can block the edit.
 
 ## Selected-node fillets and chamfers
 

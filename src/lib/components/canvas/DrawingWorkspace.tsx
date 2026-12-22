@@ -102,6 +102,8 @@ import { DrawingColourPalette } from './DrawingColourPalette';
 import { DrawingPageNavigator } from './DrawingPageSetup';
 import { CanvasModeContext } from './canvas-mode';
 import { createDrawingViewHistory } from './drawing-camera';
+import { fitDrawingPageAxis, readDrawingViews, recallDrawingView } from './drawing-views';
+import { DrawingViewsPanel, DrawingViewTools } from './DrawingViewsPanel';
 import { addNumberedDrawingPage, drawingPageBounds, fitDrawingPage, moveDrawingPage, renameDrawingPage, switchDrawingPage } from './drawing-pages';
 import { fitDrawingArtwork, isDrawingArtwork, planDrawingExport, type DrawingExportOptions } from './drawing-operations';
 import { exportDrawingArtwork } from './drawing-artwork-export';
@@ -629,6 +631,8 @@ export function DrawingChrome() {
   const pages = useValue('drawing page list', () => editor.getPages(), [editor]);
   const [renamingPage, setRenamingPage] = useState<Pick<typeof pages[number], 'id' | 'name'> | null>(null);
   const viewHistory = useMemo(() => createDrawingViewHistory(editor), [editor]);
+  const savedViews = useValue('Zoom presets for this page', () => readDrawingViews(editor), [editor]);
+  const hasNextView = useValue('can restore next view', viewHistory.hasNext, [viewHistory]);
   const hasPreviousView = useValue('can restore previous view', viewHistory.available, [viewHistory]);
   useEffect(() => {
     const root = context?.root.current;
@@ -1326,7 +1330,7 @@ export function DrawingChrome() {
     return <CadNumberField key={key} field={field} label={name} value={cadSelection?.[field]}
       settings={settings} anchor={cadAnchor} proportional={proportional} disabled={disabled}/>;
   }
-  const panelLabel = (mode: Exclude<Panel, null>) => mode === 'clipart' ? productionLabel('clipart') : mode === 'pen' ? penLabel('title') : mode === 'guides' ? guideLabel('title') : mode === 'snap' ? snapLabel('title') : mode === 'cad' ? cadLabel('cad') : mode === 'properties' || mode === 'objects' ? label(mode) : workbenchLabel(mode);
+  const panelLabel = (mode: Exclude<Panel, null>) => mode === 'views' ? words.commands['dock-views'] : mode === 'clipart' ? productionLabel('clipart') : mode === 'pen' ? penLabel('title') : mode === 'guides' ? guideLabel('title') : mode === 'snap' ? snapLabel('title') : mode === 'cad' ? cadLabel('cad') : mode === 'properties' || mode === 'objects' ? label(mode) : workbenchLabel(mode);
   function switchDocker(mode: Panel) {
     setToolGroup(null);
     setPanel(mode);
@@ -1377,7 +1381,7 @@ export function DrawingChrome() {
     if (isEditorCommand(id)) return make(actionEnabled(id), () => command(id));
     switch (id) {
       case 'dock-properties': case 'dock-objects': case 'dock-text': case 'dock-arrange': case 'dock-measure':
-      case 'dock-guides': case 'dock-snap': case 'dock-pen': case 'dock-cad': case 'dock-clipart': {
+      case 'dock-guides': case 'dock-snap': case 'dock-views': case 'dock-pen': case 'dock-cad': case 'dock-clipart': {
         const mode = id.slice(5) as DrawingDocker;
         return make(true, () => { setToolGroup(null); setPanel(panel === mode ? null : mode); }, panel === mode);
       }
@@ -1428,6 +1432,12 @@ export function DrawingChrome() {
       });
       case 'zoom-out': return make(true, () => command('zoom-out'));
       case 'previousView': return make(hasPreviousView, viewHistory.restore);
+      case 'nextView': return make(hasNextView, viewHistory.next);
+      case 'fitPageWidth': case 'fitPageHeight': return make(!!pageBounds, () => {
+        const ok = fitDrawingPageAxis(editor, id === 'fitPageWidth' ? 'width' : 'height');
+        if (!ok) setNotice(label('changedFailed'));
+        return ok;
+      });
       case 'fitArtwork': return make(hasArtwork, () => { if (fitDrawingArtwork(editor)) return true; setNotice(label('noVisibleArtwork')); return false; });
       case 'fitPage': return make(!!pageBounds, () => { if (!fitDrawingPage(editor)) setNotice(label('changedFailed')); });
       case 'fullscreen': return make(true, toggleFullscreen, context!.fullscreen);
@@ -1708,15 +1718,33 @@ export function DrawingChrome() {
       <span className="drawing-divider" />
       <div className="drawing-zoom" aria-label={label('zoom')} title={label('zoomWheel')}>
         <ToolButton label={label('zoomOut')} onClick={() => command('zoom-out')}>−</ToolButton>
-        <DrawingZoomOptions label={label('zoom')} onChange={value => { if (value === 'page') { if (!fitDrawingPage(editor)) setNotice(label('changedFailed')); } else if (value === 'previous') commandRef.current('previousView'); else if (value === 'artwork') commandRef.current('fitArtwork'); else if (value === 'fit') command('fit'); else if (value === 'selection') command('fit-selection'); else {
+        <DrawingZoomOptions label={label('zoom')} onChange={value => {
+          const actions: Record<string, DrawingCommandId> = {
+            page: 'fitPage', width: 'fitPageWidth', height: 'fitPageHeight', previous: 'previousView', next: 'nextView',
+            artwork: 'fitArtwork', fit: 'fit', selection: 'fit-selection'
+          };
+          if (value === 'views') { switchDocker('views'); return; }
+          if (Object.hasOwn(actions, value)) { commandRef.current(actions[value]); return; }
+          if (value.startsWith('view:')) {
+            if (!savedViews || !recallDrawingView(editor, savedViews, Number(value.slice(5)))) setNotice(label('changedFailed'));
+            return;
+          }
+          if (!Number.isFinite(Number(value)) || Number(value) <= 0) return;
           const center = editor.getViewportPageBounds().center, viewport = editor.getViewportScreenBounds();
           const z = Number(value);
           editor.setCamera({ x: viewport.w / (2 * z) - center.x, y: viewport.h / (2 * z) - center.y, z });
-        } }}>
+        }}>
           <option value="previous" disabled={!hasPreviousView}>{words.commands.previousView}</option>
+          <option value="next" disabled={!hasNextView}>{words.commands.nextView}</option>
           <option value="artwork" disabled={!hasArtwork}>{words.commands.fitArtwork}</option>
           {pageBounds && <option value="page">{label('pageFit')}</option>}
           <option value="fit" disabled={!controls.hasShapes}>{actionLabel('fit')}</option><option value="selection" disabled={!controls.canFitSelection}>{actionLabel('fit-selection')}</option>
+          {pageBounds && <><option value="width">{words.commands.fitPageWidth}</option>
+            <option value="height">{words.commands.fitPageHeight}</option></>}
+          <option value="views">{words.commands['dock-views']}</option>
+          {!!savedViews?.views.length && <optgroup label={words.commands['dock-views']}>
+            {savedViews.views.map((view, i) => <option key={view.name} value={'view:' + i}>{view.name}</option>)}
+          </optgroup>}
         </DrawingZoomOptions>
         <ToolButton label={label('zoomIn')} onClick={() => command('zoom-in')}>+</ToolButton>
       </div>
@@ -1758,7 +1786,12 @@ export function DrawingChrome() {
           {drawingShapingCommands.map(id => <ToolButton key={id} icon={drawingCommands[id].icon} label={words.commands[id]}
             disabled={id === 'boundary' && !shapingSources.boundary} onClick={() => commandRef.current(id)} testId={`drawing-pick-${id}`}/>)}
         </div>}
-      {controls.tool === 'cad-node-insert' ? <NodeInsertionProperties />
+      {controls.tool === 'zoom' ? <div className="drawing-property-actions" data-testid="drawing-zoom-properties">
+        <DrawingViewTools resolve={commandState}/>
+        <ToolButton icon="views" label={words.commands['dock-views']} active={panel === 'views'}
+          onClick={() => commandRef.current('dock-views')}>{words.commands['dock-views']}</ToolButton>
+      </div>
+      : controls.tool === 'cad-node-insert' ? <NodeInsertionProperties />
       : controls.tool === 'eyedropper' ? <DrawingEyedropperBar />
       : selectedText ? <SelectedTextProperties key={state.selected.join('|')} shapes={selectedText} disabled={!controls.canEditSelection}
         onEdit={() => setPanel('text')} onOutlines={() => focusCad('convert')} onFonts={focusFonts} />
@@ -1825,6 +1858,7 @@ export function DrawingChrome() {
         {drawingDockerModes.map(mode => <DrawingPanelSession key={`${editor.store.id}:${state.page}:${mode}`} active={activePanel === mode}>
         {mode === 'guides' ? <DrawingGuidesPanel settings={settings} focusRequest={guidesFocusRequest} twoPointTool={{ label: toolLabel('cad-guide-two'), activate: reference => chooseTool('cad-guide-two', reference) }} onDocument={() => focusCad('document')}
           renderAlignment={guide => <DrawingGuideAlignment key={guide?.id ?? 'none'} guide={guide}/>}/>
+        : mode === 'views' ? <DrawingViewsPanel resolve={commandState}/>
         : mode === 'pen' ? panel === 'pen' && <DrawingPenPanel onFreehand={() => chooseTool('cad-freehand')} />
         : mode === 'snap' ? <CadSnapPanel settings={settings} onPageSetup={() => focusCad('pageSetup')}/> : mode === 'text' ? <><DrawingFindReplacePanel focusRequest={findFocusRequest}/><TextPanel onOutlines={()=>focusCad('convert')} onLettering={()=>focusCad('lettering')} fontFocusRequest={fontFocusRequest}/></> : mode === 'measure' ? <>
           <MeasurePanel active={panel === 'measure'} settings={settings} onTool={chooseTool} onDocument={() => focusCad('document')} />

@@ -15,12 +15,14 @@ type NodeTransform =
   | { kind: 'mirror'; axis: 'x' | 'y'; pivot: NodePivot };
 export type NodeArrangeOptions =
   | NodeTransform
+  | { kind: 'line'; mode: 'project' | 'space' }
   | {kind:'move';x:number;y:number}
   | {kind:'align';axis:'x'|'y';reference:'min'|'center'|'max'}
   | {kind:'distribute';axis:'x'|'y'};
 export interface NodeArrangePlan {
   revision:string;selected:CadNodeSelection[];options:NodeArrangeOptions;
   source:CadContour[];result:CadContour[];contours:CadContour[];moved:number;pivot?:CadPoint;
+  line?: { start: CadPoint; end: CadPoint };
 }
 function source(editor:Editor) {
   const shape=editor.getOnlySelectedShape() as CadBezierShape|undefined;
@@ -54,18 +56,70 @@ function nodeTransform(options: NodeTransform, anchors: CadPoint[]) {
   return { pivot, vector: (x: number, y: number) => ({ x: x * sx, y: y * sy }) };
 }
 
+// Distances below this threshold are indistinguishable after the page/local
+// round trip near the document coordinate limit.
+const LINE_EPS = 1e-8;
+
+function lineTargets(points: CadPoint[], mode: 'project' | 'space') {
+  const start = points[0], end = points.at(-1)!;
+  const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
+  if (!Number.isFinite(length) || length <= LINE_EPS) throw Error('lineConflict');
+  const targets = points.map((point, i) => {
+    // Keep the witness nodes exact, including their original local coordinates.
+    if (!i || i === points.length - 1) return point;
+    const t = mode === 'space' ? i / (points.length - 1)
+      : ((point.x - start.x) * dx + (point.y - start.y) * dy) / (length * length);
+    return { x: start.x + t * dx, y: start.y + t * dy };
+  });
+  return { start, end, targets };
+}
+
+/** A straight run cannot double back over its own cutting edge. Include
+ * unselected neighbours and the closing seam, but ignore unrelated defects. */
+function checkLineResult(contours: CadContour[], selected: CadNodeSelection[], start: CadPoint, end: CadPoint) {
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  const x = (end.x - start.x) / length, y = (end.y - start.y) / length;
+  const chosen = new Set(selected.map(n => n.contourIndex + ':' + n.nodeIndex));
+  const stations: { distance: number; selected: boolean }[] = [];
+  contours.forEach(({ nodes, closed }, ci) => {
+    nodes.forEach((p, i) => {
+      const picked = chosen.has(ci + ':' + i);
+      const px = p.x - start.x, py = p.y - start.y;
+      if (Math.abs(px * y - py * x) <= LINE_EPS) stations.push({ distance: x * px + y * py, selected: picked });
+      if (!closed && (i === 0 || i === nodes.length - 1)) return;
+      const prev = (i + nodes.length - 1) % nodes.length, next = (i + 1) % nodes.length;
+      if (!picked && !chosen.has(ci + ':' + prev) && !chosen.has(ci + ':' + next)) return;
+      const a = nodes[prev], b = nodes[next];
+      const ax = a.x - p.x, ay = a.y - p.y, bx = b.x - p.x, by = b.y - p.y;
+      if (ax * bx + ay * by <= 0) return;
+      const tolerance = LINE_EPS * Math.hypot(ax, ay);
+      const collinear = (u: number, v: number) => Math.abs(ax * v - ay * u) <= tolerance;
+      if (collinear(bx, by) && collinear(a.outX, a.outY) && collinear(p.inX, p.inY) &&
+          collinear(p.outX, p.outY) && collinear(b.inX, b.inY)) throw Error('lineConflict');
+    });
+  });
+  stations.sort((a, b) => a.distance - b.distance);
+  for (let i = 1; i < stations.length; i++) {
+    const a = stations[i - 1], b = stations[i];
+    if ((a.selected || b.selected) && b.distance - a.distance <= LINE_EPS) throw Error('lineConflict');
+  }
+}
+
 export function prepareNodeArrange(editor:Editor,options:NodeArrangeOptions):NodeArrangePlan {
   const {shape,nodes}=source(editor);
-  if(!options||!['move','align','distribute','rotate','scale','mirror'].includes(options.kind)||
+  if(!options||!['move','align','distribute','rotate','scale','mirror','line'].includes(options.kind)||
+      options.kind==='line'&&!['project','space'].includes(options.mode)||
       options.kind==='move'&&![options.x,options.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=1e6)||
       (options.kind==='align'||options.kind==='distribute')&&!['x','y'].includes(options.axis)||
       options.kind==='align'&&!['min','center','max'].includes(options.reference))throw Error('invalid');
-  const minimum=options.kind==='distribute'?3:options.kind==='align'?2:1;
+  const minimum=options.kind==='distribute'||options.kind==='line'?3:options.kind==='align'?2:1;
   if(nodes.length<minimum)throw Error('count');
   const matrix=editor.getShapePageTransform(shape),contours=structuredClone(shape.props.contours);
   const points=nodes.map(n=>({...n,point:matrix.applyToPoint(contours[n.contourIndex].nodes[n.nodeIndex])}));
   const targets=new Map<string,{x:number;y:number}>();
-  if(options.kind==='move')for(const n of points)targets.set(n.contourIndex+':'+n.nodeIndex,{x:n.point.x+options.x,y:n.point.y+options.y});
+  const line = options.kind === 'line' ? lineTargets(points.map(n => n.point), options.mode) : null;
+  if (line) points.forEach((n, i) => targets.set(n.contourIndex + ':' + n.nodeIndex, line.targets[i]));
+  else if(options.kind==='move')for(const n of points)targets.set(n.contourIndex+':'+n.nodeIndex,{x:n.point.x+options.x,y:n.point.y+options.y});
   else if(options.kind==='align'||options.kind==='distribute') {
     const axis=options.axis, sorted=[...points].sort((a,b)=>a.point[axis]-b.point[axis]||a.contourIndex-b.contourIndex||a.nodeIndex-b.nodeIndex);
     const min=sorted[0].point[axis],max=sorted.at(-1)!.point[axis];
@@ -108,8 +162,10 @@ export function prepareNodeArrange(editor:Editor,options:NodeArrangeOptions):Nod
   }
   const sourceContours=mapContours(shape.props.contours,p=>matrix.applyToPoint(p)),result=mapContours(contours,p=>matrix.applyToPoint(p));
   if(!validContours(contours)||!validContours(sourceContours)||!validContours(result))throw Error('bounds');
+  if (line) checkLineResult(result, nodes, line.start, line.end);
   if(editor.store&&JSON.stringify(editor.store.getStoreSnapshot()).length+JSON.stringify(contours).length-JSON.stringify(shape.props.contours).length>1_900_000)throw Error('limit');
-  return {revision:cadRevision(editor),selected:structuredClone(nodes),options:structuredClone(options),source:sourceContours,result,contours,moved,pivot:transform?.pivot};
+  return {revision:cadRevision(editor),selected:structuredClone(nodes),options:structuredClone(options),source:sourceContours,result,contours,moved,pivot:transform?.pivot,
+    ...(line ? { line: { start: line.start, end: line.end } } : {})};
 }
 export function applyNodeArrange(editor:Editor,plan:NodeArrangePlan):boolean {
   try {
@@ -125,7 +181,11 @@ export function applyNodeArrange(editor:Editor,plan:NodeArrangePlan):boolean {
       const actual=editor.getShape(shape.id);
       if(!actual||JSON.stringify(actual.props)!==JSON.stringify(props)||JSON.stringify(actual.meta)!==meta)throw Error('failed');
     });
-    if(ok)setSelectedCadNodes(editor,fresh.selected);
+    // A rollback may restore an equivalent record with new contour identity.
+    // Only reattach node indices when the prior geometry is back in full.
+    const restored = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+    if (ok || (restored?.id === shape.id && JSON.stringify(restored.props.contours) === JSON.stringify(shape.props.contours)))
+      setSelectedCadNodes(editor, fresh.selected);
     return ok;
   }catch{return false;}
 }

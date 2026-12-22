@@ -323,6 +323,7 @@ for (const mode of ['idea', 'order']) {
     }, detail.id);
     if (mode === 'order') {
       await page.locator('[data-drawing-menu="view"] > summary').click();
+      await page.locator('[data-drawing-menu="view"] [data-drawing-submenu="zoomViews"] > summary').click();
       await page.locator('[data-command="fitArtwork"]:visible').click();
     } else await zoom.selectOption('artwork');
     await expect.poll(async () => (await coverage()).centreError).toBeLessThan(2);
@@ -342,6 +343,7 @@ for (const mode of ['idea', 'order']) {
     expect((await scene(page)).shapes.find((s:any) => s.id===detail.id)).toEqual(detail);
     if (mode === 'order') {
       await page.locator('[data-drawing-menu="view"] > summary').click();
+      await page.locator('[data-drawing-menu="view"] [data-drawing-submenu="zoomViews"] > summary').click();
       await page.locator('[data-command="previousView"]:visible').click();
     } else await zoom.selectOption('previous');
     await expect(zoom).toHaveValue('0.025');

@@ -15,6 +15,23 @@ export function canRotateDrawingShape(editor: Editor, shape: TLShape): boolean {
   return TYPES.has(shape.type) && (['group', 'cad-arc', 'line', 'arrow'].includes(shape.type) || !editor.getShapeUtil(shape).hideRotateHandle(shape));
 }
 const TAU = Math.PI * 2;
+export type RadialSpacing = 'full' | 'step' | 'sweep';
+
+export function validRadialStep(step: number, copies: number): boolean {
+  return Number.isFinite(step) && Math.abs(step) >= 1e-8 && Math.abs(step) < 360 &&
+    (!copies || Math.abs(step) * copies < 360 - 1e-8);
+}
+
+/** Partial arcs include the final angle. A full ring instead reserves the
+ * last interval for returning to the original, avoiding a coincident copy. */
+export function radialCopyAngles(copies: number, spacing: RadialSpacing, degrees: number, clockwise = false) {
+  if (!Number.isInteger(copies) || copies < 1 || copies > 200) return null;
+  const step = spacing === 'full' ? (clockwise ? -360 : 360) / (copies + 1)
+    : spacing === 'sweep' ? degrees / copies : spacing === 'step' ? degrees : NaN;
+  if (!validRadialStep(step, copies)) return null;
+  return { step, last: spacing === 'sweep' ? degrees : step * copies };
+}
+
 export interface RadialOptions {
   center: CadPoint;
   angle: number; // degrees, positive counterclockwise
@@ -85,9 +102,8 @@ export function prepareRadialPointerPreview(editor: Editor, options: RadialOptio
 
 function prepareRadialGeometry(editor: Editor, options: RadialOptions, expected: readonly TLShapeId[]): RadialPlan {
   const { center, angle, copies, rotateCopies } = options;
-  if (!center || !validCadPoint(center) || !Number.isFinite(angle) || Math.abs(angle) < 1e-8 || Math.abs(angle) >= 360 ||
-    !Number.isInteger(copies) || copies < 0 || copies > 200 || typeof rotateCopies !== 'boolean' ||
-    copies > 0 && Math.abs(angle) * copies >= 360 - 1e-8) throw new CadOperationError('radialInvalid');
+  if (!center || !validCadPoint(center) || !Number.isInteger(copies) || copies < 0 || copies > 200 ||
+    !validRadialStep(angle, copies) || typeof rotateCopies !== 'boolean') throw new CadOperationError('radialInvalid');
   const { roots, shapes } = selection(editor, expected), generated = copies * shapes.length;
   if (generated > MAX_REPEAT_SHAPES || generated + editor.getCurrentPageShapeIds().size > editor.options.maxShapesPerPage) throw new CadOperationError('radialLimit');
   if (copies && editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shapes).length * copies > 1_850_000) throw new CadOperationError('radialLimit');

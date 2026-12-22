@@ -6,7 +6,7 @@ import './drawing-dockers.css';
 
 const groups: readonly { label: DrawingLabel; modes: readonly DrawingDocker[] }[] = [
   { label: 'dockerObject', modes: ['properties', 'objects', 'text', 'arrange'] },
-  { label: 'dockerPrecision', modes: ['measure', 'guides', 'snap', 'pen'] },
+  { label: 'dockerPrecision', modes: ['measure', 'guides', 'snap', 'views', 'pen'] },
   { label: 'dockerProduction', modes: ['cad', 'clipart'] },
 ];
 
