@@ -56,6 +56,10 @@
 .drawing-property-field > span { line-height: 12px; color: var(--ink-secondary); white-space: nowrap; }
 .drawing-property-field.drawing-property-font { width: 144px; }
 .drawing-property-field.drawing-node-select { width: 128px; }
+.drawing-eyedropper-source { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
+.drawing-eyedropper-field { display: inline-flex; gap: 4px; padding: 0 4px; align-items: center; font-size: 11px; white-space: nowrap; }
+.drawing-eyedropper-field input { margin: 0; accent-color: var(--st-cad, #2f64b0); }
+.drawing-eyedropper-chip { width: 14px; height: 14px; border: 1px solid var(--border); border-radius: 2px; }
 .drawing-property-field.drawing-property-point-size { width: 88px; }
 .drawing-property-field.drawing-property-text-spacing { width: max-content; }
 .drawing-workspace .drawing-properties .drawing-property-field :is(input[type="number"][aria-label], select[aria-label]) {

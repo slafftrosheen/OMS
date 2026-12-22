@@ -292,6 +292,107 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(async () => artwork(page)).toEqual(before);
   });
 
+  test(`${mode} samples CAD appearance and paints more than one object without changing selection`, async ({ page }) => {
+    await load(page, mode);
+    const before = await artwork(page);
+    const paint = async (id: string) => (await artwork(page)).find((shape: any) => shape.id === id).meta.omsVectorPaint;
+    await page.getByTestId('drawing-tool-eyedropper').click();
+    await pick(page, 'shape:corel-a');
+    await expect(page.getByTestId('eyedropper-source')).toHaveText('Letter A');
+    await expect(page.getByTestId('eyedropper-apply')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('eyedropper-outline').uncheck();
+    await pick(page, 'shape:corel-b');
+    await expect.poll(async () => (await paint('shape:corel-b'))?.fill).toBe('#2563eb');
+    expect((await paint('shape:corel-b')).stroke).not.toBe('#172554');
+    await page.getByTestId('eyedropper-outline').check();
+    await pick(page, 'shape:corel-c');
+    await expect.poll(async () => (await paint('shape:corel-c'))?.stroke).toBe('#172554');
+    expect((await scene(page)).selected).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await scene(page)).tool).toBe('select');
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => paint('shape:corel-c')).toBeUndefined();
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} copies just the fill through the object context menu`, async ({ page }) => {
+    await load(page, mode);
+    const before = await artwork(page);
+    await pick(page, 'shape:corel-a', 'right');
+    await page.getByTestId('context-menu-sub-trigger.oms-appearance').hover();
+    await page.getByTestId('context-menu.oms-copy-appearance').click();
+    await pick(page, 'shape:corel-b', 'right');
+    await page.getByTestId('context-menu-sub-trigger.oms-appearance').hover();
+    await page.getByTestId('context-menu.oms-apply-fill').click();
+    await expect.poll(async () => (await artwork(page)).find((s: any) => s.id === 'shape:corel-b')
+      .meta.omsVectorPaint?.fill).toBe('#2563eb');
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} makes a calibrated guide layout around selected artwork in one undo`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    const count = async () => (await scene(page)).page.meta.omsGuides?.guides?.length ?? 0;
+    const initial = await count();
+    await page.getByTestId('drawing-guides-toggle').click();
+    await page.getByTestId('drawing-guide-layout').locator('summary').click();
+    await page.getByTestId('drawing-guide-layout-source').selectOption('selection');
+    await page.getByTestId('drawing-guide-layout-left').fill('2');
+    await page.getByTestId('drawing-guide-layout-columnGap').fill('1');
+    await page.getByTestId('drawing-guide-layout-rowGap').fill('1');
+    await expect(page.getByTestId('drawing-guide-layout-preview')).toBeVisible();
+    const add = page.getByTestId('drawing-guide-layout-add');
+    await add.click();
+    await expect.poll(count).toBe(initial + 8);
+    await expect(add).toBeDisabled();
+    expect(await artwork(page)).toEqual(before);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(count).toBe(initial);
+  });
+
+  test(`${mode} rotates one contour about the centre in Shape mode`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    const contours = async () => (await artwork(page)).find((s: any) => s.id === 'shape:corel-a').props.contours;
+    const hole = (await contours())[1];
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-node-selection').selectOption('contour');
+    await page.getByTestId('drawing-property-node-arrange').click();
+    await page.getByTestId('node-arrange-action').selectOption('rotate');
+    await page.getByTestId('node-transform-pivot').selectOption('center');
+    await page.getByTestId('node-transform-angle').fill('90');
+    await page.getByTestId('node-arrange-preview').click();
+    await expect(page.getByTestId('node-transform-origin')).toBeVisible();
+    await page.getByTestId('node-arrange-apply').click();
+    await expect.poll(async () => (await contours())[0].nodes[0].x).toBeCloseTo(30);
+    expect((await contours())[0].nodes[0].y).toBeCloseTo(130);
+    expect((await contours())[1]).toEqual(hole);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} mirrors a copy around the right Pick reference and keeps the original`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page), count = (await scene(page)).shapes.length;
+    await page.getByTestId('drawing-pick-selection').getByRole('radio').nth(5).click();
+    await page.getByTestId('drawing-pick-flip-horizontal').click({ modifiers: ['Shift'] });
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(count + 1);
+    const { selected } = await scene(page);
+    expect(selected).toHaveLength(1);
+    expect(selected[0]).not.toBe('shape:corel-a');
+    const bounds = await page.evaluate(id => (window as any).__drawingFixture.bounds(id), selected[0]);
+    expect(bounds.x).toBeCloseTo(160);
+    expect(bounds.w).toBeCloseTo(160);
+    expect(await artwork(page)).toEqual(before);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(count);
+  });
+
   test(`${mode} filters compound nodes and rejects a stale multi-corner preview`, async ({ page }) => {
     await load(page, mode);
     await page.getByTestId('drawing-objects-toggle').click();

@@ -48,6 +48,14 @@ Select one polyline, single-contour Bézier curve, or straight native line. Open
 
 Glyphs rotate rigidly onto the original curve tangent. Guide length and distance sampling target 0.001 mm numerical accuracy under a work limit; outlines are not flattened. The guide stays unchanged, and Apply adds editable letter curves in one undo step. This is a placement operation: editing the guide later does not reflow existing letters. Review spacing at sharp corners, tight bends and joined scripts; the tool does not prevent overlaps. Convert circles/arcs to curves first. Multiple contours, clipped/bound objects and form/frame children are refused.
 
+## Attributes eyedropper
+
+Choose **Attributes eyedropper** in the left toolbox, click the source, then click each target. The original selection stays intact. The property bar shows the sampled object, colour chips and opacity. Clear any properties you want to keep on the targets. **Shift-click** samples another object and preserves the disabled properties shared by both sources. A locked reference can be sampled. It blocks painting onto artwork underneath it.
+
+A click affects one object inside a group. **Apply to selection** processes the entire selection, including compatible group members, in one undo step. If a target is incompatible, the whole selection stays unchanged. Press **Esc** to return to Pick. Double-click the tool for the existing Copy appearance panel. The right-click **Fill and outline** submenu shares this clipboard and can apply only the fill, outline or opacity.
+
+CAD gradients fit each closed target. On open paths use outline or opacity. Native drawing styles share one colour between fill and outline. Across native and CAD objects, use opacity alone. The clipboard excludes embedded artwork, clipping paths, fonts and text.
+
 ## Gradient fills
 
 Select one closed curve, including compound lettering with holes, then open **CAD → Edit curves & shapes → Fill & outline → Gradient fill**. The section starts collapsed in both drawing hosts. Choose **Linear** or **Radial**, edit the colours and stop positions, then **Review gradient → Apply gradient**. Review leaves the drawing unchanged; Apply and Clear are single undo steps.
@@ -105,6 +113,12 @@ Select page-level artwork or complete groups and a separate, continuous guide on
 **Evenly spaced** fills the usable path with the specified copy count. **Fixed pitch** advances by a centre-to-centre distance along the guide. Start and end insets, pitch and side offset use the document units. **Reverse path direction** changes the start and heading. **Rotate copies with the path** turns each motif along the guide, while the default preserves the original orientation. Closed loops leave the seam occupied only once.
 
 **Preview** shows the guide, copy bounds, pitch and number of objects. **Create copies** creates normal editable objects in one undo step and selects them. The original artwork and guide remain in the drawing. Use **Selected objects** in DXF review to export the new copies. Curved spacing is measured against a sampled guide. Use a straight line for exact linear pitch. A preview can contain up to 200 motif placements, subject to the drawing's object and storage limits.
+
+## Quick transforms in Pick
+
+Select artwork and choose one of the nine reference points beside X and Y. The four buttons beside the angle field rotate 90° in either direction or mirror horizontally or vertically in page axes. **Shift-click** a button to transform a copy and leave the original in place. For example, choose the middle-right reference and Shift-click the horizontal mirror to create a matching panel immediately to the right of an unrotated original.
+
+For one object, the reference follows its local bounds. Multiple objects and groups use the combined page bounds. Convert text and asymmetric native shapes to curves before mirroring. Each completed operation uses one undo step.
 
 ## Precise rotation and circular copies
 
@@ -196,6 +210,12 @@ Convert native shapes to curves first. For closed artwork, coincident crossings,
 - **Ctrl+R** repeats the last successful Arrange docker operation on the current selection on the same page. It recalculates the placement using current sizes. Exact gaps retain their physical distance when display units change. An explicitly named anchor must still be selected. A last-selected reference uses the new selection order.
 - Finish the current drawing or pointer gesture and leave Shape mode before using the object copy or repeat shortcuts.
 
+## Guide layouts
+
+Open **Guidelines → Margins, columns and rows**. Fit the layout to the physical page or the selected artwork. Enter one linked margin or clear the link and set each side separately. Enter the number of columns and rows, then set the two gutter widths in document units.
+
+The preview shows the cell dimensions and the number of new and existing lines. Zero-width gutters share a boundary. Existing coincident guides count even when hidden. If the cells collapse or the layout exceeds the available guides, adjust the values before adding it. One undo removes the newly added lines together and preserves the artwork.
+
 ## Snapping at guide crossings
 
 Enable **Objects**, **Guidelines** and **Intersections** to snap at the crossing of a guide and a finite line, curve or arc. The guide extends indefinitely. The artwork ends at its actual endpoints. Hidden and locked guides remain snap targets under the page's guideline settings. Dragging an angled guide's pivot can acquire a crossing without shifting the guide. Hold **Q** to bypass snapping.
@@ -219,6 +239,12 @@ For a straight outgoing segment, **Segment length / Direction → Move segment e
 Use **Divide by** on the active node's outgoing segment. **Percentage (t)** accepts a value strictly between 0 and 100. On a straight edge this is the fraction of its length. On a Bézier curve it sets the subdivision parameter, so 50% may be off centre by distance.
 
 For a measured midpoint, choose **Equal lengths** and enter **2**. The inspector shows the segment length and length of each part. **Distance from start** measures from the active node, and **Distance from end** measures back from the next node. On a closed contour the last node leads to the first. Distances use the current drawing scale and units. Enter applies the operation in one undo step and selects all inserted nodes. A split preserves the path and can change a symmetric endpoint to smooth when its handles become unequal.
+
+## Transforming part of a curve
+
+In **F10**, select nodes on one or more contours of a single curve. Open **Transform and align nodes** and choose rotation, scaling or mirroring. The pivot can be the centre of the selected anchors' bounds or the last selected node. The cross in the preview marks that pivot. Positive angles rotate counterclockwise. Unlock the scale ratio to stretch in just one page axis.
+
+The selected handles transform with their anchors, including inside rotated groups. Neighbouring segments can change as a result. Other nodes keep their positions and handle offsets. Check the preview and apply. Changing the selection, the active node or the drawing requires reviewing again.
 
 ## Selected-node fillets and chamfers
 
@@ -292,7 +318,9 @@ node packages/vitest/bin.js tests/unit/cad-drawing.test.ts tests/unit/cad-advanc
 node packages/vitest/bin.js tests/unit/cad-precision-entry.test.ts
 node packages/vitest/bin.js tests/unit/drawing-arrange.test.ts tests/unit/cad-circle-offset.test.ts tests/unit/cad-common-tangents.test.ts tests/unit/cad-midline.test.ts
 node packages/vitest/bin.js tests/unit/cad-node-editing.test.ts
-node packages/vitest/bin.js tests/unit/cad-node-corners.test.ts
+node packages/vitest/bin.js tests/unit/cad-node-corners.test.ts tests/unit/cad-node-transform.test.ts tests/unit/cad-node-arrange.test.ts
+node packages/vitest/bin.js tests/unit/drawing-guide-layout.test.ts tests/unit/drawing-pick-quick-transform.test.ts
+node packages/vitest/bin.js tests/unit/drawing-appearance.test.ts tests/unit/drawing-eyedropper.test.ts
 node packages/vitest/bin.js tests/unit/drawing-radial.test.ts
 npx playwright test --config tests/ui/playwright.drawing-workspace.config.ts
 node --import tsx scripts/qa/export-cad-fixture.ts

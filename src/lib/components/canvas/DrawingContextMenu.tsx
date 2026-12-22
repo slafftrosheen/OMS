@@ -12,6 +12,8 @@ import { assertCadEditable } from './cad-plans';
 import { useDrawingText } from './drawing-copy';
 import { useWorkbenchText } from './workbench-copy';
 import { useArrangeTaskText } from './arrange-task-copy';
+import { useAppearanceText } from './appearance-copy';
+import { canCopyDrawingAppearance, getDrawingAppearance } from './drawing-appearance';
 import { useOutlineText } from './outline-copy';
 import { useOutlineToObjectText } from './outline-object-copy';
 import { useObjectTreeText } from './object-tree-copy';
@@ -92,6 +94,8 @@ function DrawingContextMenuContent({ handOffFocus }: { handOffFocus: () => void 
   const workbench = useWorkbenchText(), arrange = useArrangeTaskText();
   const outline = useOutlineText(), outlineObject = useOutlineToObjectText();
   const objects = useObjectTreeText();
+  const appearance = useAppearanceText();
+  const source = getDrawingAppearance(editor);
   const { commands, submenus } = useDrawingCommandText();
   const state = useValue('OMS context selection', () => {
     const controls = captureToolkitControls(editor), shapes = editor.getSelectedShapes();
@@ -99,7 +103,7 @@ function DrawingContextMenuContent({ handOffFocus }: { handOffFocus: () => void 
     try { assertCadEditable(editor, [...editor.getSelectedShapeIds()]); } catch { editable = false; }
     const stack = captureDrawingObjectStack(editor);
     const shapingSources = editable && readCadSettings(editor) ? closedShapingSelection(editor) : null;
-    return { controls, editable, shapingSources, canReverse: !!stack && stack.selected.length > 1,
+    return { controls, editable, shapingSources, canCopyAppearance: canCopyDrawingAppearance(editor), canReverse: !!stack && stack.selected.length > 1,
       canMoveToLayerFront: editable && !!prepareDrawingObjectOrder(editor, { kind: 'layer-edge', side: 'front' }),
       canMoveToLayerBack: editable && !!prepareDrawingObjectOrder(editor, { kind: 'layer-edge', side: 'behind' }),
       text: shapes.length === 1 && shapes[0].type === 'text',
@@ -171,6 +175,15 @@ function DrawingContextMenuContent({ handOffFocus }: { handOffFocus: () => void 
     </TldrawUiMenuGroup>
     {editable && state.drawing && <TldrawUiMenuGroup id="oms-curves">
       {command('convert', commands.convert, editable, '$q')}
+      <TldrawUiMenuSubmenu id="oms-appearance" label={submenus.appearance}>
+        {item('copy-appearance', appearance('copy'), { kind: 'appearance', action: 'copy' }, state.canCopyAppearance)}
+        {source && <>
+          {item('apply-appearance', appearance('apply'), { kind: 'appearance', action: 'apply' })}
+          {(['fill', 'outline', 'opacity'] as const).map(action =>
+            item('apply-' + action, appearance(action), { kind: 'appearance', action }, source.available[action]))}
+        </>}
+        {item('appearance-options', commands.copyProperties, { kind: 'appearance', action: 'options' })}
+      </TldrawUiMenuSubmenu>
       {item('outline', outline('title'), { kind: 'cad', action: 'outline' }, true, 'F12')}
       {item('outline-object', outlineObject('title'), { kind: 'cad', action: 'outlineObject' }, true, '$!q')}
       {item('fill', label('fill'), { kind: 'cad', action: 'paint' })}

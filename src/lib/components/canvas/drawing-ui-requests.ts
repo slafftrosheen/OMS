@@ -12,6 +12,7 @@ const commands = ['undo', 'redo', 'duplicate', 'delete', 'group', 'ungroup', 'fr
 const panels = ['properties', 'objects', 'text', 'transform', 'align', 'repeat', 'radial', 'guides'] as const;
 const cad = ['knife', 'nodes', 'convert', 'outline', 'paint', 'outlineObject', 'document', 'importDxf', 'importVector'] as const;
 const objects = ['relative', 'reverse'] as const;
+const appearance = ['copy', 'apply', 'fill', 'outline', 'opacity', 'options'] as const;
 export type DrawingImportEntry = { sequence: number; file: File; dropPoint?: CadPoint };
 export type DrawingImportQueue = {
   entries: readonly DrawingImportEntry[];
@@ -24,6 +25,7 @@ export type DrawingUiRequest =
   | { kind: 'panel'; action: typeof panels[number] }
   | { kind: 'cad'; action: typeof cad[number]; file?: File; dropPoint?: CadPoint }
   | { kind: 'import'; action: 'reviewFiles'; files: File[]; dropPoint?: CadPoint }
+  | { kind: 'appearance'; action: typeof appearance[number] }
   | { kind: 'objects'; action: typeof objects[number] };
 
 export function isDrawingUiRequest(value: unknown): value is DrawingUiRequest {
@@ -46,7 +48,8 @@ export function isDrawingUiRequest(value: unknown): value is DrawingUiRequest {
     if (!request.file || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
   }
   const actions: readonly string[] | undefined = request.kind === 'command' ? commands
-    : request.kind === 'panel' ? panels : request.kind === 'cad' ? cad : request.kind === 'objects' ? objects : undefined;
+    : request.kind === 'panel' ? panels : request.kind === 'cad' ? cad : request.kind === 'objects' ? objects
+      : request.kind === 'appearance' ? appearance : undefined;
   return !!actions?.includes(request.action);
 }
 

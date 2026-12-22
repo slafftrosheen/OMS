@@ -3,6 +3,9 @@ import { locale } from 'svelte-i18n';
 import { get } from 'svelte/store';
 const en = {
   title: 'Copy appearance', copy: 'Copy from selection', apply: 'Apply to selection',
+  finish: 'Return to Pick', sample: 'Sample', brush: 'Apply', sampleHint: 'Click an object to sample its appearance. Esc returns to Pick.',
+  brushHint: 'Click to apply. Shift-click to sample another object. Esc returns to Pick.',
+  sampled: 'Appearance sampled. Click a target or Shift-click another source.',
   hint: 'Copy one object, select targets, then apply the properties you need. Groups apply to every supported member.',
   fill: 'Color & fill', outline: 'Outline', opacity: 'Object opacity', source: 'Copied from',
   native: 'Drawing styles', curve: 'CAD paint', targetCount: '{count} target objects',
@@ -17,6 +20,9 @@ const en = {
 type Key = keyof typeof en;
 const ru: Record<Key, string> = {
   title: 'Копировать оформление', copy: 'Копировать с выделенного', apply: 'Применить к выделенному',
+  finish: 'Вернуться к выбору', sample: 'Взять образец', brush: 'Нанести', sampleHint: 'Щёлкните объект, чтобы взять образец оформления. Esc вернёт инструмент выбора.',
+  brushHint: 'Щелчок применяет оформление. Shift и щелчок берут новый образец. Esc возвращает инструмент выбора.',
+  sampled: 'Образец взят. Щёлкните цель или выберите другой образец с Shift.',
   hint: 'Скопируйте оформление одного объекта, выделите нужные объекты и примените выбранные свойства. В группе изменяются все поддерживаемые объекты.',
   fill: 'Цвет и заливка', outline: 'Контур', opacity: 'Непрозрачность объекта', source: 'Источник',
   native: 'Стили рисунка', curve: 'Оформление CAD', targetCount: 'Объектов: {count}',
@@ -30,6 +36,9 @@ const ru: Record<Key, string> = {
 };
 const lv: Record<Key, string> = {
   title: 'Kopēt noformējumu', copy: 'Kopēt no atlasītā', apply: 'Lietot atlasītajiem',
+  finish: 'Atgriezties pie atlases', sample: 'Paņemt paraugu', brush: 'Lietot', sampleHint: 'Noklikšķiniet uz objekta, lai paņemtu noformējuma paraugu. Esc atgriež atlases rīku.',
+  brushHint: 'Noklikšķiniet, lai lietotu. Turot Shift, noklikšķiniet uz cita parauga. Esc atgriež atlases rīku.',
+  sampled: 'Paraugs paņemts. Noklikšķiniet uz mērķa vai ar Shift izvēlieties citu paraugu.',
   hint: 'Kopējiet viena objekta noformējumu, atlasiet mērķus un lietojiet vajadzīgās īpašības. Grupā tiek mainīti visi atbalstītie objekti.',
   fill: 'Krāsa un aizpildījums', outline: 'Kontūra', opacity: 'Objekta necaurspīdīgums', source: 'Kopēts no',
   native: 'Zīmējuma stili', curve: 'CAD noformējums', targetCount: '{count} mērķa objekti',

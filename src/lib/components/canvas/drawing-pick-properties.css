@@ -34,3 +34,13 @@
   .drawing-pick-origin::before { inset: 9px 11px; }
   .drawing-workspace .drawing-properties .drawing-pick-origin button { width: 22px; height: 18px; }
 }
+
+.drawing-pick-quick { display: grid; flex: none; grid-template-columns: repeat(2, 1fr); gap: 2px; }
+.drawing-workspace .drawing-properties .drawing-pick-quick .drawing-pick-button {
+  width: 26px; min-width: 0; height: 22px; padding: 1px; cursor: pointer;
+}
+.drawing-workspace .drawing-properties .drawing-pick-quick .drawing-pick-button:disabled { cursor: default; }
+.drawing-pick-failure { max-width: 240px; font-size: 11px; line-height: 1.15; white-space: normal; color: var(--error); }
+@media (pointer: coarse) {
+  .drawing-workspace .drawing-properties .drawing-pick-quick .drawing-pick-button { width: 32px; height: 26px; }
+}

@@ -3,13 +3,13 @@ import { isCadNodeEditing } from './cad-node-selection';
 import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
 
 /** Pick uses paint order and the shape's actual contours, including holes and clips. */
-function* pickHits(editor: Editor, point: VecLike, shapes = editor.getCurrentPageRenderingShapesSorted()) {
+function* pickHits(editor: Editor, point: VecLike, shapes = editor.getCurrentPageRenderingShapesSorted(), includeLocked = false) {
   const margin = editor.options.hitTestMargin / editor.getZoomLevel();
   for (let index = shapes.length - 1; index >= 0; index--) {
     const shape = shapes[index];
     if (shape.type === 'group' || !shape.opacity) continue;
     if (!editor.getShapePageBounds(shape)?.containsPoint(point, margin)) continue;
-    if (editor.isShapeOrAncestorLocked(shape)) continue;
+    if (!includeLocked && editor.isShapeOrAncestorLocked(shape)) continue;
     if (editor.findShapeAncestor(shape, ancestor => ancestor.opacity === 0)) continue;
     const inside = shape.type !== 'frame';
     if (editor.isPointInShape(shape, point, { margin, hitInside: inside })) {
@@ -26,8 +26,8 @@ function* pickHits(editor: Editor, point: VecLike, shapes = editor.getCurrentPag
   }
 }
 
-export function firstDrawingPickHit(editor: Editor, point: VecLike): TLShape | undefined {
-  for (const shape of pickHits(editor, point)) return shape;
+export function firstDrawingPickHit(editor: Editor, point: VecLike, includeLocked = false): TLShape | undefined {
+  for (const shape of pickHits(editor, point, editor.getCurrentPageRenderingShapesSorted(), includeLocked)) return shape;
   return undefined;
 }
 

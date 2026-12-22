@@ -14,6 +14,7 @@ import {CadCircleTool,CadDimensionTool,CadHorizontalDimensionTool,CadVerticalDim
 import {CadAngularDimensionTool} from './CadAngularDimensionTool';
 import {CadRectangleTool,CadEllipseTool,CadPentagonTool,CadStarTool,CadTriangleTool,CadDiamondTool} from './CadBoxTool';
 import { CadKnifeTool } from './CadKnifeTool';
+import { DrawingEyedropperTool } from './DrawingEyedropperTool';
 import { CadSegmentTrimTool } from './CadSegmentTrimTool';
 import { CadGuideTool } from './CadGuideTool';
 import { CadBSplineTool } from './CadBSplineTool';
@@ -386,7 +387,7 @@ export function CanvasApp({
                     snapshot={initialSnapshot as any}
                     cameraOptions={DRAWING_CAMERA_OPTIONS}
                     shapeUtils={customShapeUtils}
-                    tools={[CadKnifeTool, CadSegmentTrimTool, CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadBSplineTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool, CadCurveThreePointTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
+                    tools={[CadKnifeTool, CadSegmentTrimTool, DrawingEyedropperTool, CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadBSplineTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool, CadCurveThreePointTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
                     onMount={handleMount}
                     hideUi={hideUI}
                     components={drawingUi}

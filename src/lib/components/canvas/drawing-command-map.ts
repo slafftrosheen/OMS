@@ -278,7 +278,7 @@ export const drawingToolTargets = {
   'fx-repeat': { kind: 'command', command: 'repeat' },
   'fx-radial': { kind: 'command', command: 'radial' },
   'fx-shaping': { kind: 'command', command: 'shaping' },
-  eyedropper: { kind: 'command', command: 'copyProperties' },
+  eyedropper: { kind: 'editor', tool: 'eyedropper' },
   paint: { kind: 'command', command: 'paint' },
   outline: { kind: 'command', command: 'outline' },
   'gradient-fill': { kind: 'command', command: 'gradientFill' },

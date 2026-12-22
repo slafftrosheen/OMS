@@ -8,6 +8,9 @@ import {
   type DrawingGuide, type DrawingGuideGeometry, type DrawingGuideChange, type DrawingGuideErrorCode,
 } from './drawing-guides';
 import type { GuideReferenceRequest } from './CadGuideTool';
+import { DrawingGuideLayout } from './DrawingGuideLayout';
+import { drawingPageBounds } from './drawing-pages';
+import { selectionGuideFrame } from './drawing-guide-layout';
 import { useGuideText } from './guide-copy';
 import { bisectDrawingGuides, divideParallelGuides, drawingGuidesFromSelection, middleDrawingGuide, parallelGuideCopies, type DrawingGuideBisectors } from './drawing-guide-construction';
 
@@ -260,6 +263,14 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
         <button type="submit" data-testid="drawing-guide-add">{t('add')}</button>
       </fieldset>
     </form>
+    <DrawingGuideLayout key={state.pageId} settings={settings} edges={construction.edges} existing={state.guides.guides}
+      disabled={geometryDisabled} add={(source, frame, guides) => {
+        const current = source === 'page' ? drawingPageBounds(editor) : selectionGuideFrame(drawingGuidesFromSelection(editor).edges);
+        if (!current || current.x !== frame.x || current.y !== frame.y || current.w !== frame.w || current.h !== frame.h) {
+          setMessage('constructionChanged'); return;
+        }
+        apply({ kind: 'add-many', guides });
+      }} />
     <details className="drawing-guide-construction">
       <summary>{t('fromArtwork')}</summary>
       <fieldset className="drawing-workbench-fields" disabled={geometryDisabled || !available}>

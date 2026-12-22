@@ -2,6 +2,9 @@ import { useSyncExternalStore } from 'react';
 import { get } from 'svelte/store';
 import { locale } from 'svelte-i18n';
 export const enTransform = {
+  quickTransform:'Transform at reference point', shiftCopy:'Shift-click to transform a copy',
+  'rotate-left':'Rotate 90° counterclockwise', 'rotate-right':'Rotate 90° clockwise',
+  'flip-horizontal':'Mirror horizontally', 'flip-vertical':'Mirror vertically',
   incremental:'Relative position and rotation', relativeAngle:'Rotation increment', xOffset:'X offset', yOffset:'Y offset', scalePercent:'Scale by percentage', length:'Line length', bearing:'Line direction from start',
   skew:'Skew curves', rotation:'Rotation / copies',
   title:'Transformations', position:'Position', scale:'Scale / size', reference:'Reference point', relative:'Relative position', percent:'Percentage', dimensions:'Overall dimensions', proportionsLabel:'Keep proportions', x:'X', y:'Y', width:'Width', height:'Height', copies:'Additional copies', preview:'Review transformation', apply:'Apply transformation', original:'Original', result:'Result', objects:'New objects (including group children)', done:'Transformation applied.',
@@ -14,6 +17,9 @@ export const enTransform = {
 };
 type Copy = Record<keyof typeof enTransform,string>;
 const lv:Copy = {
+  quickTransform:'Pārveidot ap atskaites punktu', shiftCopy:'Turiet Shift un klikšķiniet, lai pārveidotu kopiju',
+  'rotate-left':'Pagriezt par 90° pretēji pulksteņrādītāja virzienam', 'rotate-right':'Pagriezt par 90° pulksteņrādītāja virzienā',
+  'flip-horizontal':'Spoguļot horizontāli', 'flip-vertical':'Spoguļot vertikāli',
   incremental:'Relatīvais novietojums un pagrieziens', relativeAngle:'Pagrieziena solis', xOffset:'Nobīde X', yOffset:'Nobīde Y', scalePercent:'Mērogot procentos', length:'Līnijas garums', bearing:'Līnijas virziens no sākumpunkta',
   skew:'Līkņu sašķiebšana', rotation:'Pagriešana / kopijas',
   title:'Transformācijas',position:'Novietojums',scale:'Mērogs / izmērs',reference:'Atskaites punkts',relative:'Relatīvs novietojums',percent:'Procenti',dimensions:'Kopējie izmēri',proportionsLabel:'Saglabāt proporcijas',x:'X',y:'Y',width:'Platums',height:'Augstums',copies:'Papildu kopijas',preview:'Pārbaudīt transformāciju',apply:'Lietot transformāciju',original:'Oriģināls',result:'Rezultāts',objects:'Jauni objekti (ieskaitot grupu saturu)',done:'Transformācija lietota.',
@@ -23,6 +29,9 @@ const lv:Copy = {
   'top-left':'Augšā pa kreisi',top:'Augšā centrā','top-right':'Augšā pa labi',left:'Vidū pa kreisi',center:'Centrā',right:'Vidū pa labi','bottom-left':'Apakšā pa kreisi',bottom:'Apakšā centrā','bottom-right':'Apakšā pa labi'
 };
 const ru:Copy = {
+  quickTransform:'Преобразование относительно опорной точки', shiftCopy:'Щёлкните с Shift, чтобы преобразовать копию',
+  'rotate-left':'Повернуть на 90° против часовой стрелки', 'rotate-right':'Повернуть на 90° по часовой стрелке',
+  'flip-horizontal':'Отразить по горизонтали', 'flip-vertical':'Отразить по вертикали',
   incremental:'Относительное смещение и поворот', relativeAngle:'Угол поворота относительно текущего', xOffset:'Смещение по X', yOffset:'Смещение по Y', scalePercent:'Масштаб в процентах', length:'Длина отрезка', bearing:'Направление от начала отрезка',
   skew:'Наклон кривых', rotation:'Поворот / копии',
   title:'Преобразования',position:'Положение',scale:'Масштаб / размер',reference:'Опорная точка',relative:'Относительное положение',percent:'Проценты',dimensions:'Общие размеры',proportionsLabel:'Сохранять пропорции',x:'X',y:'Y',width:'Ширина',height:'Высота',copies:'Дополнительные копии',preview:'Проверить преобразование',apply:'Применить преобразование',original:'Оригинал',result:'Результат',objects:'Новые объекты (включая содержимое групп)',done:'Преобразование применено.',

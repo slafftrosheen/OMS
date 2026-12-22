@@ -10,6 +10,7 @@ import { useDrawingText } from './drawing-copy';
 import { DrawingIcon } from './drawing-icons';
 import { useTransformText } from './transform-copy';
 import { readPickLine, editPickLine } from './drawing-pick-line';
+import { applyPickQuickTransform, pickQuickActions, pickQuickAvailability } from './drawing-pick-quick-transform';
 import './drawing-pick-properties.css';
 
 type Field = 'x' | 'y' | 'w' | 'h' | 'rotation';
@@ -175,12 +176,14 @@ export function DrawingPickProperties({settings, anchor, onAnchor, proportional,
   const t = useTransformText();
   const [relative, setRelative] = useState(false);
   const [percent, setPercent] = useState(false);
+  const [failedVersion, setFailedVersion] = useState('');
   const state = useValue('Pick selection properties', () => {
     const ids = editor.getSelectedShapeIds(), shape = editor.getOnlySelectedShape();
     const batch = ids.length > 1 || shape?.type === 'group';
     const values = ids.length && (batch ? batchGeometry(editor, settings, anchor) : getCadSelection(editor, settings, anchor));
     const util = shape && editor.getShapeUtil(shape);
     return {page:editor.getCurrentPageId(), ids:ids.join('|'), batch, values:values || null, line:readPickLine(editor, settings),
+      quick: values ? pickQuickAvailability(editor) : null,
       resize:batch || !!(shape && util?.canResize(shape)), rotate:batch || !!(shape && (shape.type === 'cad-arc' || !util?.hideRotateHandle(shape))),
       fixed:!!(shape && !batch && util?.isAspectRatioLocked(shape))};
   }, [editor, settings, anchor]);
@@ -220,6 +223,21 @@ export function DrawingPickProperties({settings, anchor, onAnchor, proportional,
     <button type="button" className="drawing-pick-button" title={t('scalePercent')} aria-label={t('scalePercent')}
       aria-pressed={percent} onClick={() => setPercent(!percent)} disabled={disabled || !state.resize}>%</button>
     <div className="drawing-pick-part">{field('rotation')}</div>
+    <div className="drawing-pick-quick drawing-pick-part" role="group" aria-label={t('quickTransform')}>
+      {pickQuickActions.map(action => {
+        const enabled = action.startsWith('rotate') ? state.quick?.rotate : state.quick?.mirror;
+        const hint = [t(action), cad(anchorLabels[anchor]), t('shiftCopy')].join(' · ');
+        return <button key={action} type="button" className="drawing-pick-button" data-testid={`drawing-pick-${action}`}
+          aria-label={t(action)} title={hint} disabled={disabled || !enabled}
+          onClick={event => {
+            const success = editor.getCurrentPageId() === state.page && editor.getSelectedShapeIds().join('|') === state.ids &&
+              applyPickQuickTransform(editor, action, anchor, event.shiftKey);
+            setFailedVersion(success ? '' : version);
+            if (success) editor.focus();
+          }}><DrawingIcon name={action} size={16}/></button>;
+      })}
+    </div>
+    {failedVersion === version && <span className="drawing-pick-failure" role="alert">{t('failed')}</span>}
     {state.line && <div className="drawing-pick-pair drawing-pick-part">
       {(['length','bearing'] as const).map(key => <PickValue key={JSON.stringify([version,key,state.line!.start,state.line!.end])}
         name={t(key)+' ('+(key === 'length' ? unit : '°')+')'} symbol={key === 'length' ? 'L' : '↗'}

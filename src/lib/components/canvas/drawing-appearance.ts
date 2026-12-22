@@ -57,17 +57,18 @@ export function canCopyDrawingAppearance(editor: Editor): boolean {
 }
 /** Copy is read-only, including locked reference artwork. No shape ids, fonts,
  * text content, links, assets or geometries are retained in the clipboard. */
-export function copyDrawingAppearance(editor: Editor): DrawingAppearanceResult {
+export function copyDrawingAppearance(editor: Editor, sourceId?: TLShapeId): DrawingAppearanceResult {
   try {
-    const shape = editor.getOnlySelectedShape(); if (!shape) return { ok: false, error: 'sourceRequired' };
+    const shape = sourceId ? editor.getShape(sourceId) : editor.getOnlySelectedShape();
+    if (!shape || sourceId && editor.getAncestorPageId(shape) !== editor.getCurrentPageId()) return { ok: false, error: 'sourceRequired' };
     clipboards.set(editor, freeze(structuredClone(capture(shape))));
     listeners.get(editor)?.forEach(listener => listener());
     return { ok: true, count: 1 };
   } catch { return { ok: false, error: 'sourceRequired' }; }
 }
-function targets(editor: Editor): TLShape[] {
+function targets(editor: Editor, selected = editor.getSelectedShapeIds()): TLShape[] {
   if (editor.getInstanceState().isReadonly) throw new Error('protected');
-  const selected = editor.getSelectedShapeIds(); if (!selected.length) throw new Error('targetRequired');
+  if (!selected.length) throw new Error('targetRequired');
   const result: TLShape[] = [];
   for (const id of editor.getShapeAndDescendantIds(selected)) {
     const shape = editor.getShape(id);
@@ -132,12 +133,12 @@ function updateFor(shape: TLShape, source: DrawingAppearance, fields: DrawingApp
   }
   return update;
 }
-function prepare(editor: Editor, fields?: DrawingAppearanceFields) {
+function prepare(editor: Editor, fields?: DrawingAppearanceFields, ids?: TLShapeId[]) {
   const source = getDrawingAppearance(editor); if (!source) throw new Error('noClipboard');
   const chosen = fields ?? source.available;
   if (!chosen.fill && !chosen.outline && !chosen.opacity) throw new Error('fieldsRequired');
   if (Object.keys(chosen).some(key => chosen[key as keyof DrawingAppearanceFields] && !source.available[key as keyof DrawingAppearanceFields])) throw new Error('incompatible');
-  const shapes = targets(editor), updates = shapes.map(shape => updateFor(shape, source, chosen));
+  const shapes = targets(editor, ids), updates = shapes.map(shape => updateFor(shape, source, chosen));
   const changed = updates.filter((u, i) => !same(u.props ?? {}, Object.fromEntries(Object.keys(u.props ?? {}).map(k => [k, (shapes[i].props as any)[k]]))) ||
     u.meta && !same(u.meta, shapes[i].meta) || u.opacity !== undefined && u.opacity !== shapes[i].opacity);
   return { shapes, updates: changed };
@@ -155,13 +156,30 @@ export function applyDrawingAppearance(editor: Editor, fields?: DrawingAppearanc
   try {
     prepare(editor, fields);
     const ids = expectedIds ?? [...editor.getSelectedShapeIds()];
-    editor.complete(); editor.setCurrentTool('select');
+    editor.complete();
+    if (editor.getCurrentToolId?.() !== 'eyedropper') editor.setCurrentTool('select');
     const current = editor.getSelectedShapeIds();
     if (current.length !== ids.length || !current.every(id => ids.includes(id))) throw new Error('selectionChanged');
-    const { shapes, updates } = prepare(editor, fields);
+    return commitAppearance(editor, fields);
+  } catch (error) { return errorResult(error); }
+}
+
+/** A brush click targets one visible leaf without selecting it or leaving the tool.
+ * Keep using the same validation, atomic write and rollback as the docker. */
+export function applyDrawingAppearanceAt(editor: Editor, shape: TLShape, fields: DrawingAppearanceFields): DrawingAppearanceResult {
+  if (editor.getCurrentToolId() !== 'eyedropper' || shape.type === 'group' ||
+      editor.getShape(shape.id) !== shape || editor.getAncestorPageId(shape) !== editor.getCurrentPageId())
+    return { ok: false, error: 'selectionChanged' };
+  return commitAppearance(editor, fields, [shape.id]);
+}
+
+function commitAppearance(editor: Editor, fields?: DrawingAppearanceFields, ids?: TLShapeId[]): DrawingAppearanceResult {
+  try {
+    const { shapes, updates } = prepare(editor, fields, ids);
     if (!updates.length) return { ok: true, count: 0 };
+    const byId = new Map(updates.map(update => [update.id, update]));
     const expected = shapes.map(shape => {
-      const patch = updates.find(u => u.id === shape.id);
+      const patch = byId.get(shape.id);
       return patch ? { ...shape, ...patch, props: { ...shape.props, ...patch.props } } : shape;
     });
     const before = JSON.stringify(editor.store?.getStoreSnapshot() ?? editor.getCurrentPageShapesSorted()).length;

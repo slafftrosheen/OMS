@@ -17,6 +17,9 @@ import {CadPointEntry} from './CadPointEntry';
 import {newCadOutlineMeta} from './drawing-outline-defaults';
 import {RepeatGrid} from './RepeatGrid';
 import {DrawingAppearancePanel} from './DrawingAppearancePanel';
+import { DrawingEyedropperBar } from './DrawingEyedropperBar';
+import { appearanceBrush } from './DrawingEyedropperTool';
+import { applyDrawingAppearance, copyDrawingAppearance } from './drawing-appearance';
 import {useAppearanceText} from './appearance-copy';
 import {DrawingFindReplacePanel} from './DrawingFindReplacePanel';
 import {useFindReplaceText} from './find-replace-copy';
@@ -832,6 +835,7 @@ export function DrawingChrome() {
     closeMenus();
   }
   function openAppearance() {
+    if (editor.getCurrentToolId() === 'eyedropper') editor.setCurrentTool('select');
     context?.setPanel('properties');
     setAppearanceFocusRequest(value => value + 1);
     closeMenus();
@@ -892,6 +896,18 @@ export function DrawingChrome() {
         setDrawingImports(current => new Map(current).set(pageId, [...(current.get(pageId) ?? []), ...incoming]));
         focusCad('files');
       }
+      else if (request.kind === 'appearance') {
+        if (request.action === 'options') { openAppearance(); return; }
+        if (!editor.isIn('select.idle') || editor.getInstanceState().isReadonly) return;
+        const action = request.action;
+        const result = action === 'copy' ? copyDrawingAppearance(editor) :
+          applyDrawingAppearance(editor, action === 'apply' ? undefined :
+            { fill: action === 'fill', outline: action === 'outline', opacity: action === 'opacity' });
+        const message = appearanceLabel(result.ok === false ? result.error :
+          action === 'copy' ? 'copied' : result.count ? 'applied' : 'unchanged');
+        flash(message);
+        setNotice(result.ok ? '' : message);
+      }
       else if (request.kind === 'objects') {
         if (request.action === 'reverse') reverseObjectOrder(); else openObjectOrder();
       }
@@ -903,7 +919,7 @@ export function DrawingChrome() {
     };
     container.addEventListener(DRAWING_UI_REQUEST, requested);
     return () => container.removeEventListener(DRAWING_UI_REQUEST, requested);
-  }, [editor, context?.setPanel, label]);
+  }, [editor, context?.setPanel, label, appearanceLabel]);
   function menuSummary(name: string, text: string) {
     return <summary aria-expanded={openMenu === name}
       onPointerEnter={event => {
@@ -1305,7 +1321,7 @@ export function DrawingChrome() {
   const toolActive = (tool: DrawingToolId) => {
     if (tool === 'nodes') return nodeEditing;
     if (tool === 'free-transform') return skewMode;
-    if (['fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping', 'eyedropper', 'outline'].includes(tool)) return false;
+    if (['fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping', 'outline'].includes(tool)) return false;
     if (tool === 'select') return controls.tool === 'select' && !nodeEditing && !skewMode;
     if (tool === 'clipart') return panel === 'clipart';
     if (tool === 'cad-measure-tools') return panel === 'measure';
@@ -1627,7 +1643,12 @@ export function DrawingChrome() {
       limit: 'trimLimit', changed: 'trimChanged'
     } as const)[issue] : 'trimHover';
   }, [editor]);
-  const statusText = trimStatus ? words.ui[trimStatus] : knifeHint ? knifeHint : controls.tool === 'cad-guide-two' ? guideLabel(guideHint) : freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
+  const brushHint = useValue('Eyedropper status', () => {
+    if (editor.getCurrentToolId() !== 'eyedropper') return null;
+    const brush = appearanceBrush(editor).get();
+    return brush.notice ?? (brush.phase === 'apply' ? 'brushHint' : 'sampleHint');
+  }, [editor]);
+  const statusText = brushHint ? appearanceLabel(brushHint) : trimStatus ? words.ui[trimStatus] : knifeHint ? knifeHint : controls.tool === 'cad-guide-two' ? guideLabel(guideHint) : freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
 
   return <>
     {portal('commands', <>
@@ -1716,7 +1737,8 @@ export function DrawingChrome() {
           {drawingShapingCommands.map(id => <ToolButton key={id} icon={drawingCommands[id].icon} label={words.commands[id]}
             disabled={id === 'boundary' && !shapingSources.boundary} onClick={() => commandRef.current(id)} testId={`drawing-pick-${id}`}/>)}
         </div>}
-      {selectedText ? <SelectedTextProperties key={state.selected.join('|')} shapes={selectedText} disabled={!controls.canEditSelection}
+      {controls.tool === 'eyedropper' ? <DrawingEyedropperBar />
+      : selectedText ? <SelectedTextProperties key={state.selected.join('|')} shapes={selectedText} disabled={!controls.canEditSelection}
         onEdit={() => setPanel('text')} onOutlines={() => focusCad('convert')} onFonts={focusFonts} />
       : nextText ? <NextTextProperties disabled={!controls.canStyle} onFonts={focusFonts} />
       : controls.tool === 'cad-freehand' ? <><DrawingFreehandControls compact /><ToolButton icon="pen" label={penLabel('title')} onClick={() => setPanel('pen')} testId="drawing-property-pen" /></>
