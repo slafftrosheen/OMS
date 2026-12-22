@@ -2,6 +2,8 @@ import {useSyncExternalStore} from 'react';
 import {get} from 'svelte/store';
 import {locale} from 'svelte-i18n';
 const en={
+  selectNodes:'Select nodes', activeContour:'Active contour', endpoints:'Open endpoints', invert:'Invert selection',
+  selectNodesHint:'Select nodes by type across the object, or select the contour of the last active node.',
   splineInspector:'Drag the polygon controls or enter their coordinates on the Shape property bar. Toggle B-spline controls there to return to Bézier nodes.', splineControls:'B-spline controls', recoverSpline:'Recover B-spline controls', controlNumber:'Control point number', splineX:'Control X', splineY:'Control Y', insertControl:'Insert control between neighbours', removeControl:'Remove selected controls',
   joinNodes:'Join two nodes', breakNodes:'Break at selected nodes',
   joinHint:'Join two open ends at their midpoint. To join separate objects, combine them first.',
@@ -21,6 +23,8 @@ const en={
 };
 type Key=keyof typeof en;
 const ru:Record<Key,string>={
+  selectNodes:'Выбор узлов', activeContour:'Активный контур', endpoints:'Концы открытых контуров', invert:'Обратить выделение',
+  selectNodesHint:'Выберите узлы по типу во всём объекте или контур последнего выбранного узла.',
   splineInspector:'Перетащите управляющие точки или введите их координаты на панели свойств инструмента «Форма». Отключите там управляющие точки B-сплайна, чтобы вернуться к узлам Безье.', splineControls:'Управляющие точки B-сплайна', recoverSpline:'Восстановить точки B-сплайна', controlNumber:'Номер управляющей точки', splineX:'X управляющей точки', splineY:'Y управляющей точки', insertControl:'Вставить точку между соседними', removeControl:'Удалить выбранные точки',
   joinNodes:'Соединить два узла', breakNodes:'Разорвать кривую в выбранных узлах',
   joinHint:'Совместить два конца в их средней точке. Сначала объедините объекты, если концы принадлежат разным объектам.',
@@ -39,6 +43,8 @@ const ru:Record<Key,string>={
   protected:'Узлы заблокированы или доступны только для чтения.',unchanged:'Узлы уже находятся в этом положении.',before:'Исходное',after:'Результат',node:'Контур : узел'
 };
 const lv:Record<Key,string>={
+  selectNodes:'Atlasīt mezglus', activeContour:'Aktīvais kontūrs', endpoints:'Atvērto kontūru galapunkti', invert:'Apvērst atlasi',
+  selectNodesHint:'Atlasiet noteikta tipa mezglus visā objektā vai pēdējā atlasītā mezgla kontūru.',
   splineInspector:'Velciet kontrolpunktus vai ievadiet to koordinātas formas rīka īpašību joslā. Lai atgrieztos pie Bezjē mezgliem, joslā izslēdziet B-splaina kontrolpunktus.', splineControls:'B-splaina kontrolpunkti', recoverSpline:'Atjaunot B-splaina kontrolpunktus', controlNumber:'Kontrolpunkta numurs', splineX:'Kontrolpunkta X', splineY:'Kontrolpunkta Y', insertControl:'Ievietot kontrolpunktu starp blakuspunktiem', removeControl:'Dzēst atlasītos kontrolpunktus',
   joinNodes:'Savienot divus mezglus', breakNodes:'Pārraut līkni atlasītajos mezglos',
   joinHint:'Savienot divus galamezglus to viduspunktā. Ja tie pieder dažādiem objektiem, vispirms apvienojiet objektus.',

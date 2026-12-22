@@ -4,7 +4,9 @@ import { getSelectedCadNodes, selectedCadSegments, setSelectedCadNodes } from '.
 import { breakCadNodes, cadNodeBreaks, joinCadEndpoints, type NodeIndex } from './cad-node-topology';
 import { getDefaultColorTheme, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
-import { cadMmPerPixel, cadPointToCanvas, canvasPointToCad, validateCadSettings, type CadSettings } from './cad-settings';
+import { cadMmPerPixel, cadPointToCanvas, canvasPointToCad, unitLengthToCanvas, validateCadSettings, type CadSettings } from './cad-settings';
+import { divisionParameters, SEGMENT_LENGTH_TOLERANCE_MM, type SegmentDivision } from './cad-segment-division';
+import { canWriteCadSnapSettings } from './cad-snap-settings';
 import { resolveCadDraftPoint } from './cad-polyline-draft';
 import {
   CAD_CURVE_NODE_LIMIT,
@@ -248,6 +250,38 @@ export function splitCadCurveSegment(editor: Editor, ci: number, ni: number, t =
   if (!Number.isFinite(t) || t <= 0 || t >= 1 || !Number.isInteger(ci) || !Number.isInteger(ni)) return false;
   return editCurve(editor, contours => splitSegment(contours[ci], ni, t));
 }
+/** Divide the active outgoing edge. One edit covers every new anchor, including
+ * the closing edge of a compound contour. Parent transforms are rigid. */
+export function divideCadCurveSegment(editor: Editor, settings: CadSettings, ci: number, ni: number,
+  mode: SegmentDivision, value: number): boolean {
+  const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+  if (shape?.type !== 'cad-bezier' || !validateCadSettings(settings) || !canWriteCadSnapSettings(editor) ||
+      editingBSpline(editor) || editor.getBindingsInvolvingShape(shape.id).length) return false;
+  const active = getSelectedCadNodes(editor).at(-1);
+  if (!active || active.contourIndex !== ci || active.nodeIndex !== ni) return false;
+  const added = mode === 'parts' ? value - 1 : 1;
+  if (!Number.isInteger(added) || added < 1 ||
+      shape.props.contours.reduce((n, c) => n + c.nodes.length, 0) + added > CAD_CURVE_NODE_LIMIT) return false;
+  const applied = editCurve(editor, contours => {
+    const contour = contours[ci], nodes = contour.nodes;
+    if (!contour.closed && ni === nodes.length - 1) throw new CadOperationError('segment');
+    const parameters = divisionParameters(nodes[ni], nodes[(ni + 1) % nodes.length], mode,
+      mode === 'parts' ? value : unitLengthToCanvas(value, settings), SEGMENT_LENGTH_TOLERANCE_MM / cadMmPerPixel(settings));
+    // Keep splitting the left remainder, whose parameter range is [0, end].
+    let end = 1;
+    for (let i = parameters.length - 1; i >= 0; i--) {
+      splitSegment(contour, ni, parameters[i] / end);
+      end = parameters[i];
+    }
+    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
+        JSON.stringify(contours).length - JSON.stringify(shape.props.contours).length > 1_900_000)
+      throw new CadOperationError('save-limit');
+  });
+  if (applied) setSelectedCadNodes(editor, Array.from({ length: added }, (_, i) =>
+    ({ contourIndex: ci, nodeIndex: ni + 1 + i })));
+  return applied;
+}
+
 /** Keep the start fixed; move the following anchor in physical document axes. */
 export function setCadStraightSegment(editor: Editor, settings: CadSettings, ci: number, ni: number, length: number, angle: number): boolean {
   if (!validateCadSettings(settings) || !Number.isInteger(ci) || !Number.isInteger(ni)) return false;
@@ -305,7 +339,9 @@ export function nudgeCadCurveNodes(editor: Editor, dx: number, dy: number): bool
   }, true);
 }
 export function setCadCurveClosed(editor: Editor, ci: number, closed: boolean): boolean {
-  return editCurve(editor, (contours) => {
+  const selected = getSelectedCadNodes(editor);
+  let merged = -1;
+  const applied = editCurve(editor, (contours) => {
     const contour = contours[ci];
     if (!contour || typeof closed !== 'boolean') throw new Error('contour');
     if (closed && !contour.closed && contour.nodes.length > 2) {
@@ -315,11 +351,23 @@ export function setCadCurveClosed(editor: Editor, ci: number, closed: boolean): 
       // endpoints that are merely near each other.
       if (first.x === last.x && first.y === last.y) {
         first.inX = last.inX; first.inY = last.inY; first.mode = 'corner';
+        merged = contour.nodes.length - 1;
         contour.nodes.pop();
       }
     }
     contour.closed = closed;
   });
+  if (applied) {
+    // When the seam rejoins, the more recently picked endpoint wins. Keep
+    // the active node last even when both copies of the seam were selected.
+    let seam = -1;
+    selected.forEach((n, i) => { if (n.contourIndex === ci && (n.nodeIndex === 0 || n.nodeIndex === merged)) seam = i; });
+    setSelectedCadNodes(editor, merged < 0 ? selected : selected.flatMap((n, i) => {
+      if (n.contourIndex !== ci || n.nodeIndex !== 0 && n.nodeIndex !== merged) return [n];
+      return i === seam ? [{ ...n, nodeIndex: 0 }] : [];
+    }));
+  }
+  return applied;
 }
 /** Open the chosen seams and split open subpaths without replacing the source object. */
 export function breakCadCurveNodes(editor: Editor, nodes: readonly NodeIndex[] = getSelectedCadNodes(editor)) {

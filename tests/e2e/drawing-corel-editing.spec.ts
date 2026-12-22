@@ -292,6 +292,64 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(async () => artwork(page)).toEqual(before);
   });
 
+  test(`${mode} filters compound nodes and rejects a stale multi-corner preview`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    await page.getByTestId('drawing-object-tree').getByRole('treeitem', { name: 'Letter A', exact: true }).click();
+    const before = await artwork(page);
+    await page.getByTestId('drawing-tool-nodes').click();
+    const filter = page.getByTestId('drawing-node-selection');
+    await filter.selectOption('all');
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('8');
+    await filter.selectOption('contour');
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('4');
+    await filter.selectOption('invert');
+    await page.getByTestId('drawing-property-node-corners').click();
+    const panel = page.getByTestId('vector-corners');
+    await expect(panel.getByTestId('corner-scope')).toHaveValue('selected');
+    await expect(panel.getByTestId('corner-targets')).toContainText('4');
+    await panel.getByLabel('Corner type', { exact: true }).selectOption('chamfer');
+    await panel.getByTestId('corner-preview').click();
+    await panel.getByTestId('corner-inspect').selectOption('2');
+    const apply = panel.getByTestId('vector-apply');
+    await expect(apply).toBeEnabled();
+    await filter.selectOption('invert');
+    await expect(apply).toBeDisabled();
+    expect(await artwork(page)).toEqual(before);
+    await panel.getByTestId('corner-preview').click();
+    await apply.click();
+    await expect.poll(async () => (await artwork(page)).find((shape: any) => shape.id === 'shape:corel-a')
+      .props.contours.map((c: any) => c.nodes.length)).toEqual([8, 4]);
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('4');
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} divides the active edge by length and clears the node inspector safely`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    await page.getByTestId('drawing-object-tree').getByRole('treeitem', { name: 'Letter A', exact: true }).click();
+    const before = await artwork(page);
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-property-node-coordinates').click();
+    const panel = page.getByTestId('drawing-cad-nodes');
+    await panel.getByTestId('node-division-method').selectOption('parts');
+    const parts = panel.getByTestId('node-division-value'), apply = panel.getByTestId('node-division-apply');
+    await parts.fill('2.5');
+    await expect(apply).toBeDisabled();
+    await parts.fill('4');
+    await expect(panel.getByTestId('node-division-length')).toContainText('10.5833 mm');
+    await parts.press('Enter');
+    await expect.poll(async () => (await artwork(page)).find((shape: any) => shape.id === 'shape:corel-a')
+      .props.contours[0].nodes.slice(1, 4).map((n: any) => n.x)).toEqual([40, 80, 120]);
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('3');
+    await page.getByTestId('drawing-node-selection').selectOption('clear');
+    await expect(page.getByTestId('drawing-property-node-corners')).toBeDisabled();
+    await expect(apply).toHaveCount(0);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => artwork(page)).toEqual(before);
+  });
+
   test(`${mode} subdivides selected compound edges from the Shape property bar`, async ({ page }) => {
     await load(page, mode);
     await page.getByTestId('drawing-objects-toggle').click();

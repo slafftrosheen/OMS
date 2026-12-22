@@ -6,15 +6,21 @@ export interface CurveLengthBudget { remaining: number }
 function spend(budget: CurveLengthBudget) { if (--budget.remaining < 0) throw new Error('measurement-limit'); }
 
 /** Chord and control-polygon lengths bound a Bézier's true length. */
-export function cubicLength(points: CadPoint[], tolerance: number, budget: CurveLengthBudget = { remaining: 100000 }, depth = 0): number {
+export function cubicLength(points: CadPoint[], tolerance: number, budget: CurveLengthBudget = { remaining: 100000 },
+  depth = 0, onSpan?: (points: CadPoint[], length: number, parameterWidth: number) => void): number {
   spend(budget);
   const lower = distance(points[0], points[3]);
   const upper = distance(points[0], points[1]) + distance(points[1], points[2]) + distance(points[2], points[3]);
   if (!Number.isFinite(upper) || !Number.isFinite(tolerance) || tolerance <= 0) throw new Error('measurement-invalid');
-  if (upper - lower <= tolerance * 2) return (upper + lower) / 2;
+  if (upper - lower <= tolerance * 2) {
+    const length = (upper + lower) / 2;
+    onSpan?.(points, length, 2 ** -depth);
+    return length;
+  }
   if (depth >= 24) throw new Error('measurement-limit');
   const [a, b] = splitCubic(points);
-  return cubicLength(a, tolerance / 2, budget, depth + 1) + cubicLength(b, tolerance / 2, budget, depth + 1);
+  return cubicLength(a, tolerance / 2, budget, depth + 1, onSpan) +
+    cubicLength(b, tolerance / 2, budget, depth + 1, onSpan);
 }
 
 /** Adaptive integration of the analytic ellipse, without converting it to curves. */

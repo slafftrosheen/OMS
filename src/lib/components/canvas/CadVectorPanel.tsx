@@ -31,8 +31,8 @@ import {
 import { MAX_PDF_BLEED_MM } from "./cad-vector-export";
 import { drawingPageBounds } from "./drawing-pages";
 import { prepareCorners } from "./cad-corners";
-import { prepareNodeCorner, applyNodeCorner, type CadNodeCornerPlan } from './cad-node-corners';
-import { getSelectedCadNode, setCadNodeEditing } from './cad-node-selection';
+import { prepareNodeCorner, prepareSelectedNodeCorners, applyNodeCorner, type CadNodeCornerPlan } from './cad-node-corners';
+import { getSelectedCadNodes, isCadNodeEditing, setCadNodeEditing } from './cad-node-selection';
 import { getOrderBridge } from './state-bridge';
 import { prepareCdrOriginal, recordCdrImport } from './cad-cdr-source';
 import { useVectorText, vectorError } from "./cad-vector-copy";
@@ -46,7 +46,9 @@ type Props = {
   disabled: boolean;
   focusSequence?: number;
 };
-type Review = { plan: CadPlan; key: string; original?: string; originalContours?: CadPlan['contours']; previewBounds?: ReturnType<typeof curveBounds> };
+type Review = { plan: CadPlan; key: string; original?: string; originalContours?: CadPlan['contours']; previewBounds?: ReturnType<typeof curveBounds>;
+  corners?: Array<{ contourIndex: number; nodeIndex: number; bounds: ReturnType<typeof curveBounds> }>;
+};
 type VectorImportImages = ReturnType<typeof createVectorImportImages>;
 function Field({
   label,
@@ -144,22 +146,37 @@ function Preview({
 }) {
   const editor = useEditor(),
     t = useVectorText();
+  const [detail, setDetail] = useState(0);
+  const corners = review.corners;
   const [ack, setAck] = useState(false),
     [failed, setFailed] = useState(false);
   useEffect(() => {
     setAck(false);
     setFailed(false);
+    setDetail(0);
   }, [review]);
   const { plan } = review;
   const nativeArc = plan.shapes?.length === 1 && plan.shapes[0].type === 'cad-arc' ? plan.shapes[0] : null;
   const arc = nativeArc ? nativeArc.props as unknown as CadArcGeometry : null;
   const analyticBounds = nativeArc && arc ? cadArcBounds(arc, nativeArc, nativeArc.rotation ?? 0) : null;
-  const bounds = review.previewBounds ?? analyticBounds ?? curveBounds(plan.contours),
+  const bounds = corners?.[detail - 1]?.bounds ?? review.previewBounds ?? analyticBounds ?? curveBounds(plan.contours),
     minimumSpan = review.previewBounds || analyticBounds ? 1e-6 : 1,
     padding = Math.max(bounds.w, bounds.h, minimumSpan) * 0.05;
   const stale = review.key !== inputKey || plan.revision !== revision;
   return (
     <div className="drawing-cad-report" data-testid="vector-review">
+      {corners && corners.length > 1 && <div className="drawing-corner-inspection">
+        <select aria-label={t('cornerInspect')} data-testid="corner-inspect" value={detail}
+          onChange={event => setDetail(Number(event.target.value))}>
+          <option value={0}>{t('cornerOverview')} · {corners.length}</option>
+          {corners.map(({ contourIndex, nodeIndex }, index) =>
+            <option key={index} value={index + 1}>{index + 1}/{corners.length} · {t('cornerTarget')} {contourIndex + 1}:{nodeIndex + 1}</option>)}
+        </select>
+        <button type="button" aria-label={t('cornerPrevious')} title={t('cornerPrevious')}
+          disabled={detail === 0} onClick={() => setDetail(detail - 1)}>‹</button>
+        <button type="button" aria-label={t('cornerNext')} title={t('cornerNext')}
+          disabled={detail >= corners.length} onClick={() => setDetail(detail + 1)}>›</button>
+      </div>}
       <div className="drawing-vector-comparison">
         {review.original && (
           <figure>
@@ -655,8 +672,9 @@ export function CornerControls({ settings, revision, disabled, focusSequence, me
   const editor = useEditor(),
     t = useVectorText();
   const section = useRef<HTMLDetailsElement>(null);
-  const selectedNode = useValue('corner node target', () => getSelectedCadNode(editor), [editor]);
-  const [scope, setScope] = useState<'all' | 'node'>('all');
+  const selectedNodes = useValue('corner node targets', () => getSelectedCadNodes(editor), [editor]);
+  const selectedNode = selectedNodes.at(-1);
+  const [scope, setScope] = useState<'all' | 'node' | 'selected'>('all');
   const [kind, setKind] = useState<"fillet" | "chamfer">("fillet"),
     [amount, setAmount] = useState(() => String(2 / unitMm(settings?.unit ?? 'mm'))),
     [outgoing, setOutgoing] = useState(() => String(2 / unitMm(settings?.unit ?? 'mm'))),
@@ -682,26 +700,43 @@ export function CornerControls({ settings, revision, disabled, focusSequence, me
   }, [editor, focusSequence]);
   useEffect(() => {
     if (menuFocusSequence === undefined || !section.current) return;
+    // Resolve the scope only when opening the tool. A later selection change
+    // must invalidate the review without silently switching to all corners.
+    setScope(isCadNodeEditing(editor) && editor.getOnlySelectedShape()?.type === 'cad-bezier'
+      ? getSelectedCadNodes(editor).length > 1 ? 'selected' : 'node'
+      : 'all');
+    setMessage('');
     section.current.open = true;
     section.current.querySelector('summary')?.focus();
     section.current.scrollIntoView?.({ block: 'nearest' });
-  }, [menuFocusSequence]);
+  }, [editor, menuFocusSequence]);
   const asymmetric = kind === 'chamfer' && !equal;
   const outgoingValue = asymmetric ? outgoing : amount;
-  const key = JSON.stringify([settings, kind, amount, outgoingValue, scope, scope === 'node' ? selectedNode : null]);
+  const targets = scope === 'selected' ? selectedNodes : scope === 'node' ? selectedNode : null;
+  const key = JSON.stringify([settings, kind, amount, outgoingValue, scope, targets]);
+  useEffect(() => { setMessage(''); }, [settings?.unit, kind, amount, outgoingValue, scope]);
   const positive = (value: string) => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) > 0;
   const valid = positive(amount) && positive(outgoingValue);
   return (
     <details ref={section} className="drawing-cad-section" data-testid="vector-corners">
       <summary>{t("corners")}</summary>
-      <p className="drawing-help">{t(scope === 'node' ? 'nodeCornerHelp' : 'cornerHelp')}</p>
+      <p className="drawing-help">{t(scope === 'selected' ? 'selectedCornersHelp' : scope === 'node' ? 'nodeCornerHelp' : 'cornerHelp')}</p>
       <fieldset className="drawing-cad-fields" disabled={disabled || !settings}>
         <Field label={t('cornerScope')}>
-          <select aria-label={t('cornerScope')} value={scope} onChange={event => { const scope = event.target.value as 'all' | 'node'; setScope(scope); setMessage(''); if (scope === 'node') setCadNodeEditing(editor, true); }}>
-            <option value="all">{t('allCorners')}</option><option value="node">{t('selectedCorner')}</option>
+          <select aria-label={t('cornerScope')} data-testid="corner-scope" value={scope} onChange={event => {
+            const next = event.target.value as typeof scope;
+            setScope(next);
+            if (next !== 'all') setCadNodeEditing(editor, true);
+          }}>
+            <option value="all">{t('allCorners')}</option>
+            <option value="node">{t('selectedCorner')}</option>
+            <option value="selected">{t('selectedCorners')}</option>
           </select>
         </Field>
         {scope === 'node' && <p className="drawing-help" role="status">{selectedNode ? `${t('cornerTarget')}: ${selectedNode.contourIndex + 1}:${selectedNode.nodeIndex + 1}` : t('cornerNodeRequired')}</p>}
+        {scope === 'selected' && <p className="drawing-help" role="status" data-testid="corner-targets">
+          {selectedNodes.length ? `${t('selectedCorners')} · ${selectedNodes.length}` : t('cornerNodeRequired')}
+        </p>}
         <Field label={t("cornerMode")}>
           <select aria-label={t('cornerMode')} value={kind} onChange={(e) => setKind(e.target.value as any)}>
             <option value="fillet">{t("fillet")}</option>
@@ -724,16 +759,21 @@ export function CornerControls({ settings, revision, disabled, focusSequence, me
         </Field>}
         <button
           type="button"
-          disabled={!valid || scope === 'node' && !selectedNode}
+          data-testid="corner-preview" disabled={!valid || scope !== 'all' && !selectedNode}
           onClick={() => {
             try {
               setMessage("");
               if (!settings || disabled || !valid) return;
               const amountMm = Number(amount) * unitMm(settings.unit);
               const outgoingMm = Number(outgoingValue) * unitMm(settings.unit);
-              if (scope === 'node') {
-                const plan = prepareNodeCorner(editor, settings, amountMm, kind, outgoingMm);
-                setReview({ plan, key, originalContours: plan.originalContours, previewBounds: plan.previewBounds });
+              if (scope !== 'all') {
+                const prepare = scope === 'selected' ? prepareSelectedNodeCorners : prepareNodeCorner;
+                const plan = prepare(editor, settings, amountMm, kind, outgoingMm);
+                const corners = plan.cornerBounds?.map((bounds, index) => {
+                  const { contourIndex, nodeIndex } = plan.nodeEdit.selectedNodes?.[index] ?? plan.nodeEdit;
+                  return { contourIndex, nodeIndex, bounds };
+                });
+                setReview({ plan, key, originalContours: plan.originalContours, previewBounds: plan.previewBounds, corners });
               } else setReview({ plan: prepareCorners(editor, settings, amountMm, kind, outgoingMm), key });
             } catch (e) {
               setReview(undefined);
@@ -744,14 +784,14 @@ export function CornerControls({ settings, revision, disabled, focusSequence, me
           {t("preview")}
         </button>
       </fieldset>
-      {message && <p role="alert">{t(message)}</p>}
+      {message && <p role={message === 'done' ? 'status' : 'alert'}>{t(message)}</p>}
       {review && (
         <Preview
           review={review}
           inputKey={key}
           revision={revision}
           disabled={disabled || !settings}
-          onApply={scope === 'node' ? () => applyNodeCorner(editor, review.plan as CadNodeCornerPlan) : undefined}
+          onApply={scope !== 'all' ? () => applyNodeCorner(editor, review.plan as CadNodeCornerPlan) : undefined}
           onApplied={() => {
             setReview(undefined);
             setMessage("done");

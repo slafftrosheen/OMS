@@ -394,6 +394,29 @@ describe('ordinary Pick guideline snapping through native public hooks', () => {
     });
   });
 
+  for (const [angle, anchor] of [[45, 'end'], [225, 'start']] as const) {
+    it(`places a circle tangent to a hidden ${angle}° guide and preserves native undo`, async () => {
+      await harness(async ({ editor, guides, snapping, ready, down, move, up, snapshot }) => {
+        const id = 'shape:ring';
+        editor.createShape({ id, type: 'cad-ellipse', x: 100, y: 100, props: { w: 100, h: 100 } });
+        const pivot = { x: 350 + 50 * Math.SQRT1_2, y: 300 + 50 * Math.SQRT1_2 };
+        for (const change of [{ kind: 'add', id: 'guide:ring', axis: 'angle', pivot, angle },
+          { kind: 'settings', visible: false, locked: true }]) {
+          assert.equal(guides.applyDrawingGuideChange(editor, guides.prepareDrawingGuideChange(editor, change)), true);
+        }
+        ready(id); const before = snapshot();
+        const target = { x: 322, y: 287 };
+        await down({ x: 125, y: 140 }); await move(target);
+        const hit = snapping.drawingPickGuideSnap(editor).get();
+        assert.equal(hit?.guides[0].id, 'guide:ring');
+        assert.equal(hit?.guides[0].anchor, anchor);
+        await up(target);
+        near(editor.getShape(id).x, 300); near(editor.getShape(id).y, 250);
+        editor.undo(); assert.deepEqual(snapshot(), before);
+      });
+    });
+  }
+
   it('snaps the selection center perpendicularly to an angled guide and preserves Undo', async () => {
     await harness(async ({ editor, guides, snapping, add, ready, down, move, up, snapshot }) => {
       const id = add();

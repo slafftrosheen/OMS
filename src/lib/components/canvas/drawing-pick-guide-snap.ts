@@ -5,7 +5,8 @@ import { assertCadEditable } from './cad-plans';
 import { isCadNodeEditing } from './cad-node-selection';
 import { validCadPoint, type CadPoint } from './cad-settings';
 import { isCadSnapSuppressed, readCadSnapSettings } from './cad-snap-settings';
-import { drawingGuideLine, drawingGuidesAreValid, drawingGuidesRevision, projectToDrawingGuide, readDrawingGuides, type DrawingGuide, type DrawingGuideGeometry } from './drawing-guides';
+import { capturePickAngleSnap, PICK_BOX_ANCHORS } from './drawing-pick-projection';
+import { drawingGuidesAreValid, drawingGuidesRevision, projectToDrawingGuide, readDrawingGuides, type DrawingGuide, type DrawingGuideGeometry } from './drawing-guides';
 import { isDrawingPointerGestureActive } from './drawing-pointer-gesture';
 import { drawingPageBounds, readDrawingPageSize } from './drawing-pages';
 import { nearestDrawingPageSnap, type DrawingPageSnap } from './drawing-page-snap';
@@ -48,6 +49,7 @@ interface Snapshot {
   ancestors: Set<TLShapeId>;
   bounds: Box;
   average: CadPoint;
+  angleSnap: ReturnType<typeof capturePickAngleSnap>;
   /** The actual feature grabbed, before any translation or native bbox snap. */
   grab?: CadSnapResult;
   cache?: { key: string; result: DrawingPickGuideSnap | null };
@@ -71,10 +73,6 @@ const coordinateOnly = (a: TLShape, b: TLShape) => a.type === b.type && a.parent
   a.rotation === b.rotation && a.opacity === b.opacity && a.isLocked === b.isLocked && a.props === b.props && a.meta === b.meta;
 const validBounds = (b: Box | undefined): b is Box => !!b && b.w >= 0 && b.h >= 0 &&
   validCadPoint({ x: b.x, y: b.y }) && validCadPoint({ x: b.maxX, y: b.maxY });
-const anchors = [
-  [.5, .5, 'center'], [0, 0, 'start'], [1, 0, 'end'], [0, 1, 'start'], [1, 1, 'end'],
-  [.5, 0, 'center'], [.5, 1, 'center'], [0, .5, 'start'], [1, .5, 'end'],
-] as const;
 
 function pickTargetRevision(editor: Editor): string {
   const target = readCadSnapSettings(editor);
@@ -103,7 +101,7 @@ function pickGrabPoint(editor: Editor, point: CadPoint, members: Set<TLShapeId>,
   return snap ?? undefined;
 }
 
-function snapshot(editor: Editor): Snapshot | null {
+function snapshot(editor: Editor, guides: DrawingGuide[]): Snapshot | null {
   try {
     const ids = arrangementRoots(editor);
     // Native Translating moves the selected IDs. Overlapping selected ancestors
@@ -112,7 +110,7 @@ function snapshot(editor: Editor): Snapshot | null {
     assertCadEditable(editor, ids);
     const members = editor.getShapeAndDescendantIds(ids);
     if (members.size > MAX_PICK_GUIDE_SHAPES) return null;
-    const ancestors = new Set<TLShapeId>(), boxes: Box[] = [], roots = new Map<TLShapeId, Root>();
+    const ancestors = new Set<TLShapeId>(), boxes: Box[] = [], leaves: TLShape[] = [], roots = new Map<TLShapeId, Root>();
     for (const id of members) {
       const shape = editor.getShape(id);
       if (!shape || !TYPES.has(shape.type) || editor.getShapeMask(id) || (shape.meta.omsVectorPaint as any)?.clips?.length || editor.getBindingsInvolvingShape(id).length) return null;
@@ -123,7 +121,7 @@ function snapshot(editor: Editor): Snapshot | null {
         if (!members.has(parent.id)) ancestors.add(parent.id);
         parent = editor.getShape(parent.parentId as TLShapeId);
       }
-      if (shape.type !== 'group') { const box = getCadShapePageBounds(editor, shape); if (!validBounds(box)) return null; boxes.push(box); }
+      if (shape.type !== 'group') { const box = getCadShapePageBounds(editor, shape); if (!validBounds(box)) return null; boxes.push(box); leaves.push(shape); }
     }
     if (!boxes.length) return null;
     let x = 0, y = 0;
@@ -132,7 +130,9 @@ function snapshot(editor: Editor): Snapshot | null {
       if (!validCadPoint(point)) return null;
       roots.set(id, { shape, point: { x: point.x, y: point.y } }); x += point.x; y += point.y;
     }
-    return { roots, members, ancestors, bounds: Box.Common(boxes), average: { x: x / ids.length, y: y / ids.length } };
+    const bounds = Box.Common(boxes);
+    return { roots, members, ancestors, bounds, average: { x: x / ids.length, y: y / ids.length },
+      angleSnap: capturePickAngleSnap(editor, leaves, bounds, guides) };
   } catch { return null; }
 }
 
@@ -205,30 +205,8 @@ function pickSnapCorrection(editor: Editor, source: Snapshot, targets: Pick<Gest
     const canX = !blocked.has('x') && !correction.guides.some(guide => guide.axis === 'x');
     const canY = !blocked.has('y') && !correction.guides.some(guide => guide.axis === 'y');
     if (canX || canY) {
-      const base = { x: source.bounds.x + delta.x + correction.delta.x, y: source.bounds.y + delta.y + correction.delta.y };
-      // Acquire on raw pointer geometry but project the proposed native position
-      // onto the guide. This keeps its displacement along the guide and never
-      // shifts an axis already claimed by a straight guide, object snap or Shift.
-      const query = { x: canX ? source.bounds.x + raw.x : base.x, y: canY ? source.bounds.y + raw.y : base.y };
-      let winner: { guide: DrawingPickGuideSnap['guides'][number]; delta: CadPoint } | undefined;
-      let nearest = tolerance;
-      for (const guide of guides) {
-        if (guide.axis !== 'angle') continue;
-        const { point, normal } = drawingGuideLine(guide);
-        const nx = canX ? normal.x : 0, ny = canY ? normal.y : 0, weight = nx * nx + ny * ny;
-        if (weight < 1e-10) continue;
-        for (const [rx, ry, anchor] of anchors) {
-          const ax = rx * source.bounds.w, ay = ry * source.bounds.h;
-          const rawOffset = ((point.x - query.x - ax) * normal.x + (point.y - query.y - ay) * normal.y) / weight;
-          const distance = Math.abs(rawOffset) * Math.sqrt(weight);
-          if (distance <= nearest && (!winner || distance < nearest - 1e-10)) {
-            nearest = distance;
-            const nativeOffset = ((point.x - base.x - ax) * normal.x + (point.y - base.y - ay) * normal.y) / weight;
-            winner = { guide: { id: guide.id, axis: guide.axis, angle: guide.angle, pivot: guide.pivot, anchor },
-              delta: { x: nx * nativeOffset, y: ny * nativeOffset } };
-          }
-        }
-      }
+      const base = { x: delta.x + correction.delta.x, y: delta.y + correction.delta.y };
+      const winner = source.angleSnap(base, raw, canX, canY, tolerance);
       if (winner) {
         correction.guides.push(winner.guide);
         correction.delta.x += winner.delta.x; correction.delta.y += winner.delta.y;
@@ -241,7 +219,7 @@ function pickSnapCorrection(editor: Editor, source: Snapshot, targets: Pick<Gest
       const baseX = source.bounds.x + delta.x + correction.delta.x;
       const baseY = source.bounds.y + delta.y + correction.delta.y;
       let chosen: { snap: DrawingPageSnap; move: CadPoint; priority: number; distance: number } | null = null;
-      for (const [rx, ry] of anchors) {
+      for (const [rx, ry] of PICK_BOX_ANCHORS) {
         const point = { x: baseX + rx * source.bounds.w, y: baseY + ry * source.bounds.h };
         // Search from the unrounded drag on free axes. A large document grid
         // must not hide a nearby sheet edge or pull the pointer to a distant one.
@@ -350,7 +328,7 @@ export function installDrawingPickGuideSnapping(editor: Editor): () => void {
       const guides = options.guidelines && drawingGuidesAreValid(editor) ? readDrawingGuides(editor).guides : [];
       const sheet = options.page ? drawingPageBounds(editor) : null;
       if (!guides.length && !sheet && !options.objects && !options.grid) return;
-      const source = snapshot(editor);
+      const source = snapshot(editor, guides);
       if (!source) return;
       source.grab = pickGrabPoint(editor, editor.inputs.originPagePoint, source.members, pickSelectionCenter(editor));
       if (!isCadSnapSuppressed(editor) && editor.user.getIsSnapMode() !== !!editor.inputs.ctrlKey) grabIndicator.set(source.grab ?? null);
@@ -410,7 +388,7 @@ export function installDrawingPickGuideSnapping(editor: Editor): () => void {
       // Alt's native duplicate branch selects newly created roots. Other changes
       // to selection are stale, not a new drag with guessed starting positions.
       if (!editor.getSelectedShapeIds().every(id => gesture!.created.has(id))) { invalidate(); return next; }
-      captured = snapshot(editor) ?? undefined;
+      captured = snapshot(editor, gesture.guides) ?? undefined;
       if (!captured) { invalidate(); return next; }
       const original = gesture.snapshots.values().next().value as Snapshot | undefined;
       if (original?.grab) captured.grab = { ...original.grab, point: {

@@ -19,10 +19,11 @@ import { captureToolkitControls } from './toolkit-controls';
 import { drawingObjectName } from './drawing-operations';
 import { cadCompoundFeedback, useCadAdvancedText, type CadAdvancedLabel } from './cad-advanced-copy';
 import { DEFAULT_CAD_SETTINGS, unitMm, writeCadSettings, type CadPoint, type CadSettings, type CadUnit } from './cad-settings';
-import { curveBounds, curvePathData, type CadBezierNode } from './cad-curves';
+import { segmentLength as measureSegment, SEGMENT_LENGTH_TOLERANCE_MM, type SegmentDivision } from './cad-segment-division';
+import { CAD_CURVE_NODE_LIMIT, curveBounds, curvePathData, type CadBezierNode } from './cad-curves';
 import { applyCadPlan, cadRevision, type CadPlan } from './cad-plans';
-import { getCadCurveSelection, updateCadCurveNode, splitCadCurveSegment, deleteCadCurveNode, setCadCurveClosed, convertSelectionToCurves, getCadCurveConversionIssue, reverseCadContour, setCadContourStart, breakCadCurveAtNode, setCadSegmentKind, setCadStraightSegment } from './cad-editing';
-import { getSelectedCadNode, selectCadNode, setCadNodeEditing } from './cad-node-selection';
+import { getCadCurveSelection, updateCadCurveNode, splitCadCurveSegment, divideCadCurveSegment, deleteCadCurveNode, setCadCurveClosed, convertSelectionToCurves, getCadCurveConversionIssue, reverseCadContour, setCadContourStart, breakCadCurveAtNode, setCadSegmentKind, setCadStraightSegment } from './cad-editing';
+import { getSelectedCadNodes, selectCadNode, setCadNodeEditing } from './cad-node-selection';
 import { prepareCadJoin, type CadJoinOptions, type CadJoinPlan } from './cad-join';
 import { drawnKnifeReview } from './CadKnifeTool';
 import { isKnifeTarget, prepareCadKnife, type CadKnifePlan } from './cad-knife';
@@ -227,14 +228,18 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
   const section = useRef<HTMLDetailsElement>(null); useFocusSection(section, focus, sequence);
   const selected = useValue('advanced curve nodes', () => settings ? getCadCurveSelection(editor, settings) : null, [editor, settings]);
   const conversionIssue = useValue('advanced curve conversion availability', () => getCadCurveConversionIssue(editor), [editor]);
-  const activeNode = useValue('CAD node inspection', () => getSelectedCadNode(editor), [editor]);
+  const activeNode = useValue('CAD node inspection', () => getSelectedCadNodes(editor).at(-1), [editor]);
   const contourIndex = activeNode?.contourIndex ?? 0, nodeIndex = activeNode?.nodeIndex ?? 0;
   const setNodeIndex = (index: number) => selectCadNode(editor, contourIndex, index);
   const [values, setValues] = useState<Record<(typeof nodeFields)[number], string>>({ x: '', y: '', inX: '', inY: '', outX: '', outY: '' });
   const [mode, setMode] = useState<CadBezierNode['mode']>('corner'); const [message, setMessage] = useState<CadAdvancedLabel | ''>('');
   const [failed, setFailed] = useState(false); const errorId = useId();
   const [segmentLength, setSegmentLength] = useState(''); const [segmentAngle, setSegmentAngle] = useState('');
+  const [division, setDivision] = useState<'parameter' | SegmentDivision>('parameter');
   const [splitPosition, setSplitPosition] = useState('50');
+  const [parts, setParts] = useState('2');
+  const [distance, setDistance] = useUnitDraft(settings, { amount: '' });
+  const unit = settings?.unit ?? 'mm';
   const contour = selected?.contours[Math.min(contourIndex, selected.contours.length - 1)];
   const node = contour?.nodes[Math.min(nodeIndex, contour.nodes.length - 1)];
   const signature = JSON.stringify([selected?.id, contourIndex, nodeIndex, node, settings]);
@@ -255,15 +260,32 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
   }, [segmentSignature]);
   const validSegment = Number.isFinite(number(segmentLength)) && number(segmentLength) > 0 &&
     Number.isFinite(number(segmentAngle)) && Math.abs(number(segmentAngle)) <= 360;
-  const validSplit = Number.isFinite(number(splitPosition)) && number(splitPosition) > 0 && number(splitPosition) < 100;
+  const measured = division !== 'parameter';
+  const length = React.useMemo(() => {
+    if (!measured || !node || !next || !activeNode) return NaN;
+    try { return measureSegment(node, next, SEGMENT_LENGTH_TOLERANCE_MM / unitMm(unit)); }
+    catch { return NaN; }
+  }, [node, next, measured, activeNode, unit]);
+  const splitValue = division === 'parts' ? parts : measured ? distance.amount : splitPosition;
+  const amount = number(splitValue);
+  const capacity = CAD_CURVE_NODE_LIMIT - (selected?.contours.reduce((sum, c) => sum + c.nodes.length, 0) ?? 0);
+  const margin = !isStraight ? SEGMENT_LENGTH_TOLERANCE_MM / unitMm(unit) : Number.EPSILON * Math.max(1, length) * 8;
+  const validSplit = !!activeNode && capacity >= 1 && Number.isFinite(amount) && amount > 0 && (
+    division === 'parameter' ? amount < 100 :
+    division === 'parts' ? Number.isInteger(amount) && amount >= 2 && amount <= capacity + 1 && length / amount > margin :
+    amount > margin && amount < length - margin);
+  const splitLabel = division === 'parts' ? label('partCount') : measured ? `${label(division)} (${unit})` : label('splitPosition');
+  const displayLength = (n: number) => `${Number(n.toFixed(Math.max(settings?.precision ?? 2, 4)))} ${unit}`;
   function applySegment() {
-    if (settings && !disabled && isStraight && validSegment && canChange(editor))
+    if (settings && activeNode && !disabled && isStraight && validSegment && canChange(editor))
       result(setCadStraightSegment(editor, settings, contourIndex, nodeIndex, number(segmentLength), number(segmentAngle)));
   }
   function applySplit() {
-    if (disabled || !hasNext || !validSplit || !canChange(editor)) return;
-    const success = splitCadCurveSegment(editor, contourIndex, nodeIndex, number(splitPosition) / 100);
-    if (success) setNodeIndex(nodeIndex + 1);
+    if (!settings || disabled || !hasNext || !validSplit || !canChange(editor)) return;
+    const success = division === 'parameter'
+      ? splitCadCurveSegment(editor, contourIndex, nodeIndex, amount / 100)
+      : divideCadCurveSegment(editor, settings, contourIndex, nodeIndex, division, amount);
+    if (success && division === 'parameter') setNodeIndex(nodeIndex + 1);
     result(success);
   }
   function inputEnter(event: React.KeyboardEvent, apply: () => void) {
@@ -281,7 +303,7 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
       {conversionHelp && <p id={errorId} className="drawing-help is-error" role="status">{label(conversionHelp)}</p>}
       <button type="button" aria-describedby={conversionHelp ? errorId : undefined} disabled={disabled || !settings || !canConvert} onClick={() => { if (settings && canChange(editor)) result(convertSelectionToCurves(editor, settings), 'converted'); }}>{label('convert')}</button>
     </> : <form onSubmit={event => {
-      event.preventDefault(); if (!valid || !settings || disabled || !canChange(editor)) return;
+      event.preventDefault(); if (!activeNode || !valid || !settings || disabled || !canChange(editor)) return;
       const next = { ...Object.fromEntries(nodeFields.map(key => [key, number(values[key])])), mode } as CadBezierNode;
       result(updateCadCurveNode(editor, settings, contourIndex, nodeIndex, next));
     }}>
@@ -290,9 +312,11 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
         <Field label={label('contour')}><select value={contourIndex} onChange={event => { selectCadNode(editor, Number(event.target.value), 0); setMessage(''); }}>
           {selected.contours.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
         </select></Field>
-        <Field label={label('node')}><select value={nodeIndex} onChange={event => { setNodeIndex(Number(event.target.value)); setMessage(''); }}>
+        <Field label={label('node')}><select value={activeNode ? nodeIndex : ''} onChange={event => { setNodeIndex(Number(event.target.value)); setMessage(''); }}>
+          {!activeNode && <option disabled value="">—</option>}
           {contour.nodes.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
         </select></Field>
+        {activeNode && <>
         <Field label={label('mode')}><select value={mode} onChange={event => { setMode(event.target.value as CadBezierNode['mode']); setMessage(''); }}>
           {(['corner', 'smooth', 'symmetric'] as const).map(value => <option key={value} value={value}>{label(value)}</option>)}
         </select></Field>
@@ -312,9 +336,27 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
           <p className="drawing-help">{label('segmentHelp')}</p>
         </div>}
         {hasNext && <div className="drawing-cad-fields" onKeyDown={event => inputEnter(event, applySplit)}>
-          <Field label={label('splitPosition')}><input type="number" step="any" value={splitPosition} aria-invalid={!validSplit} onChange={event => { setSplitPosition(event.target.value); setMessage(''); }} /></Field>
-          <button type="button" disabled={!validSplit} onClick={applySplit}>{label('split')}</button>
-          <p className="drawing-help">{label('splitPositionHelp')}</p>
+          <Field label={label('divisionMethod')}><select data-testid="node-division-method" value={division} onChange={event => {
+            setDivision(event.target.value as typeof division); setMessage('');
+          }}>
+            {(['parameter', 'fromStart', 'fromEnd', 'parts'] as const).map(method =>
+              <option key={method} value={method}>{label(method)}</option>)}
+          </select></Field>
+          {measured && <p className="drawing-help" data-testid="node-division-length">
+            {Number.isFinite(length) ? <>{label('segmentLength')} · {displayLength(length)}
+              {division === 'parts' && validSplit && <> · {label('partLength')} {displayLength(length / amount)}</>}
+            </> : label('failed')}
+          </p>}
+          <Field label={splitLabel}><input data-testid="node-division-value" type="number" step={division === 'parts' ? 1 : 'any'}
+            value={splitValue} aria-invalid={!validSplit} onChange={event => {
+              const value = event.target.value;
+              if (division === 'parts') setParts(value);
+              else if (division === 'parameter') setSplitPosition(value);
+              else setDistance({ amount: value });
+              setMessage('');
+            }} /></Field>
+          <button type="button" data-testid="node-division-apply" disabled={!validSplit} onClick={applySplit}>{label(division === 'parts' ? 'divide' : 'split')}</button>
+          <p className="drawing-help">{label(measured ? 'divisionHelp' : 'splitPositionHelp')}</p>
         </div>}
         </details>
         <details className="drawing-node-tools"><summary>{label('contourTools')}</summary>
@@ -327,6 +369,7 @@ function CurveNodes({ settings, disabled, focus, sequence, onCorner }: SharedPro
         <p className="drawing-help">{label('directionHelp')}</p>
         <label className="drawing-cad-check"><input type="checkbox" checked={contour.closed} disabled={!contour.closed && contour.nodes.length < 2} onChange={event => { if (canChange(editor)) result(setCadCurveClosed(editor, contourIndex, event.target.checked)); }} /><span>{label('closed')}</span></label>
         </details>
+        </>}
       </fieldset>
       <p id={errorId} className={`drawing-help${!valid ? ' is-error' : ''}`} role={!valid ? 'alert' : undefined}>{label(valid ? 'nodeHelp' : 'invalid')}</p>
     </form>}

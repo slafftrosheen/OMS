@@ -200,7 +200,11 @@ Convert native shapes to curves first. For closed artwork, coincident crossings,
 
 Enable **Objects**, **Guidelines** and **Intersections** to snap at the crossing of a guide and a finite line, curve or arc. The guide extends indefinitely. The artwork ends at its actual endpoints. Hidden and locked guides remain snap targets under the page's guideline settings. Dragging an angled guide's pivot can acquire a crossing without shifting the guide. Hold **Q** to bypass snapping.
 
+When dragging with **Pick** toward an angled guide, the contact targets follow the outermost points of supported curves, arcs, ellipses and rotated artwork. You can also snap the selection centre. For a group, the outermost point can belong to any child. Unsupported geometry or a selection that exhausts the projection budget uses the selection box. Hold **Shift** to constrain the move to one axis.
+
 ## Node and segment inspection
+
+In **F10 → Select nodes**, choose the active contour, open endpoints, or all corner, smooth or symmetric nodes on the current curve. Counts include subpaths and holes. The last picked node stays active if it matches. **Invert selection** swaps selected and unselected nodes across the whole object. **Clear** keeps the object selected. Pick a node on the page or in the inspector to resume editing.
 
 Select one or more Bézier nodes with **F10**, then choose **Corner**, **Smooth** or **Symmetric** in the property bar. A short underline marks a mode used by only part of the selection. One undo restores every affected node, including nodes in separate contours of the same object.
 
@@ -212,9 +216,13 @@ Select one or more Bézier nodes with **F10**, then choose **Corner**, **Smooth*
 
 For a straight outgoing segment, **Segment length / Direction → Move segment end** fixes the selected node and moves the next node in document units, including inside rotated groups. Positive angles turn counterclockwise: 0° right, 90° up. The next node's relative controls move with it, so its adjoining segment changes too. The closing segment moves the first node. Enter in these fields applies the segment edit; each change is one undo step.
 
-**Split position (%)** accepts values strictly between 0 and 100. Straight segments split by length fraction and remain straight. Bézier segments use exact De Casteljau subdivision at parameter `t = percentage / 100`, not arc-length percentage. Geometry is preserved and the inserted node is selected. Existing symmetric endpoints become smooth because subdivision shortens only one of their handles. Enter in the split field applies the split. Invalid inputs, node limits, locks, read-only state and protected order-form ancestry block mutation.
+Use **Divide by** on the active node's outgoing segment. **Percentage (t)** accepts a value strictly between 0 and 100. On a straight edge this is the fraction of its length. On a Bézier curve it sets the subdivision parameter, so 50% may be off centre by distance.
+
+For a measured midpoint, choose **Equal lengths** and enter **2**. The inspector shows the segment length and length of each part. **Distance from start** measures from the active node, and **Distance from end** measures back from the next node. On a closed contour the last node leads to the first. Distances use the current drawing scale and units. Enter applies the operation in one undo step and selects all inserted nodes. A split preserves the path and can change a symmetric endpoint to smooth when its handles become unequal.
 
 ## Selected-node fillets and chamfers
+
+Select several nodes on one object with **F10** and open **Fillet / chamfer** on the property bar. The **Selected nodes** scope edits just those corners, including selections across contours. Check **All selected corners**, then use **Inspect corner** or the arrow buttons to see individual cuts. Changing the selection, its order, the settings or the drawing requires a fresh preview. Every corner must be eligible, with enough length for both cuts on each shared edge. If any cut fails the checks, the whole edit is cancelled. Apply selects the new incoming tangent nodes. One undo restores every corner.
 
 In **Shape / nodes (F10)** choose a corner, then **Fillet / chamfer this node…**. The corner panel switches to **Selected node** and displays its `contour:node` target. Enter the radius, or the equal setback along each adjoining edge, in the current document unit. Unit changes preserve the physical amount. Preview shows a close-up: dashed grey is the original, blue is the result. Reported bounds describe the complete object. Changing the amount, mode, selected node, document or selection invalidates the review.
 

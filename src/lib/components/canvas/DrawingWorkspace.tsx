@@ -1728,6 +1728,8 @@ export function DrawingChrome() {
           <CadBSplineProperties disabled={!controls.canEditSelection} onResult={ok => setNotice(ok ? '' : label('changedFailed'))}/>
           {!splineEditing && <><span className="drawing-unit" data-testid="drawing-node-selection-count">{nodeArrangeLabel('selection')} · {nodeCount}</span>
           <CadSegmentControls disabled={!controls.canEditSelection} onResult={ok => setNotice(ok ? '' : label('changedFailed'))}/>
+          <ToolButton icon="corners" label={words.commands.corners} disabled={!nodeCount || !controls.canEditSelection}
+            onClick={() => focusCad('corners')} testId="drawing-property-node-corners" />
           <ToolButton icon="nodes" label={advancedLabel('nodeCoordinates')} onClick={() => focusCad('nodes')} testId="drawing-property-node-coordinates">{advancedLabel('nodeCoordinates')}</ToolButton>
           <ToolButton icon="arrange" label={nodeArrangeLabel('title')} onClick={() => focusCad('nodeArrange')} testId="drawing-property-node-arrange">{nodeArrangeLabel('title')}</ToolButton>
           <ToolButton label={advancedLabel('reduceNodes')} disabled={!controls.canEditSelection} onClick={() => focusCad('nodeReduce')} testId="drawing-property-node-reduce">{advancedLabel('reduceNodes')}</ToolButton>

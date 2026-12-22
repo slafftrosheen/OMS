@@ -55,6 +55,7 @@
 .drawing-property-field { display: grid; flex: none; gap: 4px; min-width: 88px; font-size: 11px; }
 .drawing-property-field > span { line-height: 12px; color: var(--ink-secondary); white-space: nowrap; }
 .drawing-property-field.drawing-property-font { width: 144px; }
+.drawing-property-field.drawing-node-select { width: 128px; }
 .drawing-property-field.drawing-property-point-size { width: 88px; }
 .drawing-property-field.drawing-property-text-spacing { width: max-content; }
 .drawing-workspace .drawing-properties .drawing-property-field :is(input[type="number"][aria-label], select[aria-label]) {
@@ -324,6 +325,9 @@
 /* Vector workflows use the same docker in order and idea canvases. */
 .drawing-vector-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
 .drawing-vector-comparison figure { min-width:0; margin:0; }
+.drawing-corner-inspection { display:grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items:center; gap:4px; margin-bottom:6px; }
+.drawing-corner-inspection > select { min-width:0; width:100%; }
+.drawing-corner-inspection > button { padding:2px 6px; min-height:var(--drawing-control-height); }
 .drawing-vector-comparison figcaption { font-size:11px; margin-bottom:5px; }
 .drawing-vector-comparison img,.drawing-vector-comparison svg { width:100%; height:150px; object-fit:contain; background:#fff; border:1px solid var(--border); border-radius:4px; }
 .drawing-vector-check { display:flex; align-items:flex-start; gap:7px; font-size:12px; padding:6px 0; }

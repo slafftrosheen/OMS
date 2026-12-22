@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
 import { useCadAdvancedText } from './cad-advanced-copy';
+import { applyCadNodeFilter, cadNodeFilterCounts, cadNodeFilters, type CadNodeFilter } from './cad-node-filters';
 import { cadNodeModes, cadNodeModeState } from './cad-node-mode';
 import { CAD_CURVE_NODE_LIMIT } from './cad-curves';
 import { breakCadCurveNodes, editSelectedCadSegments, joinSelectedCadNodes, setSelectedCadNodeMode } from './cad-editing';
@@ -17,7 +18,7 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
   const selection = useValue('Selected Bézier nodes', () => {
     const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
     if (shape?.type !== 'cad-bezier') return null;
-    return { contours: shape.props.contours, nodes: getSelectedCadNodes(editor), bound: !!editor.getBindingsInvolvingShape(shape.id).length };
+    return { id: shape.id, contours: shape.props.contours, nodes: getSelectedCadNodes(editor), bound: !!editor.getBindingsInvolvingShape(shape.id).length };
   }, [editor]);
   const settings = useValue('Segment length units', () => readCadSettings(editor), [editor]);
   const tolerance = settings ? .001 / cadMmPerPixel(settings) : .001;
@@ -27,16 +28,38 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
     const segments = selectedCadSegments(contours, selectedNodes);
     const curves = segments.filter(s => s.curved).length;
     const lines = segments.filter(s => !s.curved && !s.coincident).length;
-    const nodes = contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
-    return { modes: cadNodeModeState(contours, selectedNodes), count: segments.length, line: curves > 0, curve: lines > 0,
+    const filters = cadNodeFilterCounts(contours, selectedNodes);
+    return { filters, modes: cadNodeModeState(contours, selectedNodes), count: segments.length, line: curves > 0, curve: lines > 0,
       join: canJoinCadEndpoints(contours, selectedNodes), break: !!cadNodeBreaks(contours, selectedNodes),
-      split: lines + curves > 0 && nodes + lines + curves <= CAD_CURVE_NODE_LIMIT,
+      split: lines + curves > 0 && filters.all + lines + curves <= CAD_CURVE_NODE_LIMIT,
       measurement: selectedCadSegmentLength(contours, segments, tolerance) };
   }, [contours, selectedNodes, tolerance]);
-  if (!state) return null;
+  if (!state || !selection) return null;
   const { measurement: measured, modes } = state;
   const length = measured && (settings ? canvasLengthToUnit(measured.length, settings) : measured.length);
+  const filterLabel = (filter: CadNodeFilter) => {
+    if (filter === 'corner' || filter === 'smooth' || filter === 'symmetric') return nodeLabel(filter);
+    if (filter === 'contour') return t('activeContour');
+    return t(filter);
+  };
   return <>
+    <span className="drawing-property-field drawing-node-select">
+      <select aria-label={t('selectNodes')} title={t('selectNodesHint')} data-testid="drawing-node-selection"
+        disabled={disabled} value="" onKeyDown={event => event.stopPropagation()}
+        onChange={event => {
+          const applied = applyCadNodeFilter(editor, event.currentTarget.value as CadNodeFilter, selection);
+          onResult(applied);
+          if (applied) editor.focus();
+        }}>
+        <option value="" disabled>{t('selectNodes')}…</option>
+        {cadNodeFilters.map(filter => (
+          <option key={filter} value={filter}
+            disabled={filter === 'clear' ? !selection.nodes.length : filter !== 'invert' && !state.filters[filter]}>
+            {filter === 'clear' ? t('clear') : `${filterLabel(filter)} · ${state.filters[filter]}`}
+          </option>
+        ))}
+      </select>
+    </span>
     <span className="drawing-unit" title={t('segmentSelectionHint')} data-testid="drawing-selected-segments">{t('segments')} · {state.count}</span>
     {state.count > 0 && <span className="drawing-unit" data-testid="drawing-selected-segment-length"
       title={t(measured ? 'selectedSegmentLength' : 'segmentLengthUnavailable')}>
