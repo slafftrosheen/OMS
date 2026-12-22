@@ -435,3 +435,54 @@ describe('between-contour production check', () => {
     assert.equal(captured.contourPairs?.incomplete, true);
   });
 });
+
+describe('open end gaps in production check', () => {
+  const line = (id: string, a: number, b: number, y = 0) => path(id, [{ x: a, y }, { x: b, y }], false);
+  const scan = (f: ReturnType<typeof fixture>, gap = .1) => inspectDrawingPreflight(f.editor, settings, 'all', .1, false, gap);
+
+  it('finds and locates a gap in physical units and freezes it with the export review', () => {
+    const f = fixture([line('first', 0, 40), line('second', 40.3, 80), panel('closed', 40.1, 0, 10, 10)]);
+    const before = [...f.shapes.values()];
+    const report = scan(f);
+    assert.deepEqual(report.endpointGaps, { toleranceMm: .1, pairs: 1, incomplete: false });
+    const index = report.issues.findIndex(issue => issue.kind === 'endpointGap');
+    const gap = report.issues[index];
+    assert.equal(gap.ambiguousGap, false);
+    assert.ok(Math.abs(gap.lengthMm! - .3 * mm) < 1e-10);
+    assert.equal(locatePreflightIssue(f.editor, report, index), true);
+    assert.deepEqual(f.selection().sort(), ['shape:first', 'shape:second']);
+    const marker = readPreflightHighlight(f.editor)!;
+    assert.ok(Math.abs(marker.from.x - 40) < 1e-9);
+    assert.ok(Math.abs(marker.to.x - 40.3) < 1e-9);
+    assert.deepEqual(capturePreflightDxfScope(f.editor, report)?.preflight.endpointGaps, report.endpointGaps);
+    assert.deepEqual(capturePreflightDxfScope(f.editor, report)?.shapeIds, ['shape:first', 'shape:second', 'shape:closed']);
+    assert.deepEqual([...f.shapes.values()], before);
+    assert.equal(scan(f, .05).endpointGaps?.pairs, 0);
+    assert.equal(inspect(f).endpointGaps, undefined);
+  });
+
+  it('flags competition from a coincident end and locates a nearly closed seam', () => {
+    const seam = path('seam', [{ x: 200, y: 30 }, { x: 250, y: 40 }, { x: 230, y: 70 }, { x: 200.2, y: 30 }], false);
+    const f = fixture([line('first', 0, 40), line('second', 40.3, 80), line('touching', 40, 100), seam]);
+    const report = scan(f), gaps = report.issues.filter(issue => issue.kind === 'endpointGap');
+    assert.equal(gaps.length, 3);
+    assert.equal(gaps.filter(issue => issue.ambiguousGap).length, 2);
+    const closure = gaps.find(issue => issue.id === 'shape:seam')!;
+    assert.equal(closure.id, closure.otherId);
+    assert.equal(closure.ambiguousGap, false);
+  });
+
+  it('reports an incomplete scan for crowded ends within a fixed comparison budget', () => {
+    const f = fixture(Array.from({ length: 330 }, (_, i) => line('touch-' + i, 0, 40)));
+    assert.deepEqual(scan(f).endpointGaps, { toleranceMm: .1, pairs: 0, incomplete: true });
+  });
+
+  it('keeps actionable gaps visible when a large import fills the finding list', () => {
+    const isolated = Array.from({ length: 510 }, (_, i) => line('loose-' + i, 100 + i * 40, 120 + i * 40));
+    const report = scan(fixture([...isolated, line('first', 0, 40), line('second', 40.3, 80)]));
+    assert.equal(report.issues.length, 500);
+    assert.equal(report.issueCount, 513);
+    assert.equal(report.issues.find(issue => issue.kind === 'endpointGap')?.ambiguousGap, false);
+    assert.equal(report.truncated, true);
+  });
+});

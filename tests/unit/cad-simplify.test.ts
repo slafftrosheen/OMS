@@ -1,4 +1,5 @@
 import { describe, it } from 'vitest';
+import { createShapeId } from '@tldraw/tldraw';
 import assert from 'node:assert/strict';
 import { fixture } from '../helpers/cad-editor';
 import { prepareCadShaping } from '../../src/lib/components/canvas/cad-shaping';
@@ -93,7 +94,7 @@ describe('Simplify overlaps', () => {
     assert.deepEqual(plan.shapes, []);
     assert.deepEqual(plan.removeIds, ['shape:a']);
     assert.equal(applyCadPlan(editor, { ...plan, retainedIds: [] }), false);
-    assert.equal(applyCadPlan(editor, { ...plan, retainedIds: ['shape:a'] }), false);
+    assert.equal(applyCadPlan(editor, { ...plan, retainedIds: [createShapeId('a')] }), false);
     const remove = editor.deleteShapes;
     editor.deleteShapes = () => {};
     assert.equal(applyCadPlan(editor, plan), false);

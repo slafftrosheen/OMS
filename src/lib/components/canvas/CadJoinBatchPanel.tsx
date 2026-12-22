@@ -17,8 +17,8 @@ function failure(error: unknown) {
   }
 }
 
-export function CadJoinBatchPanel({ settings, revision, disabled, focusSequence }: {
-  settings: CadSettings | null; revision: string; disabled: boolean; focusSequence?: number;
+export function CadJoinBatchPanel({ settings, revision, disabled, focusSequence, gapRequest }: {
+  settings: CadSettings | null; revision: string; disabled: boolean; focusSequence?: number; gapRequest?: { toleranceMm: number };
 }) {
   const editor = useEditor(), t = useBatchJoinText();
   const panel = useRef<HTMLDetailsElement>(null), input = useRef<HTMLInputElement>(null);
@@ -29,12 +29,22 @@ export function CadJoinBatchPanel({ settings, revision, disabled, focusSequence 
   const stale = review && (review.key !== key || review.plan.revision !== revision);
   const bounds = review && curveBounds(review.plan.contours);
   const padding = bounds ? Math.max(bounds.w, bounds.h, .001) * .06 : 0;
-  useEffect(() => {
-    if (focusSequence === undefined || !panel.current) return;
+  function openPanel() {
+    if (!panel.current) return;
     panel.current.open = true;
     input.current?.focus({ preventScroll: true });
     panel.current.scrollIntoView({ block: 'nearest' });
-  }, [focusSequence]);
+  }
+  useEffect(() => { if (focusSequence !== undefined) openPanel(); }, [focusSequence]);
+  useEffect(() => {
+    if (!gapRequest) return;
+    setGap(String(gapRequest.toleranceMm));
+    setMode('bridge');
+    setClose(true);
+    setReview(undefined);
+    setMessage(undefined);
+    openPanel();
+  }, [gapRequest]);
   return <details className="drawing-cad-section" data-testid="drawing-join-batch" ref={panel}>
     <summary>{t.title}</summary>
     <p className="drawing-help">{t.help}</p>
@@ -73,6 +83,7 @@ export function CadJoinBatchPanel({ settings, revision, disabled, focusSequence 
           <dt>{t.closed}</dt><dd>{review.closed}</dd>
           <dt>{t.open}</dt><dd>{review.plan.contours.length - review.closed}</dd>
           <dt>{t.unmatched}</dt><dd>{review.unmatched}</dd>
+          {review.retainedClosed>0&&<><dt>{t.retainedClosed}</dt><dd>{review.retainedClosed}</dd></>}
           <dt>{t.replace}</dt><dd>{review.plan.removeIds.length}</dd>
         </dl>
         {review.plan.warnings.includes('join-arc-approximation') && <p className="drawing-help">{t.arc}</p>}

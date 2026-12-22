@@ -1,4 +1,5 @@
 import { describe, it } from 'vitest';
+import { createShapeId } from '@tldraw/tldraw';
 import assert from 'node:assert/strict';
 import { fixture } from '../helpers/cad-editor';
 import { CAD_MAX_COORDINATE } from '../../src/lib/components/canvas/cad-settings';
@@ -120,7 +121,7 @@ describe('Pick smart duplicate', () => {
       assert.equal(duplicateDrawingSelection(editor), false);
     }
     editor.setSelectedShapes([add('free', 200, 300)]);
-    const release = registerCanvasDraft(editor, () => ({ id: 'shape:preview', props: null }));
+    const release = registerCanvasDraft(editor, () => ({ id: createShapeId('preview'), props: null }));
     assert.equal(duplicateDrawingSelection(editor), false);
     release();
     assert.equal(duplicateDrawingSelection(editor), true);

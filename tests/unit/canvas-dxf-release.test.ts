@@ -11,6 +11,7 @@ const base = {
 const check = {
   scope: 'selected', checked: 5, omitted: 1, issueCount: 620, thresholdMm: .1, crossingsIncomplete: false, truncated: true,
   contourPairs: { crossings: 42, contacts: 70, incomplete: true },
+  endpointGaps: { toleranceMm: .02, pairs: 12, incomplete: true },
 };
 
 it('round-trips the production RGB export option and accepts older review metadata', () => {
@@ -33,6 +34,9 @@ it('preserves the captured check, its limits, and an export that prioritises nes
   assert.equal(rows.get('Drawing findings'), '620');
   assert.equal(rows.get('Drawing check scope'), 'Selection');
   assert.equal(rows.get('Contacts between contours'), '70');
+  assert.equal(rows.get('Endpoint gaps'), '12');
+  assert.equal(rows.get('Maximum endpoint gap'), '0.02 mm');
+  assert.match(rows.get('Check limits')!, /Partial endpoint gap check/);
   assert.equal(rows.get('Objects skipped during check'), '1');
   assert.equal(rows.get('Tool travel before and after'), '444 mm → 1.2 m');
   assert.match(rows.get('Check limits')!, / · /);
@@ -46,6 +50,8 @@ it('rejects invalid check and cut order data and keeps exports without a contour
     { ...check, checked: 1000 }, { ...check, omitted: -1 }, { ...check, issueCount: 50 },
     { ...check, thresholdMm: NaN }, { ...check, truncated: 'yes' },
     { ...check, contourPairs: { ...check.contourPairs, contacts: -1 } },
+    { ...check, endpointGaps: { ...check.endpointGaps, toleranceMm: 2 } },
+    { ...check, endpointGaps: { ...check.endpointGaps, pairs: 600 } },
   ]) assert.equal(readCanvasDxfRelease({ ...receipt, preflight }), null);
   for (const cutOrder of [
     { status: 'unchecked', beforeMm: 120, afterMm: 120 },

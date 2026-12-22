@@ -3,7 +3,8 @@ import { dxfPathLength } from './cad-dxf-cut-lengths';
 import { wrapEllipseParameter } from './cad-dxf-ellipse';
 import { cutBoundary } from './cad-cut-topology';
 import { visitContourContacts } from './preflight-contour-contacts';
-import { isClosedEntity } from './cad-cut-order';
+import { entityEndpoints, isClosedEntity } from './cad-cut-order';
+import { visitNearbyEndpointPairs } from './cad-endpoint-pairs';
 import { fitDrawingSelection } from './drawing-camera';
 import { atom, Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { contourSegments, mapContours, nodeAt, type CadContour } from './cad-curves';
@@ -17,18 +18,20 @@ import { cadMmPerPixel, cadPointToCanvas, validateCadSettings, type CadPoint, ty
 export const PREFLIGHT_MAX_SHAPES = 1000;
 export const PREFLIGHT_MAX_SEGMENTS = 12000;
 export const PREFLIGHT_MAX_ISSUES = 500;
-export type PreflightKind = 'open' | 'zero' | 'short' | 'crossing' | 'contact' | 'contourCrossing' | 'contourContact' | 'duplicate' | 'shared' | 'clipped' | 'invalid' | 'text' | 'unsupported';
+export type PreflightKind = 'open' | 'zero' | 'short' | 'crossing' | 'contact' | 'contourCrossing' | 'contourContact' | 'endpointGap' | 'duplicate' | 'shared' | 'clipped' | 'invalid' | 'text' | 'unsupported';
 type SharedSegment = { from: CadPoint; to: CadPoint };
 export type PreflightIssue = {
   kind: PreflightKind; id: TLShapeId; name: string; contour?: number; segment?: number; otherId?: TLShapeId;
   otherName?: string; otherContour?: number; lengthMm?: number; relatedIds?: TLShapeId[]; coveringContours?: number;
   sharedSegment?: SharedSegment; crossingPoint?: CadPoint; otherSegment?: number;
+  ambiguousGap?: boolean;
 };
 export interface DrawingPreflight {
   revision: string; pageId: string; scope: 'selected' | 'all'; thresholdMm: number; betweenContours: boolean;
   checked: number; omitted: number; open: number; closed: number; segments: number;
   sharedEdges: number; duplicatePasses: number; crossingsIncomplete: boolean; contourContactsIncomplete: boolean;
   contourCrossings: number; contourContacts: number;
+  endpointGaps?: CanvasDxfPreflight['endpointGaps'];
   issues: PreflightIssue[]; issueCount: number; truncated: boolean; sourceIds: TLShapeId[];
 }
 export interface PreflightDxfScope extends DxfCapturedScope { revision: string; preflight: CanvasDxfPreflight }
@@ -94,8 +97,9 @@ function analyticKey(entity:DxfEntity):string|null {
   if(entity.type==='arc')return 'arc:'+point(entity.center)+':'+coordinate(entity.radius)+':'+entity.start.toFixed(9)+':'+entity.end.toFixed(9);
   return null;
 }
-export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope:'selected'|'all',thresholdMm=0.1,betweenContours=false):DrawingPreflight {
-  if(!validateCadSettings(settings)||!['selected','all'].includes(scope)||!Number.isFinite(thresholdMm)||thresholdMm<=0||thresholdMm>100)throw new Error('settings');
+export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope:'selected'|'all',thresholdMm=0.1,betweenContours=false,gapToleranceMm?:number):DrawingPreflight {
+  if(!validateCadSettings(settings)||!['selected','all'].includes(scope)||!Number.isFinite(thresholdMm)||thresholdMm<=0||thresholdMm>100 ||
+    gapToleranceMm !== undefined && (!Number.isFinite(gapToleranceMm) || gapToleranceMm < .001 || gapToleranceMm > 1)) throw new Error('settings');
   const ids=[...new Set(scope==='all'?[...editor.getCurrentPageShapeIds()]:[...editor.getShapeAndDescendantIds([...editor.getSelectedShapeIds()])])];
   if(!ids.length)throw new Error('empty');
   if(ids.length>PREFLIGHT_MAX_SHAPES)throw new Error('limit');
@@ -106,8 +110,13 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
   const sharedCandidates: DxfEntity[] = [];
   const sharedSources: Array<{ id: TLShapeId; name: string; contour: number }> = [];
   const boundaries: Array<{ id: TLShapeId; name: string; contour: number; key: string; boundary: ReturnType<typeof cutBoundary> }> = [];
+  const openEnds: Array<{ point: CadPoint; id: TLShapeId; name: string; contour: number; canClose: boolean }> = [];
   const addBoundary = (entity: DxfEntity, key: string, id: TLShapeId, name: string, contour: number) => {
     if (betweenContours) boundaries.push({ id, name, contour, key, boundary: cutBoundary(entity) });
+    if (gapToleranceMm === undefined || isClosedEntity(entity)) return;
+    const { start, end } = entityEndpoints(entity);
+    const canClose = entity.type !== 'polyline' || entity.points.length > 2;
+    openEnds.push({ point: start, id, name, contour, canClose }, { point: end, id, name, contour, canClose });
   };
   const issue=(value:PreflightIssue)=>{result.issueCount++;if(result.issues.length<PREFLIGHT_MAX_ISSUES)result.issues.push(value);else result.truncated=true;};
   const duplicate=(key:string,shape:TLShape,contour?:number)=>{
@@ -219,6 +228,32 @@ export function inspectDrawingPreflight(editor:Editor,settings:CadSettings,scope
         crossingPoint: cadPointToCanvas(contact.point, modelSpace) });
     });
   }
+  if (gapToleranceMm !== undefined) {
+    let pairs = 0;
+    const degree = new Uint32Array(openEnds.length);
+    const listed: Array<{ a: number; b: number; gap: number }> = [];
+    const complete = visitNearbyEndpointPairs(openEnds.map(end => end.point), gapToleranceMm + 1e-10, (a, b, gap) => {
+      if ((a ^ 1) === b && !openEnds[a].canClose) return;
+      degree[a]++;
+      degree[b]++;
+      // Coincident ends are candidates for the join but are already in contact.
+      if (gap <= 1e-8) return;
+      pairs++;
+      if (listed.length < PREFLIGHT_MAX_ISSUES) listed.push({ a, b, gap });
+    }, 100_000);
+    // A broad import can fill the list with ordinary open-path findings.
+    // Keep room for the specific endpoints requested by the operator.
+    result.issues.length = Math.min(result.issues.length, PREFLIGHT_MAX_ISSUES - listed.length);
+    for (const { a, b, gap } of listed) {
+      const { id, name, contour, point: from } = openEnds[a], other = openEnds[b];
+      issue({ kind: 'endpointGap', id, name, contour, otherId: other.id, otherName: other.name,
+        otherContour: other.contour, lengthMm: gap, ambiguousGap: degree[a] > 1 || degree[b] > 1,
+        sharedSegment: { from: cadPointToCanvas(from, modelSpace), to: cadPointToCanvas(other.point, modelSpace) } });
+    }
+    result.issueCount += pairs - listed.length;
+    result.truncated ||= result.issueCount > result.issues.length;
+    result.endpointGaps = { toleranceMm: gapToleranceMm, pairs, incomplete: !complete };
+  }
   return result;
 }
 /** Navigation only, including read-only drawings. Never deletes or edits paths. */
@@ -251,5 +286,6 @@ export function capturePreflightDxfScope(editor: Editor, report: DrawingPrefligh
     ...(report.betweenContours ? { contourPairs: {
       crossings: report.contourCrossings, contacts: report.contourContacts, incomplete: report.contourContactsIncomplete,
     } } : {}),
+    ...(report.endpointGaps ? { endpointGaps: report.endpointGaps } : {}),
   } };
 }

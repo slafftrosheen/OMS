@@ -227,7 +227,7 @@ In the node editor, **Reverse contour direction** swaps incoming/outgoing handle
 
 ## Joining multiple curves
 
-Select open paths on the same level and production layer with a common fill rule. Open **Object → Shaping → Join multiple curves**. Start with a maximum gap of 0.1 mm and adjust within 0.001–1 mm. If an endpoint has more than one candidate, reduce the gap or select fewer paths.
+Select paths on the same level and production layer with a common fill rule. Open **Object → Shaping → Join multiple curves**. Start with a maximum gap of 0.1 mm and adjust within 0.001–1 mm. If an endpoint has more than one candidate, reduce the gap or select fewer paths. Closed outlines are kept, including closed subpaths in a compound that also contains a path being joined.
 
 - **Add straight bridges** preserves the existing segments. **Merge at midpoint** moves each endpoint by half the gap and can change the curve near the join.
 - Leave **Close matching loops** on for closed cut paths. Turn it off to keep a seam open.
@@ -378,6 +378,8 @@ Use **Show layer** to control canvas visibility and **Lock layer** to protect ge
 In **Production check**, the **Shared straight cut** finding reports the length of each shared section. **Locate** selects all objects on that section, zooms to the cut, and marks its two endpoints on the canvas. The marker clears when the check changes or closes. The summary counts shared sections and duplicate passes. The check uses straight spans from exportable closed contours and includes overlaps across colors. When exporting by color, DXF merges cuts only within the same color.
 
 Enable **Check between contours** to find isolated crossings and contacts between distinct cut paths, including contours within one compound. **Locate** selects the two source objects and marks the contact on the drawing. The check uses finite straight segments, original cubic spans and the visible sweep of analytic arcs. Shared straight sections and identical paths have their own findings. For crowded drawings, the report indicates when the comparison limit is reached.
+
+Enable **Check endpoint gaps** to find small gaps between open cut paths and near-closed ends of a single contour. Use **Locate** to show both endpoints. **Review join** selects the source objects and opens batch join with the configured tolerance for pairs with a single match. Preview and apply the join, then run Production check again on the repaired geometry. A saved DXF review includes the gap count, tolerance and any scan limit.
 
 **Optimise cut order** verifies containment using the actual boundaries of the emitted paths. It places engravings and scores first, then holes before the closed outlines that contain them. A separate part in the notch of a concave outline stays independent. The preview shows travel in the emitted order. If the nesting check exhausts its budget, export review warns that the file retains its original entity order.
 

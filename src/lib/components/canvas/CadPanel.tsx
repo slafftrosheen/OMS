@@ -62,6 +62,7 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
   const { label: advancedLabel } = useCadAdvancedText(); const vectorLabel = useVectorText();
   const [task, setTask] = useState<CadTask>(() => settings && editor.getSelectedShapeIds().length ? 'edit' : 'document');
   const [preflightScope, setPreflightScope] = useState<PreflightDxfScope>();
+  const [joinRequest, setJoinRequest] = useState<{ toleranceMm: number }>();
   const sourceIsText = useValue('cad focus text', () => editor.getOnlySelectedShape()?.type === 'text', [editor]);
   const consumedFocus = useRef<number>();
   useEffect(() => {
@@ -159,7 +160,9 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
       <PathVertices settings={settings} disabled={!controls.canEditSelection} />
       <ArcFields settings={settings} disabled={!controls.canEditSelection} />
     </div>
-    <CadAdvancedPanel settings={settings} focusRequest={focusRequest} task={task} importQueue={importQueue} onOpenDxf={scope => {
+    <CadAdvancedPanel settings={settings} focusRequest={focusRequest} task={task} importQueue={importQueue}
+      joinRequest={joinRequest} onReviewJoin={toleranceMm => { setJoinRequest({ toleranceMm }); setTask('edit'); }}
+      onOpenDxf={scope => {
       setPreflightScope(scope);
       setTask('files');
     }} />

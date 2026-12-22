@@ -107,8 +107,9 @@ function useFocusSection(ref: React.RefObject<HTMLDetailsElement>, active: boole
 }
 
 /** Shared advanced CAD controls for the order and idea workspace docker. */
-export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, importQueue }: {
+export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, importQueue, joinRequest, onReviewJoin }: {
   settings: CadSettings | null; focusRequest?: CadFocusRequest; task: CadTask; onOpenDxf?: (scope: PreflightDxfScope) => void;
+  joinRequest?: { toleranceMm: number }; onReviewJoin?: (toleranceMm: number) => void;
   importQueue?: DrawingImportQueue;
 }) {
   const editor = useEditor();
@@ -144,7 +145,7 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
     <CompoundControls disabled={disabled || !settings} settings={settings} />
     <CurveNodes settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && (focusRequest?.section === 'nodes' || focusRequest?.section === 'convert' && !state.text)} sequence={focusRequest?.sequence} onCorner={() => setCornerFocus(value => value + 1)} />
     <JoinCurves settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && focusRequest?.section === 'join'} sequence={focusRequest?.sequence} />
-    <CadJoinBatchPanel settings={settings} revision={revision} disabled={disabled}
+    <CadJoinBatchPanel settings={settings} revision={revision} disabled={disabled} gapRequest={joinRequest}
       focusSequence={task === 'edit' && focusRequest?.section === 'joinBatch' ? focusRequest.sequence : undefined} />
     <KnifeCurves settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && focusRequest?.section === 'knife'} sequence={focusRequest?.sequence} />
     <Shaping settings={settings} revision={revision} disabled={disabled} focus={task === 'edit' && (focusRequest?.section === 'shaping' || !!requestedShaping)} sequence={focusRequest?.sequence}
@@ -177,7 +178,7 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
       key={activeImport?.sequence ?? 'dxf-picker'} queued={queued}
       focusRequest={task === 'files' ? activeImport ?? (focusRequest?.section === 'importDxf' ? focusRequest : undefined) : undefined} />}
     </div><div hidden={task !== 'trace'}><RasterTrace settings={settings} revision={revision} disabled={state.controls.readOnly} /></div>
-    <div hidden={task !== 'preflight'}><DrawingPreflightPanel settings={settings} onOpenDxf={onOpenDxf} active={task === 'preflight'} focusSequence={task === 'preflight' && focusRequest?.section === 'preflight' ? focusRequest.sequence : undefined}/></div>
+    <div hidden={task !== 'preflight'}><DrawingPreflightPanel settings={settings} onOpenDxf={onOpenDxf} onReviewJoin={onReviewJoin} active={task === 'preflight'} focusSequence={task === 'preflight' && focusRequest?.section === 'preflight' ? focusRequest.sequence : undefined}/></div>
   </>;
 }
 

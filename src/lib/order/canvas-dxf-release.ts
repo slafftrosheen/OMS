@@ -7,6 +7,7 @@ export interface CanvasDxfPreflight {
   crossingsIncomplete: boolean;
   truncated: boolean;
   contourPairs?: { crossings: number; contacts: number; incomplete: boolean };
+  endpointGaps?: { toleranceMm: number; pairs: number; incomplete: boolean };
 }
 export interface CanvasDxfCutOrder {
   status: 'reordered' | 'kept' | 'incomplete';
@@ -41,19 +42,29 @@ function count(value: unknown, max: number): value is number {
 }
 function readPreflight(value: unknown): CanvasDxfPreflight | null {
   if (!object(value)) return null;
-  const { scope, checked, omitted, issueCount, thresholdMm, crossingsIncomplete, truncated, contourPairs } = value;
+  const { scope, checked, omitted, issueCount, thresholdMm, crossingsIncomplete, truncated, contourPairs, endpointGaps } = value;
   if ((scope !== 'selected' && scope !== 'all') ||
       !count(checked, 1000) || checked === 0 || !count(omitted, 1000) || checked + omitted > 1000 ||
       !count(issueCount, 10_000_000) || issueCount < omitted ||
       !range(thresholdMm, 0, 100) || thresholdMm === 0 ||
       typeof crossingsIncomplete !== 'boolean' || typeof truncated !== 'boolean') return null;
   const review: CanvasDxfPreflight = { scope, checked, omitted, issueCount, thresholdMm, crossingsIncomplete, truncated };
-  if (contourPairs === undefined) return review;
-  if (!object(contourPairs)) return null;
-  const { crossings, contacts, incomplete } = contourPairs;
-  if (!count(crossings, 30_000) || !count(contacts, 30_000) || crossings + contacts > issueCount ||
-      typeof incomplete !== 'boolean') return null;
-  return { ...review, contourPairs: { crossings, contacts, incomplete } };
+  if (contourPairs !== undefined) {
+    if (!object(contourPairs)) return null;
+    const { crossings, contacts, incomplete } = contourPairs;
+    if (!count(crossings, 30_000) || !count(contacts, 30_000) || crossings + contacts > issueCount ||
+        typeof incomplete !== 'boolean') return null;
+    review.contourPairs = { crossings, contacts, incomplete };
+  }
+  if (endpointGaps !== undefined) {
+    if (!object(endpointGaps)) return null;
+    const { toleranceMm, pairs, incomplete } = endpointGaps;
+    const previous = (review.contourPairs?.crossings ?? 0) + (review.contourPairs?.contacts ?? 0);
+    if (!range(toleranceMm, .001, 1) || !count(pairs, 100_000) || pairs + previous > issueCount ||
+        typeof incomplete !== 'boolean') return null;
+    review.endpointGaps = { toleranceMm, pairs, incomplete };
+  }
+  return review;
 }
 function readCutOrder(value: unknown): CanvasDxfCutOrder | null {
   if (!object(value)) return null;

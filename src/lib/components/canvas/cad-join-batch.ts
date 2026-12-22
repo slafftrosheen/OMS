@@ -5,6 +5,7 @@ import { CadOperationError, makeCadPlan } from './cad-plans';
 import { isProductionLayerProtected, productionLayerId } from './cad-production-layers';
 import { cadMmPerPixel, validateCadSettings, type CadPoint, type CadSettings } from './cad-settings';
 import { assertCadMergeContext, cadReferencePaintWarnings, sourceCurveResult } from './cad-source-result';
+import { visitNearbyEndpointPairs } from './cad-endpoint-pairs';
 
 export interface BatchJoinOptions {
   toleranceMm: number;
@@ -16,20 +17,13 @@ export interface BatchJoinOptions {
 // one possible mate, even if a different candidate is marginally nearer.
 function pairEnds(paths: CadContour[], tolerance: number, close: boolean) {
   const ends = paths.flatMap(path => [path.nodes[0], path.nodes.at(-1)!]);
-  const order = ends.map((_, i) => i).sort((a, b) => ends[a].x - ends[b].x);
   const mates = ends.map(() => -1);
-  for (let i = 0; i < order.length; i++) {
-    const a = order[i];
-    for (let j = i + 1; j < order.length; j++) {
-      const b = order[j], dx = ends[b].x - ends[a].x;
-      if (dx > tolerance) break;
-      if ((a ^ 1) === b && (!close || paths[a >> 1].nodes.length === 2)) continue;
-      if (Math.hypot(dx, ends[b].y - ends[a].y) > tolerance) continue;
-      if (mates[a] !== -1 || mates[b] !== -1) throw new CadOperationError('ambiguous');
-      mates[a] = b;
-      mates[b] = a;
-    }
-  }
+  visitNearbyEndpointPairs(ends, tolerance, (a, b) => {
+    if ((a ^ 1) === b && (!close || paths[a >> 1].nodes.length === 2)) return;
+    if (mates[a] !== -1 || mates[b] !== -1) throw new CadOperationError('ambiguous');
+    mates[a] = b;
+    mates[b] = a;
+  });
   return mates;
 }
 
@@ -69,13 +63,13 @@ export function prepareBatchJoin(editor: Editor, settings: CadSettings, options:
   if (!validateCadSettings(settings) || !Number.isFinite(toleranceMm) || toleranceMm < .001 || toleranceMm > 1 ||
       !['bridge', 'merge'].includes(mode) || typeof close !== 'boolean') throw new CadOperationError('tolerance');
   const factor = cadMmPerPixel(settings), shapes = cadSelectedShapes(editor);
-  assertCadMergeContext(shapes, shapes[0]);
   let nodes = 0;
   const paths: CadContour[] = [], owners: number[] = [];
+  const closedByOwner: CadContour[][] = shapes.map(() => []);
   shapes.forEach((shape, i) => {
     if (isProductionLayerProtected(shape)) throw new CadOperationError('locked');
     for (const path of shapeCadContours(editor, shape, .005 / factor)) {
-      if (path.closed) throw new CadOperationError('selection');
+      if (path.closed) { closedByOwner[i].push(path); continue; }
       nodes += path.nodes.length;
       if (nodes > CAD_CURVE_NODE_LIMIT || paths.length >= CAD_CURVE_CONTOUR_LIMIT) throw new CadOperationError('limit');
       paths.push(path);
@@ -88,6 +82,7 @@ export function prepareBatchJoin(editor: Editor, settings: CadSettings, options:
   mates.forEach((mate, i) => { if (mate !== -1) matched.add(owners[i >> 1]); });
   if (!matched.size) throw new CadOperationError('noMatch');
   const sources = shapes.filter((_, i) => matched.has(i)), reference = sources[0];
+  assertCadMergeContext(sources, reference);
   const rules = sources.map(s => (s.props as { fillRule?: 'evenodd' | 'nonzero' }).fillRule ?? 'evenodd');
   if (new Set(rules).size !== 1 || new Set(sources.map(productionLayerId)).size !== 1)
     throw new CadOperationError('incompatible');
@@ -130,6 +125,9 @@ export function prepareBatchJoin(editor: Editor, settings: CadSettings, options:
   }
   mates.forEach((mate, i) => { if (mate === -1) walk(i); });
   paths.forEach((_, i) => walk(i * 2));
+  // Keep the closed subpaths of any compound that is replaced by the join.
+  for (const index of matched) contours.push(...closedByOwner[index]);
+  const retainedClosed = closedByOwner.reduce((count, paths) => count + paths.length, 0);
   const ids = sources.map(s => s.id);
   const plan = makeCadPlan(editor, settings, contours, {
     name: 'Joined curves', sourceIds: ids, removeIds: ids, fillRule: rules[0],
@@ -137,5 +135,5 @@ export function prepareBatchJoin(editor: Editor, settings: CadSettings, options:
       ...cadReferencePaintWarnings(editor, sources, reference)],
     shapes: [sourceCurveResult(editor, reference, contours, rules[0])]
   });
-  return { plan, joints, maxGapMm, unmatched, closed: contours.filter(c => c.closed).length };
+  return { plan, joints, maxGapMm, unmatched, retainedClosed, closed: contours.filter(c => c.closed).length };
 }

@@ -5,6 +5,57 @@ import {readFileSync} from 'node:fs';
 import {jsPDF} from 'jspdf';
 const dxf=readFileSync('tests/fixtures/cad/production-reference.dxf');
 const fileId='22222222-2222-4222-8222-222222222222';
+for (const mode of ['idea', 'order']) {
+  test(`${mode} reviews an endpoint gap and hands it off to batch join`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto(`/drawing-workspace.html?mode=${mode}`);
+    await page.getByTestId('drawing-cad-toggle').click();
+    await page.getByTestId('drawing-cad-apply').click();
+    const task = page.getByTestId('drawing-cad-task');
+    await task.selectOption('files');
+    const intake = page.getByTestId('drawing-cad-import');
+    await intake.locator('summary').click();
+    const source = [0, 'SECTION', 2, 'HEADER', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES',
+      0, 'LINE', 10, 0, 20, 0, 11, 40, 21, 0,
+      0, 'LINE', 10, 40.06, 20, 0, 11, 80, 21, 0,
+      0, 'CIRCLE', 10, 40, 20, 15, 40, 6, 0, 'ENDSEC', 0, 'EOF', '',
+    ].join('\n');
+    await intake.getByLabel('DXF file', { exact: true }).setInputFiles({
+      name: 'endpoint-gap.dxf', mimeType: 'application/dxf', buffer: Buffer.from(source),
+    });
+    await intake.getByRole('button', { name: 'Prepare preview', exact: true }).click();
+    await intake.getByTestId('drawing-cad-apply-plan').click();
+    const scene = () => page.evaluate(() => (window as any).__drawingFixture.inspect());
+    const originals = (await scene()).shapes;
+    await task.selectOption('preflight');
+    const preflight = page.getByTestId('drawing-preflight');
+    await preflight.getByRole('checkbox', { name: 'Check endpoint gaps' }).check();
+    await preflight.getByLabel('Maximum endpoint gap (mm)').fill('0.075');
+    await preflight.getByRole('button', { name: 'Check drawing', exact: true }).click();
+    const gap = preflight.getByRole('listitem').filter({ hasText: 'Gap between open ends' });
+    await expect(gap).toContainText('0.06 mm');
+    await gap.getByRole('button', { name: 'Review join', exact: true }).click();
+    await expect(task).toHaveValue('edit');
+    const repair = page.getByTestId('drawing-join-batch');
+    await expect(repair.getByTestId('drawing-join-batch-tolerance')).toHaveValue('0.075');
+    expect((await scene()).selected).toHaveLength(2);
+    await repair.getByTestId('drawing-join-batch-review').click();
+    expect((await scene()).shapes).toEqual(originals);
+    await repair.getByTestId('drawing-join-batch-apply').click();
+    const circle = originals.find((shape: any) => shape.type === 'cad-ellipse');
+    expect((await scene()).shapes.find((shape: any) => shape.id === circle.id)).toEqual(circle);
+    expect((await scene()).selected).toHaveLength(1);
+    await task.selectOption('files');
+    await page.getByTestId('drawing-cad-review').click();
+    const download = page.waitForEvent('download');
+    await page.getByTestId('drawing-cad-download').click();
+    const [entity] = new DxfParser().parseSync(readFileSync((await (await download).path())!, 'utf8'))!.entities as ILwpolylineEntity[];
+    expect(entity.type).toBe('LWPOLYLINE');
+    expect(entity.vertices.map(point => point.x)).toEqual([0, 40, 40.06, 80]);
+    await page.getByTestId('drawing-undo').click();
+    expect((await scene()).shapes).toEqual(originals);
+  });
+}
 for (const mode of ['idea', 'order']) for (const command of ['commonTangents', 'midline'] as const) {
   test(`${mode} reviews and exports ${command === 'midline' ? 'a closed centreline' : 'common tangents'} from Effects`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 950 });

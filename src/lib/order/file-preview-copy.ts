@@ -11,6 +11,7 @@ const en = {
   checkScope: 'Drawing check scope', checkObjects: 'Objects checked', checkSkipped: 'Objects skipped during check', findings: 'Drawing findings', checkThreshold: 'Short segment threshold',
   betweenContours: 'Check between contours', contourCrossings: 'Crossings between contours', contourContacts: 'Contacts between contours',
   checkLimits: 'Check limits', selfCheckIncomplete: 'Partial self-crossing check', contourCheckIncomplete: 'Partial between-contour check',
+  endpointGaps: 'Endpoint gaps', gapTolerance: 'Maximum endpoint gap', endpointCheckIncomplete: 'Partial endpoint gap check',
   findingsTruncated: 'Finding list capped', cutOrder: 'Cut order', pathsReordered: 'Paths reordered', drawingOrder: 'Original order kept',
   nestingLimited: 'Original order kept · nesting check reached its limit', rapidTravel: 'Tool travel before and after',
 };
@@ -27,6 +28,7 @@ const ru: typeof en = {
   checkScope: 'Область проверки чертежа', checkObjects: 'Проверено объектов', checkSkipped: 'Пропущено при проверке', findings: 'Замечания к чертежу', checkThreshold: 'Порог короткого сегмента',
   betweenContours: 'Проверка между контурами', contourCrossings: 'Пересечений между контурами', contourContacts: 'Касаний между контурами',
   checkLimits: 'Ограничения проверки', selfCheckIncomplete: 'Самопересечения проверены частично', contourCheckIncomplete: 'Контуры сопоставлены частично',
+  endpointGaps: 'Зазоры между концами', gapTolerance: 'Максимальный зазор между концами', endpointCheckIncomplete: 'Зазоры проверены частично',
   findingsTruncated: 'Список замечаний ограничен', cutOrder: 'Порядок резки', pathsReordered: 'Порядок изменён', drawingOrder: 'Сохранён исходный порядок',
   nestingLimited: 'Сохранён исходный порядок · достигнут предел проверки вложенности', rapidTravel: 'Перемещение инструмента до и после',
 };
@@ -43,6 +45,7 @@ const lv: typeof en = {
   checkScope: 'Rasējuma pārbaudes apgabals', checkObjects: 'Pārbaudītie objekti', checkSkipped: 'Pārbaudē izlaistie objekti', findings: 'Rasējuma atradumi', checkThreshold: 'Īsa segmenta slieksnis',
   betweenContours: 'Pārbaude starp kontūrām', contourCrossings: 'Krustojumi starp kontūrām', contourContacts: 'Pieskārieni starp kontūrām',
   checkLimits: 'Pārbaudes ierobežojumi', selfCheckIncomplete: 'Paškrustošanās pārbaudīta daļēji', contourCheckIncomplete: 'Kontūru pāri pārbaudīti daļēji',
+  endpointGaps: 'Galapunktu atstarpes', gapTolerance: 'Maksimālā galapunktu atstarpe', endpointCheckIncomplete: 'Galapunktu atstarpes pārbaudītas daļēji',
   findingsTruncated: 'Atradumu saraksts ir ierobežots', cutOrder: 'Griešanas secība', pathsReordered: 'Secība mainīta', drawingOrder: 'Saglabāta sākotnējā secība',
   nestingLimited: 'Saglabāta sākotnējā secība · sasniegts ietveres pārbaudes limits', rapidTravel: 'Instrumenta pārvietojums pirms un pēc',
 };

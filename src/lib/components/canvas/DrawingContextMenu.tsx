@@ -104,10 +104,10 @@ function DrawingContextMenuContent({ handOffFocus }: { handOffFocus: () => void 
     const stack = captureDrawingObjectStack(editor);
     const shapingSources = editable && readCadSettings(editor) ? closedShapingSelection(editor) : null;
     return { controls, editable, shapingSources, pair: shapes.length === 2,
-      joinable: shapes.length > 0 && shapes.every(s => {
+      joinable: shapes.every(s => ['cad-path', 'cad-bezier', 'cad-arc', 'cad-ellipse', 'line'].includes(s.type)) && shapes.some(s => {
         if (s.type === 'cad-path') return !(s.props as { closed: boolean }).closed;
-        if (s.type === 'cad-bezier') return (s.props as { contours: { closed: boolean }[] }).contours.every(c => !c.closed);
-        return s.type === 'cad-arc' || s.type === 'line' && s.props.spline === 'line';
+        if (s.type === 'cad-bezier') return (s.props as { contours: { closed: boolean }[] }).contours.some(c => !c.closed);
+        return s.type === 'cad-arc' || s.type === 'line' && 'spline' in s.props && s.props.spline === 'line';
       }),
       canCopyAppearance: canCopyDrawingAppearance(editor), canReverse: !!stack && stack.selected.length > 1,
       canMoveToLayerFront: editable && !!prepareDrawingObjectOrder(editor, { kind: 'layer-edge', side: 'front' }),

@@ -14,7 +14,7 @@ function formatters(language: string | null | undefined) {
 export function canvasDxfPreflightRows(preflight: CanvasDxfPreflight, language: string | null | undefined) {
   const copy = filePreviewCopy(language);
   const { count, distance } = formatters(language);
-  const { scope, checked, omitted, issueCount, thresholdMm, crossingsIncomplete, truncated, contourPairs } = preflight;
+  const { scope, checked, omitted, issueCount, thresholdMm, crossingsIncomplete, truncated, contourPairs, endpointGaps } = preflight;
   const rows = [
     { label: copy.checkScope, value: copy[scope] },
     { label: copy.checkObjects, value: count(checked) },
@@ -27,9 +27,14 @@ export function canvasDxfPreflightRows(preflight: CanvasDxfPreflight, language: 
     { label: copy.contourContacts, value: count(contourPairs.contacts) },
   );
   else rows.push({ label: copy.betweenContours, value: copy.disabled });
+  if (endpointGaps) rows.push(
+    { label: copy.endpointGaps, value: count(endpointGaps.pairs) },
+    { label: copy.gapTolerance, value: distance(endpointGaps.toleranceMm) },
+  );
   const limits = [
     crossingsIncomplete && copy.selfCheckIncomplete,
     contourPairs?.incomplete && copy.contourCheckIncomplete,
+    endpointGaps?.incomplete && copy.endpointCheckIncomplete,
     truncated && copy.findingsTruncated,
   ].filter(Boolean);
   if (limits.length) rows.push({ label: copy.checkLimits, value: limits.join(' · ') });

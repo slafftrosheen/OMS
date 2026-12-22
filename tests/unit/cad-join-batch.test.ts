@@ -88,12 +88,30 @@ describe('Join curves in batch', () => {
     assert.equal(plan.contours[0].nodes[0].outY, -8);
   });
 
-  it('refuses ambiguous, duplicate and closed segments without editing', () => {
+  it('keeps closed outlines in mixed selections, including holes in repaired compounds', () => {
+    const hole = { ...path([5, 5], [8, 5], [7, 8]), closed: true };
+    const separate = { ...path([50, 0], [60, 0], [58, 15]), closed: true };
+    const f = setup(...edges(), separate);
+    f.editor.updateShape({ id: 'shape:0', props: { contours: [edges()[0], hole] } });
+    const original = structuredClone(f.shapes.get('shape:4'));
+    const result = prepareBatchJoin(f.editor, settings, options);
+    assert.equal(result.retainedClosed, 2);
+    assert.equal(result.closed, 2);
+    assert.equal(result.plan.removeIds.length, 4);
+    assert.deepEqual(result.plan.contours[1], hole);
+    assert.ok(applyCadPlan(f.editor, result.plan));
+    assert.deepEqual(f.shapes.get('shape:4'), original);
+    const dxf = buildCadDxf(f.editor, 'selected', settings);
+    assert.equal(dxf.closedContours, 2);
+    assert.equal(dxf.openContours, 0);
+  });
+
+  it('refuses ambiguous, duplicate and closed-only selections without editing', () => {
     const { editor, marks } = setup(...edges(), path([20.03, 0], [30, 0]));
     assert.throws(() => prepareBatchJoin(editor, settings, options), /ambiguous/);
     assert.throws(() => prepareBatchJoin(editor, settings, { ...options, toleranceMm: 0 }), /tolerance/);
     assert.throws(() => prepareBatchJoin(setup(edges()[0], edges()[0]).editor, settings, options), /degenerate/);
-    assert.throws(() => prepareBatchJoin(setup({ ...edges()[0], closed: true }).editor, settings, options), /selection/);
+    assert.throws(() => prepareBatchJoin(setup({ ...path([0, 0], [10, 0], [10, 10]), closed: true }).editor, settings, options), /noMatch/);
     assert.equal(marks.length, 0);
   });
 
