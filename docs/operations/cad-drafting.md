@@ -230,7 +230,9 @@ Review **Move original by** before applying. Positive Y moves up. The original m
 
 Open **Guidelines → Margins, columns and rows**. Fit the layout to the physical page or the selected artwork. Enter one linked margin or clear the link and set each side separately. Enter the number of columns and rows, then set the two gutter widths in document units.
 
-The preview shows the cell dimensions and the number of new and existing lines. Zero-width gutters share a boundary. Existing coincident guides count even when hidden. If the cells collapse or the layout exceeds the available guides, adjust the values before adding it. One undo removes the newly added lines together and preserves the artwork.
+Choose **Fit whole cells of fixed size** to preserve a part's dimensions and fit as many complete rows and columns as possible. On a physical page, **Use selected artwork size** copies the selection's dimensions. Choose one of nine alignment positions for any remaining space. Place guides along edges, through centres for mounting holes, or both. The preview shows the occupied size, cell size, pitch, and number of new and existing lines. Zero-width gutters share a boundary. Existing coincident guides count even when hidden. If the cells collapse or the layout exceeds the available guides, adjust the values before adding it. One undo removes the newly added lines together and preserves the artwork.
+
+On the physical page, choose **Cell edges** to draw the preview as editable paths. **Draw shared grid lines** makes each shared edge a single cut. **Draw separate closed cells** appears when gaps separate every adjacent pair. The drawing action leaves guidelines and existing artwork in place. Check for overlap with artwork before cutting. For centre guides, mixed touching and separated edges, or layouts beyond the [Graph Paper limits](unified-drawing-workspace.md#graph-paper), use **Add layout guides**.
 
 ## Snapping at guide crossings
 

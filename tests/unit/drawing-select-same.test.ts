@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import type { TLShapeId } from '@tldraw/tldraw';
-import { prepareSelectSame, applySelectSame, selectSameRevision, type SelectSameFields } from '../../src/lib/components/canvas/drawing-select-same';
+import { prepareSelectSame, applySelectSame, selectSameRevision, selectSameResults, type SelectSameFields } from '../../src/lib/components/canvas/drawing-select-same';
 import { VECTOR_DEFAULT_PAINT } from '../../src/lib/components/canvas/cad-paint';
 
 import { drawingCurveClosure, selectPageArtwork } from '../../src/lib/components/canvas/drawing-contour-selection';
@@ -118,6 +118,89 @@ describe('Select Same artwork', () => {
     assert.deepEqual(prepareSelectSame(text.editor, fields({ outline: true })), { ok: false, error: 'unsupported' });
     assert.deepEqual(image.selection(), ['image']); assert.deepEqual(text.selection(), ['text']);
   });
+  it('matches solid colour independently of appearance and ignores inactive paint', () => {
+    const c = canvas([paintShape('source'), paintShape('faint', 'cad-ellipse', { fillOpacity: 0.1, fill: '#ff0000' }),
+      paintShape('hidden', 'cad-bezier', { fillOpacity: 0 }), paintShape('open', 'cad-arc'),
+      paintShape('gradient', 'cad-bezier', { gradient: {
+        type: 'linear', matrix: [1, 0, 0, 1, 0, 0], start: [0, 0], end: [100, 0], r0: 0, r1: 1,
+        stops: [{ offset: 0, color: '#ff0000' }, { offset: 1, color: '#0000ff' }]
+      } })]);
+    assert.deepEqual(plan(c.editor, fields({ fillColor: true })).ids, ['source', 'faint']);
+    assert.deepEqual(plan(c.editor, fields({ fill: true })).ids, ['source']);
+    c.setSelection(['gradient']);
+    assert.deepEqual(prepareSelectSame(c.editor, fields({ fillColor: true })), { ok: false, error: 'unsupported' });
+  });
+
+  it('distinguishes spot names, exact process values and overprint despite identical RGB previews', () => {
+    const alternate = { c: 0, m: 100, y: 100, k: 0 };
+    const spot = { kind: 'spot', name: 'Red', tint: 100, alternate };
+    const process = { kind: 'process', ...alternate };
+    const sample = (id: string, ink: object) => paintShape(id, 'cad-bezier', { stroke: '#FF0000', strokeInk: ink, fillInk: ink });
+    const c = canvas([sample('spot', spot), sample('renamed', { ...spot, name: 'RED' }),
+      sample('overprint', { ...spot, overprint: true }), sample('process', process),
+      sample('different', { ...process, m: 99.99 }), paintShape('rgb', 'cad-ellipse', { stroke: '#ff0000' })]);
+    for (const key of ['fillColor', 'outlineColor'] as const) {
+      assert.deepEqual(plan(c.editor, fields({ [key]: true })).ids, ['spot', 'overprint']);
+    }
+    for (const key of ['fill', 'outline'] as const) {
+      assert.deepEqual(plan(c.editor, fields({ [key]: true })).ids, ['spot']);
+    }
+    c.setSelection(['process']);
+    assert.deepEqual(plan(c.editor, fields({ fillColor: true })).ids, ['process']);
+  });
+
+  it('matches CAD width separately from colour, hairline, dashes and visibility', () => {
+    const c = canvas([paintShape('source'), paintShape('blue', 'cad-path', { stroke: '#0000ff', dash: [4, 2] }),
+      paintShape('different', 'cad-bezier', { strokeWidth: 1.00001 }),
+      paintShape('hairline', 'cad-ellipse', { hairline: true }),
+      paintShape('hidden', 'cad-ellipse', { strokeOpacity: 0 }), shape('native')]);
+    assert.deepEqual(plan(c.editor, fields({ outlineWidth: true })).ids, ['source', 'blue']);
+    assert.deepEqual(plan(c.editor, fields({ outlineColor: true })).ids, ['source', 'different', 'hairline']);
+    assert.deepEqual(plan(c.editor, fields({ outlineWidth: true, outlineColor: true })).ids, ['source']);
+    c.setSelection(['hidden']);
+    assert.deepEqual(prepareSelectSame(c.editor, fields({ outlineWidth: true })), { ok: false, error: 'unsupported' });
+  });
+
+  it('compares native style tokens and assigned production layers independently', () => {
+    const cut = { meta: { omsProductionLayer: 'cut' } };
+    const c = canvas([shape('reference', 'geo', {}, cut), shape('text', 'text', {}, cut),
+      shape('thin', 'geo', { size: 's', fill: 'pattern' }), shape('blue', 'line', { color: 'blue' }),
+      shape('image', 'image', {}, cut), shape('form', 'order-details', {}, cut)]);
+    assert.deepEqual(plan(c.editor, fields({ layer: true })).ids, ['reference', 'text', 'image']);
+    assert.deepEqual(plan(c.editor, fields({ fillColor: true })).ids, ['reference', 'text', 'thin']);
+    assert.deepEqual(plan(c.editor, fields({ outlineColor: true })).ids, ['reference', 'thin']);
+    assert.deepEqual(plan(c.editor, fields({ outlineWidth: true })).ids, ['reference', 'blue']);
+    c.setSelection(['thin']);
+    assert.deepEqual(plan(c.editor, fields({ layer: true })).ids, ['thin', 'blue']);
+  });
+
+  it('previews and refines a later selection in pick order with the reference excluded', () => {
+    const c = canvas([shape('source'), shape('a'), shape('b'), shape('other', 'text')]);
+    const p = plan(c.editor, fields({ type: true }));
+    const current = ['other', 'b', 'source', 'a'];
+    const expected = { replace: ['a', 'b'], add: current, subtract: ['other', 'source'], intersect: ['b', 'a'] };
+    assert.deepEqual(selectSameResults(p, current as TLShapeId[], false), expected);
+    c.setReadonly();
+    for (const mode of ['replace', 'add', 'subtract', 'intersect'] as const) {
+      c.setSelection(current);
+      assert.deepEqual(applySelectSame(c.editor, p, mode, false), { ok: true, value: expected[mode].length });
+      assert.deepEqual(c.selection(), expected[mode]);
+    }
+    c.setSelection(['a']);
+    assert.deepEqual(applySelectSame(c.editor, p, 'subtract'), { ok: true, value: 0 });
+    assert.deepEqual(c.selection(), []);
+  });
+
+  it('protects the current selection on exclusion with no matches and during read-only gestures', () => {
+    const c = canvas([shape('source'), shape('other', 'text')]);
+    const p = plan(c.editor, fields({ type: true }));
+    c.setSelection(['other']);
+    assert.deepEqual(applySelectSame(c.editor, p, 'replace', false), { ok: false, error: 'noMatches' });
+    c.setReadonly(); c.editor.inputs = { isDragging: true };
+    assert.deepEqual(applySelectSame(c.editor, p, 'intersect'), { ok: false, error: 'pickRequired' });
+    assert.deepEqual(c.selection(), ['other']);
+  });
+
   it('keeps the reviewed reference while adding matches to a later selection', () => {
     const c = canvas([shape('source'), shape('same'), shape('ellipse', 'geo', { geo: 'ellipse' })]);
     const p = plan(c.editor, fields({ type: true }));

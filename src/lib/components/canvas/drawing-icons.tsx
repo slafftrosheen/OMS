@@ -34,6 +34,8 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   'cad-circle-three': <><circle cx="12" cy="12" r="8"/><circle cx="12" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="19" cy="16" r="2"/></>,
   'cad-arc-three': <><path d="M4 18A9 9 0 1 1 20 7"/><circle cx="4" cy="18" r="1.5"/><circle cx="6" cy="5" r="1.5"/><circle cx="20" cy="7" r="1.5"/></>,
   triangle: <path d="m12 3 10 17H2Z" />,
+  'cad-graph-paper': <path d="M2 4h20v16H2zM7 4v16M12 4v16M17 4v16M2 9.333h20M2 14.667h20" />,
+  'block-arrow': <path d="M2 8.5h11V4l9 8-9 8v-4.5H2Z" />,
   diamond: <path d="m12 2 10 10-10 10L2 12Z" />,
   pentagon: <path d="m12 2 10 8-4 12H6L2 10Z" />,
   star: <path d="m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z" />,

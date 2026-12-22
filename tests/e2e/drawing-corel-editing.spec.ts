@@ -451,6 +451,173 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(async () => artwork(page)).toEqual(before);
   });
 
+  test(`${mode} drags graph paper with single shared cuts, can cancel, and undoes the grouped grid`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    const box = (await page.locator('.tl-canvas').boundingBox())!;
+    const x = Math.round(box.x + box.width * .3), y = Math.round(box.y + box.height * .35);
+    await page.mouse.click(x, y);
+    const before = (await scene(page)).shapes;
+    await page.keyboard.press('d');
+    await expect(page.getByTestId('graph-paper-controls')).toBeVisible();
+    await page.getByTestId('graph-paper-columns').fill('3');
+    await page.getByTestId('graph-paper-rows').fill('2');
+    await page.getByTestId('graph-paper-output').selectOption('lines');
+    const drag = async () => {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 240, y + 120, { steps: 6 });
+      await expect(page.getByTestId('graph-paper-overlay')).toHaveCount(1);
+      expect((await scene(page)).shapes).toEqual(before);
+    };
+    await drag();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(page.getByTestId('graph-paper-overlay')).toHaveCount(0);
+    expect((await scene(page)).shapes).toEqual(before);
+    await page.getByTestId('drawing-tools-shapes').click();
+    await page.getByTestId('drawing-flyout-cad-graph-paper').click();
+    await drag();
+    await page.mouse.up();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.length + 5);
+    const { shapes, selected } = await scene(page);
+    const group = shapes.find((s: any) => s.id === selected[0]);
+    expect(group.type).toBe('group');
+    const paths = shapes.filter((s: any) => s.parentId === group.id && s.type === 'cad-path');
+    expect(paths).toHaveLength(4);
+    expect(paths.filter((s: any) => s.props.closed)).toHaveLength(1);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before);
+  });
+
+  test(`${mode} places graph paper with exact millimetre cell sizes and gaps`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.emptyArea());
+    await page.getByTestId('drawing-tools-shapes').click();
+    await page.getByTestId('drawing-flyout-cad-graph-paper').click();
+    await page.getByTestId('graph-paper-fixed').check();
+    for (const [field, value] of Object.entries({ columns: '3', rows: '2', gapX: '2', gapY: '4', width: '30', height: '20' }))
+      await page.getByTestId('graph-paper-' + field).fill(value);
+    const box = (await page.locator('.tl-canvas').boundingBox())!;
+    const x = Math.round(box.x + box.width * .25), y = Math.round(box.y + box.height * .3);
+    await page.mouse.move(x, y);
+    await expect(page.getByTestId('graph-paper-size')).toContainText('94 × 44 mm');
+    await page.mouse.click(x, y);
+    await expect.poll(async () => (await scene(page)).selected.length).toBe(1);
+    const id = (await scene(page)).selected[0];
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    const { shapes } = await scene(page);
+    const paths = shapes.filter((s: any) => s.parentId === id);
+    expect(paths).toHaveLength(6);
+    expect(paths.every((s: any) => s.type === 'cad-path' && s.props.closed)).toBe(true);
+    const mm = (px: number) => px * 25.4 / 96;
+    expect(mm(paths[0].props.points[2].x)).toBeCloseTo(30);
+    expect(mm(paths[0].props.points[2].y)).toBeCloseTo(20);
+    const xs = paths.map((s: any) => s.x), ys = paths.map((s: any) => s.y);
+    expect(mm(Math.max(...xs) - Math.min(...xs))).toBeCloseTo(64);
+    expect(mm(Math.max(...ys) - Math.min(...ys))).toBeCloseTo(24);
+    await page.getByRole('button', { name: 'Toggle read only', exact: true }).click();
+    await page.getByTestId('drawing-tools-shapes').click();
+    await expect(page.getByTestId('drawing-flyout-cad-graph-paper')).toBeDisabled();
+    await expect(page.getByTestId('drawing-flyout-block-arrow')).toBeDisabled();
+  });
+
+  test(`${mode} creates an editable double-headed arrow from the Shapes flyout`, async ({ page }) => {
+    await load(page, mode);
+    const before = (await scene(page)).shapes;
+    await page.getByTestId('drawing-tools-shapes').click();
+    await page.getByTestId('drawing-flyout-block-arrow').click();
+    await expect(page.getByTestId('parametric-kind')).toHaveValue('block-arrow');
+    await page.getByTestId('parametric-direction').selectOption('vertical');
+    await page.getByTestId('parametric-headLength').fill('30');
+    await page.getByTestId('parametric-preview').click();
+    await page.getByTestId('parametric-shaftWidth').fill('20');
+    await expect(page.getByTestId('parametric-apply')).toBeDisabled();
+    await page.getByTestId('parametric-preview').click();
+    await page.getByTestId('parametric-apply').click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.length + 1);
+    const { shapes, selected } = await scene(page);
+    const arrow = shapes.find((s: any) => s.id === selected[0]);
+    expect(arrow.type).toBe('cad-bezier');
+    expect(arrow.props.contours).toHaveLength(1);
+    expect(arrow.props.contours[0].closed).toBe(true);
+    expect(arrow.props.contours[0].nodes).toHaveLength(10);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before);
+  });
+
+  test(`${mode} fits rows of centre guides to a selected plate and undoes them as a set`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const count = async () => (await scene(page)).page.meta.omsGuides?.guides?.length ?? 0;
+    const before = await count();
+    await page.getByTestId('drawing-guides-toggle').click();
+    const field = (name: string) => page.getByTestId('drawing-guide-layout-' + name);
+    await page.getByTestId('drawing-guide-layout').locator('summary').click();
+    await field('source').selectOption('selection');
+    await field('mode').selectOption('fixed');
+    await field('cellWidth').fill('12');
+    await field('cellHeight').fill('10');
+    await field('columnGap').fill('1');
+    await field('rowGap').fill('2');
+    await field('anchor').selectOption('bottom-right');
+    await field('placement').selectOption('centers');
+    await expect(field('counts')).toHaveText('3 × 2');
+    await field('add').click();
+    await expect.poll(count).toBe(before + 5);
+    await expect(field('add')).toBeDisabled();
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(count).toBe(before);
+  });
+
+  test(`${mode} turns a page layout into cut lines without adding any guides`, async ({ page }) => {
+    await load(page, mode);
+    await page.locator('[data-drawing-menu="tools"] > summary').click();
+    await page.locator('[data-drawing-menu="tools"]').getByRole('button', { name: 'Page setup', exact: true }).click();
+    const setup = page.getByTestId('drawing-page-setup');
+    await setup.getByLabel('Page width (mm)', { exact: true }).fill('250');
+    await setup.getByLabel('Page height (mm)', { exact: true }).fill('130');
+    await setup.getByRole('button', { name: 'Apply page setup', exact: true }).click();
+    await expect.poll(async () => (await scene(page)).page.meta.omsPageSize).toEqual({ widthMm: 250, heightMm: 130 });
+    const before = await scene(page);
+    await page.getByTestId('drawing-guides-toggle').click();
+    await page.getByTestId('drawing-guide-layout').locator('summary').click();
+    const field = (name: string) => page.getByTestId('drawing-guide-layout-' + name);
+    await field('source').selectOption('page');
+    await field('left').fill('5');
+    await field('mode').selectOption('fixed');
+    await field('cellWidth').fill('80');
+    await field('cellHeight').fill('60');
+    await expect(field('counts')).toHaveText('3 × 2');
+    await field('draw').click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 5);
+    const after = await scene(page);
+    expect(after.page.meta.omsGuides).toEqual(before.page.meta.omsGuides);
+    const bounds = await page.evaluate(id => (window as any).__drawingFixture.bounds(id), after.selected[0]);
+    expect(bounds.x * 25.4 / 96).toBeCloseTo(5);
+    expect(bounds.y * 25.4 / 96).toBeCloseTo(5);
+    expect(bounds.w * 25.4 / 96).toBeCloseTo(240);
+    expect(bounds.h * 25.4 / 96).toBeCloseTo(120);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before.shapes);
+  });
+
+  test(`${mode} finds other paths without the reference or any order forms`, async ({ page }) => {
+    await load(page, mode);
+    const before = (await scene(page)).shapes;
+    await page.getByTestId('drawing-objects-toggle').click();
+    await page.getByTestId('drawing-object-tree').getByRole('treeitem', { name: 'Panel B', exact: true }).click();
+    const edit = page.locator('[data-drawing-menu="edit"]');
+    await edit.locator(':scope > summary').click();
+    await edit.locator('[data-drawing-submenu="selection"] > summary').click();
+    await edit.locator('[data-command="selectSame"]').click();
+    await page.getByTestId('select-same-preview').click();
+    await page.getByTestId('select-same-includeReference').uncheck();
+    await page.getByTestId('select-same-replace').click();
+    await expect.poll(async () => (await scene(page)).selected).toEqual(['shape:corel-c']);
+    expect((await scene(page)).shapes).toEqual(before);
+  });
+
   test(`${mode} saves a detail with the page and travels both ways through zoom history`, async ({ page }) => {
     await load(page, mode);
     await pick(page, 'shape:corel-a');

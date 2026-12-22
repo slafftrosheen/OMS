@@ -148,6 +148,7 @@ export const drawingCommands = {
   nodeReduce: { icon: 'node-reduce' },
   rectangleCorners: { icon: 'corners' },
   polygonShape: { icon: 'polygon' },
+  blockArrow: { icon: 'block-arrow' },
   ellipseSegments: { icon: 'ellipse-segments' },
   paint: { icon: 'paint', keys: 'Shift+F11', readOnly: true },
   printInks: { icon: 'paint', readOnly: true },
@@ -206,7 +207,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
     { sub: 'shapingTools', items: [...drawingShapingCommands, '-', 'shaping', 'join', 'knife', 'corners'] },
     'artworkClip', '-', 'convert', 'outlineObject', '-',
     { sub: 'nodeTools', items: ['nodes', 'nodeArrange', 'nodeReduce'] },
-    { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'ellipseSegments'] },
+    { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'blockArrow', 'ellipseSegments'] },
     '-', { sub: 'appearance', items: ['paint', 'gradientFill', 'printInks', '-', 'outline', 'outlineColor', 'copyProperties'] },
   ] },
   { id: 'effects', items: ['contour', 'midline', 'commonTangents', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
@@ -229,7 +230,7 @@ export const drawingToolIds = [
   'select', 'free-transform', 'nodes', 'knife', 'cad-segment-trim', 'eraser', 'hand', 'zoom',
   'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'cad-bspline', 'cad-curve-three', 'draw', 'highlight',
   'rectangle', 'cad-rectangle-three', 'ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
-  'pentagon', 'star', 'triangle', 'diamond',
+  'pentagon', 'star', 'triangle', 'diamond', 'cad-graph-paper', 'block-arrow',
   'text', 'cad-guide-two', 'cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
   'fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping',
   'eyedropper', 'paint', 'gradient-fill', 'outline', 'outline-color', 'outline-object', 'node-arrange', 'node-reduce', 'corners', 'clipart',
@@ -270,6 +271,8 @@ export const drawingToolTargets = {
   star: { kind: 'geometry', shape: 'star', calibratedTool: 'cad-star' },
   triangle: { kind: 'geometry', shape: 'triangle', calibratedTool: 'cad-triangle' },
   diamond: { kind: 'geometry', shape: 'diamond', calibratedTool: 'cad-diamond' },
+  'cad-graph-paper': { kind: 'editor', tool: 'cad-graph-paper' },
+  'block-arrow': { kind: 'command', command: 'blockArrow' },
   text: { kind: 'editor', tool: 'text', panel: 'text' },
   'cad-dimension': { kind: 'editor', tool: 'cad-dimension', panel: 'measure' },
   'cad-dimension-horizontal': { kind: 'editor', tool: 'cad-dimension-horizontal', panel: 'measure' },
@@ -320,7 +323,7 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
     { id: 'artistic', tools: ['draw', 'highlight'] },
     { id: 'rectangle', tools: ['rectangle', 'cad-rectangle-three'] },
     { id: 'ellipse', tools: ['ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three'] },
-    { id: 'shapes', tools: ['pentagon', 'star', 'triangle', 'diamond'] },
+    { id: 'shapes', tools: ['pentagon', 'star', 'triangle', 'diamond', 'cad-graph-paper', 'block-arrow'] },
   ] },
   { id: 'annotateTools', groups: [
     { id: 'text', tools: ['text'] },
@@ -341,7 +344,7 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
 /** Tool keys after contextual drawing commands have had priority. */
 export const drawingToolKeys: Partial<Record<DrawingToolId, string>> = {
   select: 'V', nodes: 'F10', eraser: 'X', hand: 'H', zoom: 'Z',
-  'cad-freehand': 'F5', rectangle: 'F6', ellipse: 'F7', pentagon: 'Y',
+  'cad-freehand': 'F5', rectangle: 'F6', ellipse: 'F7', pentagon: 'Y', 'cad-graph-paper': 'D',
   text: 'F8', paint: 'Shift+F11', outline: 'F12', 'fx-contour': 'Ctrl+F9',
 };
 /** Tools that only open a docker or a task instead of drawing on the canvas. */

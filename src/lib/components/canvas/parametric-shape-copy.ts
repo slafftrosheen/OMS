@@ -2,7 +2,11 @@ import { useSyncExternalStore } from 'react';
 import { get } from 'svelte/store';
 import { locale } from 'svelte-i18n';
 const en = {
-  title: 'Polygons and stars', kind: 'Shape', polygon: 'Polygon', star: 'Star', 'complex-star': 'Complex star',
+  'block-arrow': 'Block arrow', direction: 'Direction', right: '→ Right', left: '← Left', up: '↑ Up', down: '↓ Down',
+  horizontal: '↔ Left and right', vertical: '↕ Up and down', shaftWidth: 'Shaft width', headLength: 'Head length', fit: 'Fit shaft and heads',
+  arrowHelp: 'Outer size is measured before rotation. Direction swaps width and height when you change axes. Head length applies to each end with a point.',
+  invalidArrow: 'Check the size, center and rotation. The shaft must be narrower than the head. Leave room between the head and the opposite end.',
+  title: 'Polygons, stars and arrows', kind: 'Shape', polygon: 'Polygon', star: 'Star', 'complex-star': 'Complex star',
   points: 'Sides / points', step: 'Connect every nth point', ratio: 'Inner radius (%)', width: 'Outer width', height: 'Outer height',
   centerX: 'Center X', centerY: 'Center Y', rotation: 'Rotation (°)', proportions: 'Keep proportions', viewCenter: 'Use view center',
   corner: 'Polygon corners', sharp: 'Sharp', fillet: 'Rounded', chamfer: 'Chamfered', cornerSize: 'Radius / cut distance',
@@ -16,7 +20,11 @@ const en = {
 };
 type Key = keyof typeof en;
 const ru: Record<Key, string> = {
-  title: 'Многоугольники и звёзды', kind: 'Фигура', polygon: 'Многоугольник', star: 'Звезда', 'complex-star': 'Сложная звезда',
+  'block-arrow': 'Блочная стрелка', direction: 'Направление', right: '→ Вправо', left: '← Влево', up: '↑ Вверх', down: '↓ Вниз',
+  horizontal: '↔ Влево и вправо', vertical: '↕ Вверх и вниз', shaftWidth: 'Ширина стержня', headLength: 'Длина наконечника', fit: 'Подогнать стержень и наконечники',
+  arrowHelp: 'Габариты заданы до поворота. При смене оси ширина и высота меняются местами. Длина задаётся для каждого наконечника.',
+  invalidArrow: 'Проверьте размеры, центр и угол поворота. Стержень должен быть уже наконечника. Оставьте место для стержня по длине стрелки.',
+  title: 'Многоугольники, звёзды и стрелки', kind: 'Фигура', polygon: 'Многоугольник', star: 'Звезда', 'complex-star': 'Сложная звезда',
   points: 'Стороны / вершины', step: 'Соединять каждую n-ю вершину', ratio: 'Внутренний радиус (%)', width: 'Внешняя ширина', height: 'Внешняя высота',
   centerX: 'Центр X', centerY: 'Центр Y', rotation: 'Поворот (°)', proportions: 'Сохранять пропорции', viewCenter: 'Центр видимой области',
   corner: 'Углы многоугольника', sharp: 'Острые', fillet: 'Скруглённые', chamfer: 'Фаски', cornerSize: 'Радиус / длина среза',
@@ -29,7 +37,11 @@ const ru: Record<Key, string> = {
   cornerHelp: 'Скругления приближены кубическими кривыми. Длина фаски измеряется вдоль каждой смежной стороны.', setup: 'Сначала задайте единицы и масштаб документа.'
 };
 const lv: Record<Key, string> = {
-  title: 'Daudzstūri un zvaigznes', kind: 'Figūra', polygon: 'Daudzstūris', star: 'Zvaigzne', 'complex-star': 'Sarežģīta zvaigzne',
+  'block-arrow': 'Bloka bulta', direction: 'Virziens', right: '→ Pa labi', left: '← Pa kreisi', up: '↑ Uz augšu', down: '↓ Uz leju',
+  horizontal: '↔ Pa kreisi un pa labi', vertical: '↕ Uz augšu un uz leju', shaftWidth: 'Kāta platums', headLength: 'Uzgaļa garums', fit: 'Pielāgot kātu un uzgaļus',
+  arrowHelp: 'Ārējie izmēri norādīti pirms pagriešanas. Mainot asi, platums un augstums mainās vietām. Garums attiecas uz katru uzgali.',
+  invalidArrow: 'Pārbaudiet izmērus, centru un pagrieziena leņķi. Kātam jābūt šaurākam par uzgali. Atvēliet vietu kātam bultas garumā.',
+  title: 'Daudzstūri, zvaigznes un bultas', kind: 'Figūra', polygon: 'Daudzstūris', star: 'Zvaigzne', 'complex-star': 'Sarežģīta zvaigzne',
   points: 'Malas / virsotnes', step: 'Savienot katru n-to virsotni', ratio: 'Iekšējais rādiuss (%)', width: 'Ārējais platums', height: 'Ārējais augstums',
   centerX: 'Centrs X', centerY: 'Centrs Y', rotation: 'Pagrieziens (°)', proportions: 'Saglabāt proporcijas', viewCenter: 'Skata centrs',
   corner: 'Daudzstūra stūri', sharp: 'Asi', fillet: 'Noapaļoti', chamfer: 'Noslīpināti', cornerSize: 'Rādiuss / nogriezuma garums',

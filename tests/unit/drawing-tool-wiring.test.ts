@@ -24,7 +24,7 @@ describe('drawing workspace tool wiring', () => {
     const app = readCanvas('CanvasApp.tsx');
     const registered = app.match(/tools=\{\[([^\]]+)\]\}/)?.[1].split(',').map(name => name.trim());
     assert.ok(registered?.length);
-    const sources = ['CadKnifeTool', 'CadSegmentTrimTool', 'CadNodeInsertTool', 'DrawingEyedropperTool', 'CadGuideTool', 'CadPolylineTool', 'CadBezierTool', 'CadBSplineTool', 'CadFreehandTool', 'CadTwoPointTool', 'CadThreePointTool', 'CadAngularDimensionTool', 'CadBoxTool']
+    const sources = ['CadGraphPaperTool', 'CadKnifeTool', 'CadSegmentTrimTool', 'CadNodeInsertTool', 'DrawingEyedropperTool', 'CadGuideTool', 'CadPolylineTool', 'CadBezierTool', 'CadBSplineTool', 'CadFreehandTool', 'CadTwoPointTool', 'CadThreePointTool', 'CadAngularDimensionTool', 'CadBoxTool']
       .map(name => readCanvas(`${name}.ts`)).join('\n');
     const declared = new Map([...sources.matchAll(/class (\w+) extends \w+\s*\{\s*static override id\s*=\s*'([^']+)'/g)]
       .map(([, name, id]) => [name, id]));
@@ -60,6 +60,8 @@ describe('drawing workspace tool wiring', () => {
       drawingEventKeys({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...flags });
     for (const [tool, shortcut] of Object.entries(drawingToolKeys)) assert.equal(drawingToolForKeys(shortcut), tool);
     assert.equal(drawingToolForKeys(keys('F6')), 'rectangle');
+    assert.equal(drawingToolForKeys(keys('d')), 'cad-graph-paper');
+    assert.equal(drawingToolTargets['block-arrow'].command, 'blockArrow');
     assert.equal(drawingToolForKeys(keys('F6', { shiftKey: true })), undefined);
     assert.equal(drawingOwnCommandForKeys(keys('D', { ctrlKey: true, shiftKey: true })), 'repeat');
     assert.equal(drawingOwnCommandForKeys(keys('d', { ctrlKey: true })), 'duplicate');

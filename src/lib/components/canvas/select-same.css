@@ -1,0 +1,21 @@
+.drawing-select-same .select-same-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(114px, 100%), 1fr));
+  gap: 2px 6px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+  font-size: 11px;
+}
+.select-same-fields legend { color: var(--ink-secondary); padding: 0 0 4px; }
+.select-same-fields label, .select-same-reference {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: var(--drawing-control-height);
+  cursor: pointer;
+}
+.select-same-fields input, .select-same-reference input { flex: none; margin: 0; accent-color: var(--brand); }
+.select-same-actions button { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.select-same-actions strong { font-variant-numeric: tabular-nums; }

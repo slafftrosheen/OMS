@@ -13,6 +13,8 @@ import { installDrawingDimensionCopies } from './drawing-dimension-copies';
 import {CadCircleTool,CadDimensionTool,CadHorizontalDimensionTool,CadVerticalDimensionTool} from './CadTwoPointTool';
 import {CadAngularDimensionTool} from './CadAngularDimensionTool';
 import {CadRectangleTool,CadEllipseTool,CadPentagonTool,CadStarTool,CadTriangleTool,CadDiamondTool} from './CadBoxTool';
+import { CadGraphPaperTool } from './CadGraphPaperTool';
+import { GraphPaperOverlay } from './GraphPaperControls';
 import { CadKnifeTool } from './CadKnifeTool';
 import { DrawingEyedropperTool } from './DrawingEyedropperTool';
 import { CadNodeInsertTool } from './CadNodeInsertTool';
@@ -109,7 +111,7 @@ const customShapeUtils = [
 // selection handles remain inside tldraw's providers. Object menus go through
 // OMS guards, including locked descendants of a selected group.
 const drawingUi = {
-    OnTheCanvas: () => <><DrawingPageSheet/><DrawingRepeatOverlay/><DrawingPathRepeatOverlay/><DrawingMirrorCopyOverlay/><DrawingArtworkClipOverlay/><OrderFilePocketOverlays/><CadFreehandOverlay/><DrawingGuideOverlay/><CadConstructionOverlay/><CadSegmentTrimOverlay/><CadNodeSelectionOverlay/><CadDrawingMeasurements/><DrawingPreflightOverlay/></>,
+    OnTheCanvas: () => <><DrawingPageSheet/><GraphPaperOverlay/><DrawingRepeatOverlay/><DrawingPathRepeatOverlay/><DrawingMirrorCopyOverlay/><DrawingArtworkClipOverlay/><OrderFilePocketOverlays/><CadFreehandOverlay/><DrawingGuideOverlay/><CadConstructionOverlay/><CadSegmentTrimOverlay/><CadNodeSelectionOverlay/><CadDrawingMeasurements/><DrawingPreflightOverlay/></>,
     InFrontOfTheCanvas: OrderFilePocketFallback,
     SelectionForeground: DrawingPickSelectionForeground, Handles: DrawingPickHandles, SnapIndicator: DrawingSnapIndicator,
     Toolbar: null, StylePanel: null,
@@ -388,7 +390,7 @@ export function CanvasApp({
                     snapshot={initialSnapshot as any}
                     cameraOptions={DRAWING_CAMERA_OPTIONS}
                     shapeUtils={customShapeUtils}
-                    tools={[CadKnifeTool, CadSegmentTrimTool, CadNodeInsertTool, DrawingEyedropperTool, CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadBSplineTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool, CadCurveThreePointTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
+                    tools={[CadGraphPaperTool, CadKnifeTool, CadSegmentTrimTool, CadNodeInsertTool, DrawingEyedropperTool, CadGuideTool, CadLineTool, CadPolylineTool, CadBezierTool, CadBSplineTool, CadFreehandTool, CadRectangleTool, CadEllipseTool, CadPentagonTool, CadStarTool, CadTriangleTool, CadDiamondTool, CadCircleTool, CadDimensionTool, CadHorizontalDimensionTool, CadVerticalDimensionTool, CadAngularDimensionTool, CadCurveThreePointTool, CadArcThreePointTool, CadCircleThreePointTool, CadRectangleThreePointTool, CadEllipseThreePointTool]}
                     onMount={handleMount}
                     hideUi={hideUI}
                     components={drawingUi}

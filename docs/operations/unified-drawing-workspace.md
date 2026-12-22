@@ -162,15 +162,28 @@ Embedded order forms, shape labels and outlined text are excluded. Locked matche
 
 ### Select Same
 
-Open **Edit → Select Same** in the Objects docker. Choose one reference object, then match its type, fill, outline, opacity, or all checked criteria together. Preview the result count before replacing the selection or adding matches to it. Selection-only changes after preview are allowed for Add; a document or reference edit requires another preview. No artwork records or undo entries are created.
+Choose one reference object and open **Edit → Select → Select similar**. Check any combination of object type, assigned production layer, fill, solid fill colour, outline, outline colour, outline width and opacity. Full fill and outline comparisons include overprint. Colour-only searches distinguish RGB, process and spot ink definitions. Hairlines stay separate from numeric stroke widths.
 
-Native style tokens and CAD paint are compared within their own families. CAD gradient/material mappings normalize to object-local bounds so proportionally fitted fills can match across differently sized objects. Inactive fills/outlines are compared by their visible state. Objects inside ordinary groups are supported; production cards, embedded forms, frames and their contents are excluded. Image objects support type/opacity criteria. Selection remains available in read-only drawings.
+Preview the results, then decide whether to include the reference among the matches. To refine another selection, leave the preview open and select the artwork to refine. **Select matches** replaces the selection. **Add to selection** expands it, **Remove matches** subtracts matching items and **Keep only matches** retains the intersection. The buttons show the resulting counts. Changes to the reference, matching criteria or artwork require a new preview. Selection changes leave artwork and undo history intact.
 
-### Polygons and stars
+Native style tokens and CAD paint are compared within their own families. CAD gradient/material mappings normalize to object-local bounds so proportionally fitted fills can match across differently sized objects. Inactive fills/outlines are compared by their visible state. Objects inside ordinary groups are supported; production cards, embedded forms, frames and their contents are excluded. Image objects support type, production layer and opacity criteria. Selection remains available in read-only drawings.
 
-**Object → Polygons and stars** opens the existing CAD Draw section with expanded controls. Set the center, outer width/height, proportion lock, rotation and number of points in the active document units. Simple stars expose inner-radius percentage. Complex stars connect every selected nth point and preserve separate closed cycles where the point count and step share a divisor.
+### Graph Paper
+
+Press **D** or open the **Shapes** flyout and choose **Graph paper**. Enter the column and row counts, then drag from one corner to the opposite corner. Hold **Shift** to make each cell square and **Alt** to draw from the centre. The property bar shows overall and individual cell dimensions during the drag. Choose **Fixed cell size** to type an exact width and height, then click to place the top left corner or Alt-click for the centre. The tool uses the current document units and scale, or pixels on an uncalibrated drawing.
+
+- **Closed cells** produces individually editable rectangles. Enter horizontal and vertical gaps for separated parts. A 3 × 2 layout with 30 × 20 mm cells and gaps of 2 and 4 mm measures 94 × 44 mm.
+- **Shared lines** produces one closed perimeter and a single open path per internal division. Choose this for touching cells that share cuts. Closed cells with zero gaps will contain coincident edges.
+
+The preview stays outside the saved artwork. Press Escape to cancel or release the pointer to commit one grouped result with the current outline. Ungroup to work on individual paths. Each axis allows up to 64 cells, with a maximum of 400 closed cells. Page capacity, coordinate and document limits still apply. See [Guide layouts](cad-drafting.md#guide-layouts) to place a grid numerically on the page.
+
+### Polygons, stars and block arrows
+
+**Object → Shape properties → Polygon and star** opens the existing CAD Draw section with expanded controls. Set the center, outer width/height, proportion lock, rotation and number of points in the active document units. Simple stars expose inner-radius percentage. Complex stars connect every selected nth point and preserve separate closed cycles where the point count and step share a divisor.
 
 Dimensions describe the outer ellipse before rotation and corner finishing; the preview reports actual bounds, contours and nodes. Convex polygons can have measured chamfers or rounded corners. Rounded corners use the existing cubic approximation. The output uses the existing editable-curve, single-undo and CAD export paths. Missing document settings open setup and retain the requested tool.
+
+Choose **Block arrow** from the Shapes flyout or **Object → Shape properties**. Pick a direction or use the horizontal or vertical double-headed option. Set the overall dimensions, head length and shaft width. Changing axes swaps width and height. The proportion lock scales the head and shaft with the arrow. Use **Fit shaft and heads** to recalculate both, then preview and apply. The result is a single closed Bézier contour suitable for F10 node editing.
 
 ### CAD appearance consistency
 

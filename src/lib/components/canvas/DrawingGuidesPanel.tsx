@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
-import { cadPointToCanvas, canvasPointToCad, unitLengthToCanvas, type CadPoint, type CadSettings } from './cad-settings';
+import { cadPointToCanvas, canvasPointToCad, readCadSettings, unitLengthToCanvas, type CadPoint, type CadSettings } from './cad-settings';
 import { readCadSnapSettings, writeCadSnapSettings } from './cad-snap-settings';
 import {
   MAX_DRAWING_GUIDES, DrawingGuideError, applyDrawingGuideChange, drawingGuideRotationPose, drawingGuidesAreValid, drawingGuidesBusy, drawingGuidesRevision,
@@ -8,6 +8,7 @@ import {
   type DrawingGuide, type DrawingGuideGeometry, type DrawingGuideChange, type DrawingGuideErrorCode,
 } from './drawing-guides';
 import type { GuideReferenceRequest } from './CadGuideTool';
+import { createGraphPaper } from './CadGraphPaperTool';
 import { DrawingGuideLayout } from './DrawingGuideLayout';
 import { drawingPageBounds } from './drawing-pages';
 import { selectionGuideFrame } from './drawing-guide-layout';
@@ -264,7 +265,13 @@ export function DrawingGuidesPanel({ settings, focusRequest = 0, renderAlignment
       </fieldset>
     </form>
     <DrawingGuideLayout key={state.pageId} settings={settings} edges={construction.edges} existing={state.guides.guides}
-      disabled={geometryDisabled} add={(source, frame, guides) => {
+      disabled={geometryDisabled} drawGrid={(frame, grid) => {
+        const current = drawingPageBounds(editor);
+        if (!current || geometryDisabled || drawingGuidesBusy(editor) || readDrawingGuides(editor).locked ||
+            state.pageId !== editor.getCurrentPageId() || JSON.stringify(settings) !== JSON.stringify(readCadSettings(editor)) ||
+            current.x !== frame.x || current.y !== frame.y || current.w !== frame.w || current.h !== frame.h) return false;
+        return createGraphPaper(editor, grid);
+      }} add={(source, frame, guides) => {
         const current = source === 'page' ? drawingPageBounds(editor) : selectionGuideFrame(drawingGuidesFromSelection(editor).edges);
         if (!current || current.x !== frame.x || current.y !== frame.y || current.w !== frame.w || current.h !== frame.h) {
           setMessage('constructionChanged'); return;

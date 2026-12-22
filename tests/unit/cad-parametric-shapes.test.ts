@@ -98,3 +98,73 @@ describe('parametric polygon and star construction', () => {
     f.editor.options.maxShapesPerPage = 0; assert.equal(applyCadPlan(f.editor, plan), false); assert.equal(f.shapes.size, 0);
   });
 });
+
+describe('block arrows for signage', () => {
+  const arrow = { kind: 'block-arrow', direction: 'right', corner: 'sharp', width: 150, height: 60,
+    headLength: 40, shaftWidth: 24, centerX: 0, centerY: 0, rotation: 0 } as const;
+
+  it('creates a single clockwise outline with exact head and shaft dimensions in every direction', () => {
+    for (const [direction, x, y, heads] of [
+      ['right', 75, 0, 1], ['left', -75, 0, 1], ['up', 0, 75, 1], ['down', 0, -75, 1],
+      ['horizontal', 75, 0, 2], ['vertical', 0, 75, 2]
+    ] as const) {
+      const width = x ? 150 : 60, height = x ? 60 : 150;
+      const paths = parametricShapeContours({ ...arrow, direction, width, height });
+      assert.equal(paths.length, 1);
+      const [{ nodes, closed }] = paths;
+      assert.ok(closed && validContours(paths));
+      assert.equal(nodes.length, heads === 2 ? 10 : 7);
+      assert.equal(new Set(nodes.map(p => p.x + ',' + p.y)).size, nodes.length);
+      near(nodes[0].x, x); near(nodes[0].y, y);
+      if (heads === 2) { near(nodes[5].x, -x); near(nodes[5].y, -y); }
+      near(Math.max(...nodes.map(p => p.x)) - Math.min(...nodes.map(p => p.x)), width);
+      near(Math.max(...nodes.map(p => p.y)) - Math.min(...nodes.map(p => p.y)), height);
+      near(Math.hypot(nodes[2].x - nodes[3].x, nodes[2].y - nodes[3].y), 150 - 40 * heads);
+      const area = nodes.reduce((sum, p, i) => {
+        const q = nodes[(i + 1) % nodes.length];
+        return sum + (p.x * q.y - q.x * p.y) / 2;
+      }, 0);
+      near(area, -(24 * (150 - 40 * heads) + heads * 60 * 40 / 2));
+    }
+  });
+
+  it('respects CAD angle, drawing origin, scale and document units', () => {
+    const f = fixture();
+    for (const [unit, mm] of [['mm', 1], ['cm', 10], ['m', 1000], ['in', 25.4]] as const) {
+      const settings = { ...DEFAULT_CAD_SETTINGS, unit, scale: 5, originX: 120, originY: -330 };
+      const plan = prepareParametricShape(f.editor, settings, { ...arrow, width: 150 / mm, height: 60 / mm,
+        shaftWidth: 24 / mm, headLength: 40 / mm, rotation: 90, centerX: 20 / mm, centerY: -15 / mm });
+      near(plan.widthMm, 60); near(plan.heightMm, 150);
+      const tip = canvasPointToCad(plan.contours[0].nodes[0], settings);
+      near(tip.x * mm, 20); near(tip.y * mm, 60);
+    }
+    assert.equal(f.shapes.size, 0);
+  });
+
+  it('rejects invalid directions, collapsed shoulders and overlapping heads', () => {
+    for (const patch of [
+      { direction: 'diagonal' }, { direction: 'horizontal', headLength: 75 }, { direction: 'vertical', headLength: 32 },
+      { shaftWidth: 0 }, { shaftWidth: 60 }, { shaftWidth: NaN }, { headLength: 150 }, { headLength: -3 },
+      { headLength: Infinity }, { corner: 'fillet' }, { rotation: -361 }
+    ]) assert.throws(() => contours({ ...arrow, ...patch }), /shape-arrow/);
+    const f = fixture();
+    assert.throws(() => prepareParametricShape(f.editor, DEFAULT_CAD_SETTINGS, { ...arrow, shaftWidth: 60 - 1e-12 }), /shape-arrow/);
+    assert.equal(f.shapes.size, 0);
+  });
+
+  it('rechecks the preview and creates one editable hairline curve with one undo', () => {
+    const f = fixture(), plan = prepareParametricShape(f.editor, DEFAULT_CAD_SETTINGS, { ...arrow, direction: 'horizontal' });
+    f.state.isReadonly = true; assert.equal(applyCadPlan(f.editor, plan), false); f.state.isReadonly = false;
+    f.page.meta.changed = true; assert.equal(applyCadPlan(f.editor, plan), false); delete f.page.meta.changed;
+    assert.equal(f.shapes.size, 0);
+    assert.ok(applyCadPlan(f.editor, plan));
+    const [shape] = f.shapes.values();
+    assert.equal(shape.type, 'cad-bezier');
+    assert.equal(shape.meta.omsVectorPaint.hairline, true);
+    assert.deepEqual(shape.props.contours, plan.contours);
+    assert.deepEqual(f.editor.getSelectedShapeIds(), [shape.id]);
+    assert.equal(f.history.length, 2);
+    f.editor.bailToMark(f.history[0].id);
+    assert.equal(f.shapes.size, 0);
+  });
+});

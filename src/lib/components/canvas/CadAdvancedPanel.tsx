@@ -39,7 +39,7 @@ import { drawingFileKind, DXF_FILE_ACCEPT } from './drawing-file-types';
 import type { DrawingImportQueue, QueuedImportControls } from './drawing-ui-requests';
 import { useDrawingText } from './drawing-copy';
 
-export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'fitTextPath' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'exportCdr' | 'importVector' | 'publishPdf' | 'printSeparations' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'printInks' | 'gradientFill' | 'ellipse' | 'polygon' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
+export type CadFocusRequest = { section: 'nodes' | 'convert' | 'lettering' | 'fitTextPath' | 'document' | 'pageSetup' | 'files' | 'importDxf' | 'exportDxf' | 'exportCdr' | 'importVector' | 'publishPdf' | 'printSeparations' | 'shaping' | ShapingOperation | 'join' | 'knife' | 'corners' | 'trace' | 'paint' | 'printInks' | 'gradientFill' | 'ellipse' | 'polygon' | 'blockArrow' | 'rectangle' | 'outline' | 'outlineColor' | 'outlineObject' | 'nodeArrange' | 'nodeReduce' | 'preflight'; sequence: number; file?: File; dropPoint?: { x: number; y: number } };
 export type CadTask = 'draw' | 'edit' | 'paint' | 'document' | 'files' | 'trace' | 'preflight';
 type SharedProps = { settings: CadSettings | null; revision: string; disabled: boolean };
 type Review<T extends CadPlan = CadPlan> = { plan: T; inputKey: string };
@@ -138,7 +138,9 @@ export function CadAdvancedPanel({ settings, focusRequest, task, onOpenDxf, impo
     </div><div hidden={task !== 'draw'}>
     <RectangleShapePanel settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'rectangle' ? focusRequest.sequence : undefined} />
     <EllipseSegmentControls settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'ellipse' ? focusRequest.sequence : undefined} />
-    <ParametricShapePanel settings={settings} revision={revision} disabled={state.controls.readOnly} focusSequence={task === 'draw' && focusRequest?.section === 'polygon' ? focusRequest.sequence : undefined} />
+    <ParametricShapePanel settings={settings} revision={revision} disabled={state.controls.readOnly}
+      focusArrow={focusRequest?.section === 'blockArrow'}
+      focusSequence={task === 'draw' && (focusRequest?.section === 'polygon' || focusRequest?.section === 'blockArrow') ? focusRequest.sequence : undefined} />
     <TextOutlines settings={settings} revision={revision} disabled={state.controls.readOnly} focus={task === 'draw' && (focusRequest?.section === 'lettering' || focusRequest?.section === 'fitTextPath' || focusRequest?.section === 'convert' && state.text)} requestedMode={focusRequest?.section === 'lettering' ? 'new' : focusRequest?.section === 'fitTextPath' ? 'fitPath' : 'selected'} sequence={focusRequest?.sequence} />
     </div><div hidden={task !== 'files'}>
     {!settings && !state.controls.readOnly && <button type="button" onClick={() => writeCadSettings(editor, DEFAULT_CAD_SETTINGS)}>{label('enableImportUnits')}</button>}

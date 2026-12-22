@@ -58,7 +58,7 @@ describe('OMS Draw command map', () => {
   it('translates every menu, submenu, command, section and group into LV and RU', () => {
     const { en, lv, ru } = drawingCommandDictionaries;
     for (const dictionary of [lv, ru]) {
-      for (const part of ['menus', 'submenus', 'commands', 'sections', 'groups', 'ui', 'shapes'] as const) {
+      for (const part of ['menus', 'submenus', 'commands', 'sections', 'groups', 'ui', 'paper', 'shapes'] as const) {
         assert.deepEqual(Object.keys(dictionary[part]).sort(), Object.keys(en[part]).sort(), part);
         for (const [key, value] of Object.entries(dictionary[part])) assert.ok(String(value).trim(), `${part}.${key}`);
       }
@@ -140,6 +140,7 @@ describe('OMS Draw command map', () => {
     assert.equal(drawingToolKeys.text, 'F8');
     assert.equal(drawingToolKeys.nodes, 'F10');
     assert.equal(drawingToolKeys.pentagon, 'Y');
+    assert.equal(drawingToolKeys['cad-graph-paper'], 'D');
     assert.equal(drawingToolKeys.outline, 'F12');
     assert.equal(drawingToolKeys.eraser, 'X');
     assert.equal(Object.values(drawingToolKeys).includes('E'), false);

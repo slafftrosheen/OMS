@@ -14,6 +14,8 @@ import { CadBSplineProperties } from './CadBSplineProperties';
 import { changeBSplineCount, editingBSpline, leaveBSplineControls, placeBSplineControls, selectBSplineControls } from './cad-bspline-edit';
 import { CadSegmentControls } from './CadSegmentControls';
 import { getSelectedCadNodes, isCadNodeEditing, selectAllCadNodes, setCadNodeEditing } from './cad-node-selection';
+import { GraphPaperControls } from './GraphPaperControls';
+import { graphPaperSession } from './CadGraphPaperTool';
 import {CadPointEntry} from './CadPointEntry';
 import {newCadOutlineMeta} from './drawing-outline-defaults';
 import {RepeatGrid} from './RepeatGrid';
@@ -823,6 +825,10 @@ export function DrawingChrome() {
         (section === 'convert' && editor.getOnlySelectedShape()?.type !== 'text')) {
       setDrawingSkewMode(editor, false);
       editor.complete(); editor.setCurrentTool('select'); setCadNodeEditing(editor, true);
+    } else if (section === 'blockArrow' || section === 'polygon') {
+      setDrawingSkewMode(editor, false);
+      setCadNodeEditing(editor, false);
+      if (!editor.isIn('select.idle')) { editor.complete(); editor.setCurrentTool('select'); }
     } else if (section === 'convert') {
       setCadNodeEditing(editor, false);
     }
@@ -1524,6 +1530,7 @@ export function DrawingChrome() {
       case 'nodeReduce': return cad('nodeReduce');
       case 'rectangleCorners': return cad('rectangle');
       case 'polygonShape': return cad('polygon');
+      case 'blockArrow': return cad('blockArrow');
       case 'ellipseSegments': return cad('ellipse');
       case 'paint': return cad('paint');
       case 'gradientFill': return cad('gradientFill');
@@ -1616,6 +1623,8 @@ export function DrawingChrome() {
       select: () => { command('select-all'); flash(words.commands['select-all'], 'Ctrl+A'); },
       nodes: () => focusCad('nodes'), zoom: () => command('fit'), hand: () => { if (!pageBounds || !fitDrawingPage(editor)) command('fit'); },
       rectangle: () => pageFrame(), ellipse: () => focusCad('ellipse'), pentagon: () => focusCad('polygon'), star: () => focusCad('polygon'),
+      'block-arrow': () => focusCad('blockArrow'),
+      'cad-graph-paper': () => context.root.current?.querySelector<HTMLInputElement>('[data-testid="graph-paper-columns"]')?.select(),
       text: () => setPanel('text'), 'cad-freehand': () => setPanel('pen'), draw: () => setPanel('pen'), 'cad-dimension': () => setPanel('measure'), 'cad-dimension-horizontal': () => setPanel('measure'), 'cad-dimension-vertical': () => setPanel('measure'), 'cad-dimension-angular': () => setPanel('measure'),
       paint: () => focusCad('paint'), outline: () => focusCad('outline'), eyedropper: () => openAppearance(), clipart: () => setPanel('clipart'),
     };
@@ -1679,7 +1688,14 @@ export function DrawingChrome() {
     const brush = appearanceBrush(editor).get();
     return brush.notice ?? (brush.phase === 'apply' ? 'brushHint' : 'sampleHint');
   }, [editor]);
-  const statusText = brushHint ? appearanceLabel(brushHint) : trimStatus ? words.ui[trimStatus] : knifeHint ? knifeHint : controls.tool === 'cad-guide-two' ? guideLabel(guideHint) : freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : '');
+  const paperHint = useValue('Graph paper instructions', () => {
+    if (editor.getCurrentToolId() !== 'cad-graph-paper') return '';
+    const draft = graphPaperSession(editor).draft.get();
+    const touching = !draft.shared && (Number(draft.columns) > 1 && Number(draft.gapX) === 0 ||
+      Number(draft.rows) > 1 && Number(draft.gapY) === 0);
+    return (draft.fixed ? words.paper.click : words.paper.drag) + (touching ? ' ' + words.paper.double : '');
+  }, [editor, words]);
+  const statusText = paperHint || (brushHint ? appearanceLabel(brushHint) : trimStatus ? words.ui[trimStatus] : knifeHint ? knifeHint : controls.tool === 'cad-guide-two' ? guideLabel(guideHint) : freehandHint ? freehandHint : rotationPreview ? rotationPreview.error ? rotationLabel(rotationPreview.error) : rotationPreview.kind === 'pivot' ? rotationLabel('help') : `${pickSkewLabel('mode')}: ${Number(rotationPreview.angle.toFixed(2))}°` : skewGesture ? skewGesture.error ? skewErrorText(skewGesture.error) : `${pickSkewLabel('mode')}: ${Number(skewGesture.angle.toFixed(2))}°${skewGesture.limited ? ` · ${pickSkewLabel('limit')}` : ''}` : pickGuideSnap ? snapLabel(pickGuideSnap.feature?.kind ?? (pickGuideSnap.page ? 'page' : 'guidelines')) : notice || (activeSnap ? snapLabel(activeSnap.kind) : controls.readOnly ? label('readOnly') : controls.tool === 'cad-freehand' ? penLabel('drawHelp') : controls.selectionLocked ? label('locked') : skewMode ? pickSkewLabel('help') : constructionHint ? `${constructionHint} · ${workbenchLabel('constructionKeys')}` : controls.tool === 'cad-polyline' ? cadLabel('polylineKeys') : controls.tool === 'cad-bezier' ? advancedLabel('bezierKeys') : ''));
 
   return <>
     {portal('commands', <>
@@ -1791,6 +1807,7 @@ export function DrawingChrome() {
         <ToolButton icon="views" label={words.commands['dock-views']} active={panel === 'views'}
           onClick={() => commandRef.current('dock-views')}>{words.commands['dock-views']}</ToolButton>
       </div>
+      : controls.tool === 'cad-graph-paper' ? <GraphPaperControls settings={settings}/>
       : controls.tool === 'cad-node-insert' ? <NodeInsertionProperties />
       : controls.tool === 'eyedropper' ? <DrawingEyedropperBar />
       : selectedText ? <SelectedTextProperties key={state.selected.join('|')} shapes={selectedText} disabled={!controls.canEditSelection}

@@ -5,47 +5,50 @@ const en = {
   openMatches: '{count} selected · At least one open contour per object', closedMatches: '{count} selected · All contours closed',
   title: 'Select Same', criteria: 'Match every checked property', type: 'Object type',
   fill: 'Fill', outline: 'Outline', opacity: 'Object opacity',
+  fillColor: 'Fill colour', outlineColor: 'Outline colour', outlineWidth: 'Outline width', layer: 'Production layer', includeReference: 'Include reference in matches', subtract: 'Remove matches', intersect: 'Keep only matches',
   hint: 'Select one reference object with the Pick tool, choose properties and preview matches on this page.',
-  preview: 'Preview matches', matches: '{count} matching objects of {total} artwork objects (including the reference).',
-  reviewHint: 'The reference is retained for this preview. You can select other objects, then add the matches to that selection.',
+  preview: 'Preview matches', matches: '{count} matches among {total} objects inspected.',
+  reviewHint: 'The reference stays fixed. You can now select other objects. Each button shows the resulting selection size.',
   replace: 'Select matches', add: 'Add to selection', selected: '{count} objects selected.',
   sourceRequired: 'Select one drawing object, CAD curve or image as the reference.',
-  fieldsRequired: 'Choose at least one property.', unsupported: 'The reference does not support every chosen property. Images support type and opacity; text has no outline.',
+  fieldsRequired: 'Choose at least one property.', unsupported: 'Choose properties available on the reference. Fill colour requires a visible, single colour. Outline colour and width require a visible outline.',
   pickRequired: 'Finish the drawing gesture and switch to the Pick tool first.',
   changed: 'The drawing or matching criteria changed. Preview again.', noMatches: 'No eligible objects match.',
   failed: 'Selection could not be changed.',
-  limits: 'Current page only. Groups are searched by member; forms, file cards, frames and frame contents are excluded. Native styles and CAD paint match separately. Gradient and texture mappings are compared relative to object bounds. Opacity is the object’s own value; parent opacity is not compared. Locked artwork may be selected; artwork is never edited.'
+  limits: 'Searches artwork and group members on this page. Skips forms, file cards and frames. Native and CAD colours stay separate. Print ink values and hairlines are exact. Layer and opacity belong to each object. Locked matches can be selected. Artwork stays unchanged.'
 };
 type Key = keyof typeof en;
 const ru: Record<Key, string> = {
   openMatches: 'Выбрано объектов: {count} · В каждом есть незамкнутый контур', closedMatches: 'Выбрано объектов: {count} · Все контуры замкнуты',
   title: 'Выбрать подобные', criteria: 'Совпадение всех отмеченных свойств', type: 'Тип объекта',
   fill: 'Заливка', outline: 'Контур', opacity: 'Непрозрачность объекта',
+  fillColor: 'Цвет заливки', outlineColor: 'Цвет контура', outlineWidth: 'Толщина контура', layer: 'Производственный слой', includeReference: 'Включить образец в совпадения', subtract: 'Исключить совпадения', intersect: 'Оставить только совпадения',
   hint: 'Выберите один образец инструментом выбора, отметьте свойства и просмотрите совпадения на этой странице.',
-  preview: 'Найти совпадения', matches: 'Совпадений: {count} из {total} объектов (включая образец).',
-  reviewHint: 'Образец сохранён для этого поиска. Можно выбрать другие объекты и добавить к ним совпадения.',
+  preview: 'Найти совпадения', matches: 'Совпадений {count} из {total} проверенных объектов.',
+  reviewHint: 'Образец запомнен. Можно выделить другие объекты. Число на кнопке показывает, сколько объектов останется в выделении.',
   replace: 'Выбрать совпадения', add: 'Добавить к выделению', selected: 'Выбрано объектов: {count}.',
   sourceRequired: 'Выберите один объект рисунка, кривую CAD или изображение как образец.',
-  fieldsRequired: 'Выберите хотя бы одно свойство.', unsupported: 'Образец не поддерживает все выбранные свойства. У изображений доступны тип и непрозрачность; у текста нет контура.',
+  fieldsRequired: 'Выберите хотя бы одно свойство.', unsupported: 'Выберите доступные свойства образца. Для цвета заливки нужна видимая одноцветная заливка. Для цвета и толщины контура нужен видимый контур.',
   pickRequired: 'Завершите рисование и включите инструмент выбора.',
   changed: 'Рисунок или условия изменились. Повторите поиск.', noMatches: 'Подходящих объектов нет.',
   failed: 'Не удалось изменить выделение.',
-  limits: 'Только текущая страница. Группы проверяются по элементам; формы, карточки файлов, рамки и их содержимое исключены. Обычные стили и оформление CAD сравниваются отдельно. Параметры градиента и текстуры сравниваются относительно границ объекта. Сравнивается непрозрачность самого объекта, без родителя. Заблокированные объекты можно выделить; рисунок не изменяется.'
+  limits: 'Поиск на текущей странице включает элементы групп, кроме форм, карточек файлов и рамок. Обычные цвета и цвета CAD сравниваются отдельно. Учитываются точные значения красок и сверхтонкий контур. Слой и непрозрачность берутся у самого объекта. Заблокированные объекты можно выделить. Рисунок не изменяется.'
 };
 const lv: Record<Key, string> = {
   openMatches: 'Atlasīti {count} · Katrā objektā ir atvērta kontūra', closedMatches: 'Atlasīti {count} · Visas kontūras slēgtas',
   title: 'Atlasīt līdzīgos', criteria: 'Jāsakrīt visām atzīmētajām īpašībām', type: 'Objekta tips',
   fill: 'Aizpildījums', outline: 'Kontūra', opacity: 'Objekta necaurspīdīgums',
+  fillColor: 'Aizpildījuma krāsa', outlineColor: 'Kontūras krāsa', outlineWidth: 'Kontūras biezums', layer: 'Ražošanas slānis', includeReference: 'Iekļaut paraugu sakritībās', subtract: 'Noņemt sakritības', intersect: 'Atstāt tikai sakritības',
   hint: 'Ar atlases rīku atlasiet vienu parauga objektu, izvēlieties īpašības un priekšskatiet sakritības šajā lapā.',
-  preview: 'Priekšskatīt sakritības', matches: '{count} sakritības no {total} zīmējuma objektiem (ieskaitot paraugu).',
-  reviewHint: 'Paraugs tiek saglabāts šim priekšskatījumam. Varat atlasīt citus objektus un pievienot tiem sakritības.',
+  preview: 'Priekšskatīt sakritības', matches: 'Sakritību skaits {count} no {total} pārbaudītajiem objektiem.',
+  reviewHint: 'Paraugs ir saglabāts. Tagad var atlasīt citus objektus. Skaitlis uz pogas rāda, cik objektu būs atlasīti pēc darbības.',
   replace: 'Atlasīt sakritības', add: 'Pievienot atlasei', selected: 'Atlasīti {count} objekti.',
   sourceRequired: 'Atlasiet vienu zīmējuma objektu, CAD līkni vai attēlu kā paraugu.',
-  fieldsRequired: 'Izvēlieties vismaz vienu īpašību.', unsupported: 'Paraugs neatbalsta visas izvēlētās īpašības. Attēliem pieejams tips un necaurspīdīgums; tekstam nav kontūras.',
+  fieldsRequired: 'Izvēlieties vismaz vienu īpašību.', unsupported: 'Izvēlieties paraugam pieejamās īpašības. Aizpildījuma krāsai vajadzīgs redzams vienkrāsains aizpildījums. Kontūras krāsai un biezumam vajadzīga redzama kontūra.',
   pickRequired: 'Pabeidziet zīmēšanu un pārslēdzieties uz atlases rīku.',
   changed: 'Zīmējums vai nosacījumi ir mainīti. Atkārtojiet priekšskatījumu.', noMatches: 'Nav atbilstošu objektu.',
   failed: 'Atlasi neizdevās mainīt.',
-  limits: 'Tikai pašreizējā lapa. Grupās pārbauda katru objektu; formas, failu kartītes, rāmji un to saturs ir izslēgti. Parastie stili un CAD noformējums tiek salīdzināti atsevišķi. Gradientu un faktūru parametrus salīdzina attiecībā pret objekta robežām. Salīdzina paša objekta necaurspīdīgumu, neņemot vērā vecākobjektu. Bloķētus objektus var atlasīt; zīmējums netiek rediģēts.'
+  limits: 'Meklē šīs lapas objektos un grupu elementos, izlaižot veidlapas, failu kartītes un rāmjus. Parastās un CAD krāsas salīdzina atsevišķi. Precīzi salīdzina drukas krāsas un matlīnijas. Slāni un necaurspīdīgumu nosaka katram objektam. Bloķētus objektus var atlasīt. Zīmējums netiek mainīts.'
 };
 const subscribe = (notify: () => void) => locale.subscribe(() => notify());
 export function useSelectSameText() {
