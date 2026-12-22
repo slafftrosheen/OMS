@@ -100,6 +100,15 @@ function alignLoopNodes(a: CadBezierNode[], b: CadBezierNode[], pairing: Midline
       const peer = b[(start + count + i * step) % count];
       score += (a[i].x - peer.x - shift.x) ** 2 + (a[i].y - peer.y - shift.y) ** 2;
     }
+    // With two anchors both traversal directions visit the same points.
+    // The handles distinguish the two sides of a closed cubic lens.
+    if (count === 2 && pairing === 'auto' && score < best) {
+      for (let i = 0; i < count; i++) {
+        const node = b[(start + i) % count], peer = step < 0 ? reversedNode(node) : node;
+        score += (a[i].inX - peer.inX) ** 2 + (a[i].inY - peer.inY) ** 2 +
+          (a[i].outX - peer.outX) ** 2 + (a[i].outY - peer.outY) ** 2;
+      }
+    }
     if (score < best) { best = score; seam = start; direction = step; }
   }
   return { reversed: direction < 0, paired: a.map((_, i) => {
@@ -146,25 +155,37 @@ function closeRail(points: CadPoint[], corners: number[], reverse = false, targe
   return { points: ordered, corners: cornerIndices };
 }
 
-export function prepareMidline(a: CadContour, b: CadContour, tolerance: number, options: MidlineOptions = {}) {
+/** Match seams, directions and stations once for the entire construction. */
+export function preparePathInterpolation(a: CadContour, b: CadContour, tolerance: number, options: MidlineOptions = {}) {
   const pairing = options.pairing ?? 'auto', matching = options.matching ?? 'auto', closed = a.closed;
   if (!validContours([a]) || !validContours([b]) || closed !== b.closed || !Number.isFinite(tolerance) || tolerance <= 0 ||
       !['auto', 'same', 'reverse'].includes(pairing) || !['auto', 'length'].includes(matching)) throw new CadOperationError('midline-pair');
   const first = a.nodes[0], last = a.nodes.at(-1)!, from = b.nodes[0], to = b.nodes.at(-1)!;
-  let reversed = pairing === 'reverse' || !closed && pairing === 'auto' && distance(first, from) + distance(last, to) > distance(first, to) + distance(last, from);
+  let reversed = pairing === 'reverse';
+  if (!closed && pairing === 'auto') {
+    const direct = distance(first, from) + distance(last, to), reverse = distance(first, to) + distance(last, from);
+    // Disjoint collinear rails have equal costs even when one runs backwards.
+    // Break numerical ties by chord direction so the middle step cannot fold.
+    const tied = Math.abs(direct - reverse) <= 64 * Number.EPSILON * Math.max(1, direct, reverse);
+    reversed = tied ? (last.x - first.x) * (to.x - from.x) + (last.y - first.y) * (to.y - from.y) < 0 : direct > reverse;
+  }
   let paired = !closed && reversed ? [...b.nodes].reverse().map(reversedNode) : b.nodes;
 
   if (matching === 'auto' && a.nodes.length === paired.length) {
     if (closed) ({ paired, reversed } = alignLoopNodes(a.nodes, b.nodes, pairing));
-    const nodes = a.nodes.map((node, i) => ({
-      ...mix(node, paired[i], 0.5),
-      inX: (node.inX + paired[i].inX) / 2, inY: (node.inY + paired[i].inY) / 2,
-      outX: (node.outX + paired[i].outX) / 2, outY: (node.outY + paired[i].outY) / 2,
-      mode: 'corner' as const
-    }));
-    if (nodes.some((node, i) => (closed || i > 0) && distance(node, nodes[(i + nodes.length - 1) % nodes.length]) <= 1e-8))
-      throw new CadOperationError('midline-pair');
-    return { contour: { closed, nodes }, sampled: false, fitted: false, reversed };
+    const coincident = a.nodes.every((n, i) => distance(n, paired[i]) <= 1e-8 &&
+      Math.hypot(n.inX - paired[i].inX, n.inY - paired[i].inY, n.outX - paired[i].outX, n.outY - paired[i].outY) <= 1e-8);
+    return { coincident, nodeCount: a.nodes.length, at(t: number) {
+      const nodes = a.nodes.map((node, i) => ({
+        ...mix(node, paired[i], t),
+        inX: node.inX * (1 - t) + paired[i].inX * t, inY: node.inY * (1 - t) + paired[i].inY * t,
+        outX: node.outX * (1 - t) + paired[i].outX * t, outY: node.outY * (1 - t) + paired[i].outY * t,
+        mode: 'corner' as const
+      }));
+      if (nodes.some((node, i) => (closed || i > 0) && distance(node, nodes[(i + nodes.length - 1) % nodes.length]) <= 1e-8))
+        throw new CadOperationError('midline-pair');
+      return { contour: { closed, nodes }, sampled: false, fitted: false, reversed };
+    } };
   }
 
   const sources = [a, { closed, nodes: paired }];
@@ -197,22 +218,30 @@ export function prepareMidline(a: CadContour, b: CadContour, tolerance: number, 
   }));
   const progress = Array.from(new Set([...left, ...right].map(entry => entry.progress))).sort((a, b) => a - b);
   const leftAt = sampler(left), rightAt = sampler(right);
-  const nodes: CadContour['nodes'] = [], corners: number[] = [];
-  for (const fraction of progress) {
-    if (closed && fraction === 1) continue; // the implicit closing span owns the seam
-    const point = mix(leftAt(fraction), rightAt(fraction), .5);
-    const previous = nodes.at(-1);
-    if (!previous || distance(previous, point) > 1e-8) nodes.push(nodeAt(point));
-    if (cornerProgress.has(fraction)) corners.push(nodes.length - 1);
-  }
-  if (closed && nodes.length > 1 && distance(nodes[0], nodes.at(-1)!) <= 1e-8) {
-    const seam = nodes.length - 1;
-    nodes.pop();
-    for (let i = 0; i < corners.length; i++) if (corners[i] === seam) corners[i] = 0;
-  }
-  if (nodes.length < (closed ? 3 : 2)) throw new CadOperationError('midline-pair');
-  if (nodes.length > CAD_CURVE_NODE_LIMIT) throw new CadOperationError('limit');
+  const pairs = progress.filter(fraction => !closed || fraction !== 1).map(fraction => ({
+    left: leftAt(fraction), right: rightAt(fraction), corner: cornerProgress.has(fraction)
+  }));
   const curved = sources.some(source => source.nodes.some(node => Math.hypot(node.inX, node.inY, node.outX, node.outY) > 1e-8));
-  const fitted = curved ? fitMidline(nodes, corners, tolerance / 2, closed) : null;
-  return { contour: fitted ?? { closed, nodes }, sampled: true, fitted: !!fitted, reversed };
+  return { coincident: pairs.every(p => distance(p.left, p.right) <= 1e-8), nodeCount: pairs.length, at(t: number, fit = true) {
+    const nodes: CadContour['nodes'] = [], corners: number[] = [];
+    for (const pair of pairs) {
+      const point = mix(pair.left, pair.right, t);
+      const previous = nodes.at(-1);
+      if (!previous || distance(previous, point) > 1e-8) nodes.push(nodeAt(point));
+      if (pair.corner) corners.push(nodes.length - 1);
+    }
+    if (closed && nodes.length > 1 && distance(nodes[0], nodes.at(-1)!) <= 1e-8) {
+      const seam = nodes.length - 1;
+      nodes.pop();
+      for (let i = 0; i < corners.length; i++) if (corners[i] === seam) corners[i] = 0;
+    }
+    if (nodes.length < (closed ? 3 : 2)) throw new CadOperationError('midline-pair');
+    if (nodes.length > CAD_CURVE_NODE_LIMIT) throw new CadOperationError('limit');
+    const fitted = curved && fit ? fitMidline(nodes, corners, tolerance / 2, closed) : null;
+    return { contour: fitted ?? { closed, nodes }, sampled: true, fitted: !!fitted, reversed };
+  } };
+}
+
+export function prepareMidline(a: CadContour, b: CadContour, tolerance: number, options: MidlineOptions = {}) {
+  return preparePathInterpolation(a, b, tolerance, options).at(.5);
 }

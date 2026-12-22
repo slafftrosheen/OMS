@@ -13,7 +13,7 @@ import { buildCadDxf } from '../../src/lib/components/canvas/cad-dxf';
 import { measureCadSelection } from '../../src/lib/components/canvas/cad-measurements';
 import { prepareVectorExport } from '../../src/lib/components/canvas/cad-vector-export';
 import { VectorArtwork } from '../../src/lib/components/canvas/VectorArtwork';
-import { prepareGradientFill, applyGradientFill, removeGradientFill, gradientFillSelection, getGradientFillSettings, type GradientFillSettings } from '../../src/lib/components/canvas/gradient-fill';
+import { editGradientStops, prepareGradientFill, applyGradientFill, removeGradientFill, gradientFillSelection, getGradientFillSettings, type GradientFillSettings } from '../../src/lib/components/canvas/gradient-fill';
 
 const { createCanvas, loadImage } = createRequire(resolve('package.json'))('@napi-rs/canvas');
 const rect = (x = 0, y = 0, w = 200, h = 100) => ({ closed: true, nodes: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }].map(nodeAt) });
@@ -28,6 +28,68 @@ function drawing(holes = true) {
   f.editor.setSelectedShapes(['shape:curve']);
   return f;
 }
+
+describe('gradient colour ramp', () => {
+  const edge = [
+    { offset: 0, color: '#000000' }, { offset: .25, color: '#ff0000' },
+    { offset: .25, color: '#00ff00' }, { offset: 1, color: '#0000ff' },
+  ];
+
+  it('samples the right interval, including at a hard edge, without changing the source', () => {
+    const source = structuredClone(edge);
+    for (const [offset, color, index] of [[.125, '#800000', 1], [.25, '#00ff00', 3], [.5, '#00aa55', 3]] as const) {
+      const result = editGradientStops(source, { type: 'insert', offset })!;
+      assert.deepEqual(result[index], { offset, color });
+      assert.deepEqual(result.filter((_, i) => i !== index), edge);
+    }
+    assert.deepEqual(editGradientStops(source, { type: 'add' })![3], { offset: .625, color: '#008080' });
+    assert.deepEqual(source, edge);
+  });
+
+  it('spaces distinct positions and preserves both sides of sharp transitions', () => {
+    const spaced = editGradientStops(edge, { type: 'space' })!;
+    assert.deepEqual(spaced.map(s => s.offset), [0, .5, .5, 1]);
+    assert.deepEqual(spaced.map(s => s.color), edge.map(s => s.color));
+    assert.deepEqual(editGradientStops(edge, { type: 'reverse' }), [
+      { offset: 0, color: '#0000ff' }, { offset: .75, color: '#00ff00' },
+      { offset: .75, color: '#ff0000' }, { offset: 1, color: '#000000' },
+    ]);
+  });
+
+  it('shares one turning point when mirroring and keeps both seam colours when repeating', () => {
+    const mirror = editGradientStops(edge, { type: 'mirror' })!;
+    const repeat = editGradientStops(edge, { type: 'repeat' })!;
+    assert.deepEqual(mirror.map(s => s.offset), [0, .125, .125, .5, .875, .875, 1]);
+    assert.deepEqual(repeat.map(s => s.offset), [0, .125, .125, .5, .5, .625, .625, 1]);
+    assert.deepEqual(mirror.map(s => s.color), [...edge, ...edge.slice(0, -1).reverse()].map(s => s.color));
+    assert.deepEqual(repeat.map(s => s.color), [...edge, ...edge].map(s => s.color));
+  });
+
+  it('rejects invalid insertions, unsorted input and oversized ramps', () => {
+    for (const offset of [-1, 0, 1, Infinity, NaN]) assert.equal(editGradientStops(edge, { type: 'insert', offset }), null);
+    assert.equal(editGradientStops([edge[0], edge[1], edge[0], edge[3]], { type: 'space' }), null);
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ color: '#aaaaaa', offset: i / (n - 1) }));
+    assert.equal(editGradientStops(many(128), { type: 'repeat' })?.length, 256);
+    for (const type of ['repeat', 'mirror'] as const) assert.equal(editGradientStops(many(129), { type }), null);
+    assert.equal(editGradientStops(many(256), { type: 'add' }), null);
+    assert.equal(editGradientStops(many(256), { type: 'insert', offset: .45 }), null);
+  });
+
+  it('applies repeated stops to imported radial paint in one undo step without recentering', () => {
+    const f = drawing();
+    const g = prepareGradientFill(f.editor, { ...settings(), type: 'radial' }).paint.gradient!;
+    f.only().meta.omsVectorPaint.gradient = { ...g, start: [.2, .25], r0: .1, stops: edge };
+    const before = structuredClone(f.only());
+    const input = getGradientFillSettings(f.editor)!;
+    input.stops = editGradientStops(input.stops, { type: 'repeat' })!;
+    const plan = prepareGradientFill(f.editor, input);
+    assert.deepEqual(f.only(), before);
+    assert.equal(applyGradientFill(f.editor, plan), true);
+    assert.deepEqual(f.only().meta.omsVectorPaint.gradient, { ...before.meta.omsVectorPaint.gradient, stops: input.stops });
+    f.editor.bailToMark(f.marks[0].id);
+    assert.deepEqual(f.only(), before);
+  });
+});
 
 describe('editable vector gradient fills', () => {
   it('preserves geometry, styling, measurements and exact DXF through apply, save, clear and undo', () => {

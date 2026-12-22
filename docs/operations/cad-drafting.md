@@ -28,6 +28,24 @@ Open **Window → Dockers → View Manager** with **Ctrl+F2**. Zoom and pan to a
 
 **Previous view** and **Next view** retrace recent camera moves on this page during the current session. A new move after going back clears the forward history for this page. Camera navigation leaves the artwork undo stack alone. On a sized sheet, **Zoom to page width** and **Zoom to page height** centre the sheet with 16 screen pixels of clearance on each fitted edge, subject to zoom limits. The other dimension may extend beyond the window.
 
+## Drill rows on straight edges
+
+Select a two-point straight line or select two adjacent nodes on a straight segment with **F10**. Open **Layout → Drill row** or the **Dimensions** flyout. The square marks the start of the reference edge. Start and end allowances measure to the hole centres. A positive offset places the row to the left when looking from start to end.
+
+Choose **Hole count** or **Maximum pitch**, then enter the diameter and allowances in the drawing unit. A 100 mm edge with 10 mm allowances at both ends and a 25 mm maximum pitch gives five holes at 20 mm. Check the actual pitch and preview. Rows accept 2–200 holes and reject touching or overlapping circles. The tool creates a group of native circles on the page and leaves the reference edge in place. Undo removes the row together. Check edge clearance against the stock before cutting.
+
+Drill rows, constructed straight segments and production clipart use the current document outline, which defaults to a hairline.
+
+## Blend between paths
+
+Select two open paths or two closed paths on the same page, group or frame level. Each must have one contour. Choose **Effects → Blend** or use the **Interactive effects** flyout. Check the two names shown in the panel. **Swap roles** exchanges the first and second sources for this operation without moving the artwork.
+
+Choose one intermediate object to enter a percentage from the first source. For a series, choose 2–64 objects with even spacing or a tighter distribution near either end. Three evenly spaced objects appear at 25%, 50% and 75%. **Closer to first** places them at 6.25%, 25% and 56.25%. The defaults group the results and preserve both originals. These are editable copies. Changes to a source after Apply do not regenerate them.
+
+Automatic matching keeps native circles circular and interpolates Bézier controls when node counts match. For different node counts or **Distance along each path**, a series uses sampled straight segments. A single intermediate can use the curve fitter. Review the dashed sources, result contours and colour samples before applying. Changing the inputs or selection requires a new preview.
+
+RGB blending changes solid colours, width and opacity. Turn it off to use the second style, including for print inks or a mix of hairline and regular outlines. The second object's production layer is used for the intermediates. Gradient, raster and clipped vector fills are excluded. Check for overlapping cuts in **Production check** before sending a blend to a machine.
+
 ## Centrelines and common tangents
 
 Select two open paths or two closed paths and choose **Effects → Centreline**. Closed paths with matching node counts align their starting points and pair the nodes around the loop. This preserves the averaged Bézier handles. For differently spaced nodes, use **Distance along each path**. The result follows corresponding distances around each loop and the preview reports when it uses sampled segments or fitted Béziers. Choose the path direction if the automatic pairing is unsuitable. Each source must be a single contour.
@@ -64,11 +82,13 @@ CAD gradients fit each closed target. On open paths use outline or opacity. Nati
 
 ## Gradient fills
 
-Select one closed curve, including compound lettering with holes, then open **CAD → Edit curves & shapes → Fill & outline → Gradient fill**. The section starts collapsed in both drawing hosts. Choose **Linear** or **Radial**, edit the colours and stop positions, then **Review gradient → Apply gradient**. Review leaves the drawing unchanged; Apply and Clear are single undo steps.
+Select one closed curve, including compound lettering with holes, then choose **Object → Fill and outline → Fountain fill** or open the **Fill** flyout. Choose **Linear** or **Radial**, edit the stops and choose **Review gradient → Apply gradient**. Apply and Clear each use one undo step.
 
-Linear direction uses local object coordinates: 0° points right and 90° up. Its colour axis spans the current curve bounds projected onto that direction. Radial fills use a centred ellipse fitted to the bounds; the last colour extends beyond the ellipse. Fills support 2–256 opaque RGB stops plus overall fill opacity. First/last positions remain 0%/100%; interior positions must increase strictly. **Add colour** inserts the interpolated midpoint of the largest gap. **Reverse colours** reverses both the colours and their positions. Interior stops can be removed.
+Linear direction uses local object coordinates, with 0° pointing right and 90° up. A new linear gradient spans the projected curve bounds. A new radial fill uses a centred ellipse fitted to the bounds. Gradients support 2–256 opaque RGB stops plus overall fill opacity. The first and last stops stay at 0% and 100%. Interior stops can share a position to create a hard edge.
 
-Existing gradient colours, type, opacity and transformed linear direction are loaded for editing. Applying refits the gradient to the current bounds: arbitrary imported focal points, gradient boxes, skew and off-centre mappings are replaced. Applying also replaces any material image fill. **Clear gradient** restores the underlying plain fill with the current fill opacity; Undo restores the replaced gradient or image. Native resizing continues to transform the fill with the curve.
+Drag the marker or type a percentage, then choose **Insert here** to sample the ramp at that position. At a hard edge this uses the outgoing colour. **Add colour** splits the widest gap. **Space evenly** keeps hard edges together. **Mirror colours** makes a return trip through the ramp and **Repeat twice** places two copies end to end. Both require at most 128 starting stops. **Reverse colours** reverses both the colours and their positions.
+
+Editing colours and stops preserves imported affine mappings and radial focal points. Changing direction, changing the gradient type or enabling **Fit gradient to curve** fits the gradient to the current bounds. Applying a gradient replaces any material image fill. **Clear gradient** restores the underlying plain fill with the current fill opacity. Undo restores the replaced gradient or image. Native resizing continues to transform the fill with the curve.
 
 The contours, holes, outline settings, groups, object opacity, measurements and DXF geometry remain unchanged. SVG/PDF and opaque EPS retain vector gradient shading rather than a raster preview. EPS transparency is explicitly reported. Locked/read-only objects, protected form children, clipped or linked curves, open contours and imported raster-page boundaries are refused. Selection, geometry, units or option changes invalidate a prepared review; the existing save budget and atomic rollback checks apply.
 
@@ -123,6 +143,8 @@ Start and end insets, pitch and side offset use the document units. **Reverse pa
 **Preview** shows the guide, copy bounds, pitch and number of objects. **Create copies** creates normal editable objects in one undo step and selects them. The original artwork and guide remain in the drawing. Use **Selected objects** in DXF review to export the new copies. Curved spacing is measured against a sampled guide. Use a straight line for exact linear pitch. A preview can contain up to 200 motif placements, subject to the drawing's object and storage limits.
 
 ## Quick transforms in Pick
+
+Select one straight two-point CAD path or native line. **Fix start**, **Fix midpoint** and **Fix end** choose the point that stays in place during length and direction edits. The angle always runs from the first endpoint to the last. Positive angles turn counterclockwise. Choose **XY** for absolute endpoint coordinates in the current drawing units. Editing one coordinate leaves the other endpoint fixed and keeps aligned dimensions attached. Press Enter to commit or Escape to cancel.
 
 Select artwork and choose one of the nine reference points beside X and Y. The four buttons beside the angle field rotate 90° in either direction or mirror horizontally or vertically in page axes. **Shift-click** a button to transform a copy and leave the original in place. For example, choose the middle-right reference and Shift-click the horizontal mirror to create a matching panel immediately to the right of an unrotated original.
 
@@ -342,6 +364,7 @@ The CAD unit suite exercises the native schema store round trip and native resiz
 ```sh
 node packages/vitest/bin.js tests/unit/cad-drawing.test.ts tests/unit/cad-advanced.test.ts tests/unit/cad-compound.test.ts tests/unit/cad-join.test.ts
 node packages/vitest/bin.js tests/unit/cad-precision-entry.test.ts
+node packages/vitest/bin.js tests/unit/cad-blend.test.ts tests/unit/cad-drill-row.test.ts tests/unit/drawing-pick-line.test.ts tests/unit/gradient-fill.test.ts
 node packages/vitest/bin.js tests/unit/drawing-arrange.test.ts tests/unit/cad-circle-offset.test.ts tests/unit/cad-common-tangents.test.ts tests/unit/cad-midline.test.ts
 node packages/vitest/bin.js tests/unit/cad-node-editing.test.ts
 node packages/vitest/bin.js tests/unit/cad-node-corners.test.ts tests/unit/cad-node-transform.test.ts tests/unit/cad-node-arrange.test.ts

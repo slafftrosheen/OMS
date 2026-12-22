@@ -5,23 +5,35 @@ import type { CadSettings } from './cad-settings';
 import { VectorPathArtwork } from './VectorArtwork';
 import {
   applyGradientFill,
+  editGradientStops,
   getGradientFillSettings,
+  MAX_GRADIENT_STOPS,
   gradientFillSelection,
   prepareGradientFill,
   removeGradientFill,
   type GradientFillPlan,
   type GradientFillSettings,
+  type GradientStopEdit,
 } from './gradient-fill';
 import { gradientFillError, useGradientFillText, type GradientFillLabel } from './gradient-fill-copy';
+import './gradient-fill.css';
 
-type Stop = { color: string; position: string };
+type Stop = { color: string; position: string; offset?: number };
 type Draft = { type: GradientFillSettings['type']; angle: string; opacity: string; refit: boolean; stops: Stop[] };
 type Review = { plan: GradientFillPlan; key: string; name: string };
 type Message = { key: GradientFillLabel; error?: boolean; revision?: string };
-const MAX_STOPS = 256;
 const number = (value: string) => value.trim() ? Number(value) : NaN;
 const within = (value: string, min: number, max: number) => Number.isFinite(number(value)) && number(value) >= min && number(value) <= max;
 const validColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value);
+
+function stopDraft({ color, offset }: GradientFillSettings['stops'][number]): Stop {
+  // Retain full imported precision until the user types a new position.
+  return { color, offset, position: String(Number((offset * 100).toPrecision(15))) };
+}
+
+function readStop(stop: Stop) {
+  return { color: stop.color, offset: stop.offset ?? number(stop.position) / 100 };
+}
 
 function draftFrom(settings: GradientFillSettings | null): Draft {
   return {
@@ -30,20 +42,40 @@ function draftFrom(settings: GradientFillSettings | null): Draft {
     opacity: String(settings?.opacity ?? 100),
     refit: false,
     stops: (settings?.stops ?? [{ offset: 0, color: '#ffffff' }, { offset: 1, color: '#000000' }])
-      .map(stop => ({ color: stop.color, position: String(stop.offset * 100) })),
+      .map(stopDraft),
   };
 }
 
-function addStop(stops: Stop[]): Stop[] {
-  let index = 0;
-  for (let i = 1; i < stops.length - 1; i++) {
-    if (number(stops[i + 1].position) - number(stops[i].position) > number(stops[index + 1].position) - number(stops[index].position)) index = i;
-  }
-  const left = stops[index], right = stops[index + 1];
-  const color = '#' + [1, 3, 5].map(channel =>
-    Math.round((parseInt(left.color.slice(channel, channel + 2), 16) + parseInt(right.color.slice(channel, channel + 2), 16)) / 2).toString(16).padStart(2, '0')
-  ).join('');
-  return [...stops.slice(0, index + 1), { color, position: String((number(left.position) + number(right.position)) / 2) }, ...stops.slice(index + 1)];
+function StopControls({ stops, valid, edit }: { stops: Stop[]; valid: boolean; edit: (action: GradientStopEdit) => void }) {
+  const t = useGradientFillText();
+  const [position, setPosition] = useState('50');
+  const percent = number(position);
+  const validInsert = percent > 0 && percent < 100;
+  const full = stops.length >= MAX_GRADIENT_STOPS;
+  const canDouble = valid && stops.length * 2 <= MAX_GRADIENT_STOPS;
+  const ramp = valid ? stops.map(stop => `${stop.color} ${number(stop.position)}%`).join(', ') : '';
+  return <>
+    <input type="range" min="0.1" max="99.9" step="0.1" value={validInsert ? percent : 50} disabled={!valid || full}
+      className="drawing-gradient-ramp" aria-label={t('ramp')} data-testid="gradient-fill-ramp"
+      style={valid ? { backgroundImage: `linear-gradient(to right, ${ramp})` } : undefined}
+      onChange={event => setPosition(event.target.value)} />
+    <label className="drawing-cad-field">
+      <span>{t('insertPosition')}</span>
+      <input type="number" step="any" min="0" max="100" value={position} disabled={!valid || full}
+        aria-invalid={!validInsert} data-testid="gradient-fill-insert-position" onChange={event => setPosition(event.target.value)} />
+    </label>
+    <div className="drawing-cad-actions">
+      <button type="button" disabled={!valid || full || !validInsert} data-testid="gradient-fill-insert"
+        onClick={() => edit({ type: 'insert', offset: percent / 100 })}>{t('insert')}</button>
+      <button type="button" disabled={!valid || full} data-testid="gradient-fill-add" onClick={() => edit({ type: 'add' })}>{t('add')}</button>
+      <button type="button" disabled={!valid} data-testid="gradient-fill-reverse" onClick={() => edit({ type: 'reverse' })}>{t('reverse')}</button>
+      <button type="button" disabled={!valid || new Set(stops.map(stop => number(stop.position))).size < 3}
+        data-testid="gradient-fill-space" onClick={() => edit({ type: 'space' })}>{t('space')}</button>
+      <button type="button" disabled={!canDouble} data-testid="gradient-fill-mirror" onClick={() => edit({ type: 'mirror' })}>{t('mirror')}</button>
+      <button type="button" disabled={!canDouble} data-testid="gradient-fill-repeat" onClick={() => edit({ type: 'repeat' })}>{t('repeat')}</button>
+    </div>
+    <p className="drawing-help">{t('insertHelp')}</p>
+  </>;
 }
 
 /** Shared fill controls for the order drawing and the standalone workbench. */
@@ -92,11 +124,11 @@ export function GradientFillPanel({ settings, revision, disabled, focusSequence 
 
   const validAngle = draft.type === 'radial' || within(draft.angle, -360, 360);
   const validOpacity = within(draft.opacity, 0, 100);
-  const positions = draft.stops.map(stop => number(stop.position));
-  const validPositions = positions.map((position, index) => Number.isFinite(position) && position >= 0 && position <= 100 &&
+  const positions = draft.stops.map(stop => readStop(stop).offset);
+  const validPositions = positions.map((position, index) => Number.isFinite(position) && position >= 0 && position <= 1 &&
     (index === 0 ? position === 0 : position >= positions[index - 1]) &&
-    (index === positions.length - 1 ? position === 100 : position <= positions[index + 1]));
-  const validStops = draft.stops.length >= 2 && draft.stops.length <= MAX_STOPS &&
+    (index === positions.length - 1 ? position === 1 : position <= positions[index + 1]));
+  const validStops = draft.stops.length >= 2 && draft.stops.length <= MAX_GRADIENT_STOPS &&
     validPositions.every(Boolean) && draft.stops.every(stop => validColor(stop.color));
   const valid = validAngle && validOpacity && validStops;
   const available = !disabled && !readonly && !!selection;
@@ -154,6 +186,13 @@ export function GradientFillPanel({ settings, revision, disabled, focusSequence 
         }} />
       </label>}
       <p id={`${id}-stops-help`} className="drawing-help">{t('stopsHelp')}</p>
+      <StopControls key={selectedId} stops={draft.stops} valid={validStops} edit={action => {
+        if (!validStops) return;
+        change(current => {
+          const stops = editGradientStops(current.stops.map(readStop), action);
+          return stops ? { ...current, stops: stops.map(stopDraft) } : current;
+        });
+      }} />
       {draft.stops.map((stop, index) => <fieldset key={index} className="drawing-cad-fields" aria-describedby={`${id}-stops-help`}>
         <legend className="drawing-cad-preview-title">{t('stop')} {index + 1}</legend>
         <label className="drawing-cad-field">
@@ -168,23 +207,13 @@ export function GradientFillPanel({ settings, revision, disabled, focusSequence 
           <input type="number" min="0" max="100" step="any" value={stop.position} disabled={index === 0 || index === draft.stops.length - 1} aria-label={`${t('stop')} ${index + 1} · ${t('position')}`} aria-invalid={!validPositions[index]} aria-describedby={!validPositions[index] ? `${id}-invalid` : `${id}-stops-help`} data-testid={`gradient-fill-position-${index}`} onChange={event => {
             const position = event.target.value;
             if (index === 0 || index === draft.stops.length - 1) return;
-            change(current => ({ ...current, stops: current.stops.map((item, i) => i === index ? { ...item, position } : item) }));
+            change(current => ({ ...current, stops: current.stops.map((item, i) => i === index ? { color: item.color, position } : item) }));
           }} />
         </label>
         {index > 0 && index < draft.stops.length - 1 && <div className="drawing-cad-actions">
           <button type="button" aria-label={`${t('removeStop')} ${index + 1}`} data-testid={`gradient-fill-remove-stop-${index}`} onClick={() => change(current => ({ ...current, stops: current.stops.filter((_, i) => i !== index) }))}>{t('removeStop')}</button>
         </div>}
       </fieldset>)}
-      <div className="drawing-cad-actions">
-        <button type="button" disabled={!validStops || draft.stops.length >= MAX_STOPS} data-testid="gradient-fill-add" onClick={() => {
-          if (!validStops || draft.stops.length >= MAX_STOPS) return;
-          change(current => ({ ...current, stops: addStop(current.stops) }));
-        }}>{t('add')}</button>
-        <button type="button" disabled={!validStops} data-testid="gradient-fill-reverse" onClick={() => {
-          if (!validStops) return;
-          change(current => ({ ...current, stops: [...current.stops].reverse().map(stop => ({ ...stop, position: String(100 - number(stop.position)) })) }));
-        }}>{t('reverse')}</button>
-      </div>
       {!valid && <p id={`${id}-invalid`} className="drawing-help drawing-cad-message is-error" role="alert">{t('geometry')}</p>}
       <div className="drawing-cad-actions">
         <button type="button" disabled={!valid} data-testid="gradient-fill-review" onClick={() => {
@@ -193,7 +222,7 @@ export function GradientFillPanel({ settings, revision, disabled, focusSequence 
           try {
             const plan = prepareGradientFill(editor, {
               type: draft.type, angle: draft.type === 'linear' ? number(draft.angle) : 0, opacity: number(draft.opacity), refit: draft.refit,
-              stops: draft.stops.map(stop => ({ color: stop.color, offset: number(stop.position) / 100 })),
+              stops: draft.stops.map(readStop),
             });
             setReview({ plan, key: inputKey, name: selection.name });
           } catch (error) {

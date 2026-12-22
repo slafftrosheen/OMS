@@ -9,7 +9,7 @@ import { useCadText, type CadLabel } from './cad-copy';
 import { useDrawingText } from './drawing-copy';
 import { DrawingIcon } from './drawing-icons';
 import { useTransformText } from './transform-copy';
-import { readPickLine, editPickLine } from './drawing-pick-line';
+import { readPickLine, editPickLine, type PickLineAnchor, type PickLineField } from './drawing-pick-line';
 import { applyPickQuickTransform, pickQuickActions, pickQuickAvailability } from './drawing-pick-quick-transform';
 import './drawing-pick-properties.css';
 
@@ -48,6 +48,42 @@ function PickValue({ name, symbol, value, precision, step, disabled, invalid, on
       }}/>
     {error && <span id={id} className="drawing-sr-only" role="alert">{invalid}</span>}
   </label>;
+}
+
+function LineProperties({line, settings, disabled}: {
+  line: NonNullable<ReturnType<typeof readPickLine>>; settings: CadSettings | null; disabled: boolean;
+}) {
+  const editor = useEditor(), t = useTransformText(), {label:cad} = useCadText();
+  const [fixed, setFixed] = useState<PickLineAnchor>('start');
+  const [coordinates, setCoordinates] = useState(false);
+  const unit = settings?.unit ?? 'px';
+  const start = settings ? canvasPointToCad(line.start, settings) : line.start;
+  const end = settings ? canvasPointToCad(line.end, settings) : line.end;
+  const input = (field: PickLineField, symbol: string, value: number) =>
+    <PickValue key={JSON.stringify([field, fixed, value])} name={t(field)+' ('+(field === 'bearing' ? '°' : unit)+')'}
+      symbol={symbol} value={value} disabled={disabled} step={field === 'bearing' ? 1 : settings?.nudge ?? 1}
+      precision={settings?.precision ?? 2} invalid={cad('invalidNumber')}
+      onCommit={next => editPickLine(editor, line.id, settings, field, next, fixed)}/>;
+  return <>
+    <div className="drawing-pick-part">
+      <button type="button" className="drawing-pick-button" title={t('lineCoordinates')} aria-label={t('lineCoordinates')}
+        data-testid="drawing-pick-line-coordinates" aria-pressed={coordinates} onClick={() => setCoordinates(!coordinates)}>XY</button>
+    </div>
+    {coordinates ? <>
+      <div className="drawing-pick-pair">{input('startX','X₁',start.x)}{input('startY','Y₁',start.y)}</div>
+      <div className="drawing-pick-pair">{input('endX','X₂',end.x)}{input('endY','Y₂',end.y)}</div>
+    </> : <>
+      <label className="drawing-pick-preset">
+        <select data-testid="drawing-pick-line-anchor" title={t('lineAnchor')} aria-label={t('lineAnchor')}
+          value={fixed} disabled={disabled} onChange={event => setFixed(event.currentTarget.value as PickLineAnchor)}>
+          <option value="start">{t('fixStart')}</option>
+          <option value="middle">{t('fixMiddle')}</option>
+          <option value="end">{t('fixEnd')}</option>
+        </select>
+      </label>
+      <div className="drawing-pick-pair">{input('length','L',line.length)}{input('bearing','↗',line.bearing)}</div>
+    </>}
+  </>;
 }
 
 function Origin({anchor, onAnchor}: Pick<Props, 'anchor' | 'onAnchor'>) {
@@ -238,13 +274,7 @@ export function DrawingPickProperties({settings, anchor, onAnchor, proportional,
       })}
     </div>
     {failedVersion === version && <span className="drawing-pick-failure" role="alert">{t('failed')}</span>}
-    {state.line && <div className="drawing-pick-pair drawing-pick-part">
-      {(['length','bearing'] as const).map(key => <PickValue key={JSON.stringify([version,key,state.line!.start,state.line!.end])}
-        name={t(key)+' ('+(key === 'length' ? unit : '°')+')'} symbol={key === 'length' ? 'L' : '↗'}
-        value={state.line![key]} disabled={disabled} step={key === 'length' ? settings?.nudge ?? 1 : 1}
-        precision={settings?.precision ?? 2} invalid={cad('invalidNumber')}
-        onCommit={next => editPickLine(editor, state.line!.id, settings, key, next)}/>)}
-    </div>}
+    {state.line && <LineProperties key={version} line={state.line} settings={settings} disabled={disabled || state.line.bound}/>}
     <span className="drawing-unit">{settings ? `${unit} · 1:${settings.scale}` : unit}</span>
   </div>;
 }

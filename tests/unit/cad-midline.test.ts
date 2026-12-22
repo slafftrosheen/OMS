@@ -31,6 +31,24 @@ function deviation(points: CadPoint[], target: CadPoint[]) {
 }
 
 describe('midline correspondence and editable curve fitting', () => {
+  it('pairs disjoint collinear paths by direction when endpoint costs tie', () => {
+    const a = path([[0, 0], [10, 0]]), b = path([[30, 0], [20, 0]]);
+    const result = prepareMidline(a, b, .02);
+    assert.equal(result.reversed, true);
+    assert.deepEqual(result.contour.nodes.map(p => p.x), [10, 20]);
+    assert.throws(() => prepareMidline(a, b, .02, { pairing: 'same' }), /midline-pair/);
+  });
+
+  it('uses the handles to match the two sides of an opposite-winding cubic lens', () => {
+    const lens = (x: number, d: number) => ({ closed: true, nodes: [
+      { ...nodeAt({ x, y: 0 }), inY: d, outY: -d },
+      { ...nodeAt({ x: x + 20, y: 0 }), inY: -d, outY: d }
+    ] });
+    const result = prepareMidline(lens(0, 5), lens(60, -5), .02);
+    assert.equal(result.reversed, true);
+    assert.deepEqual(result.contour, lens(30, 5));
+  });
+
   it('aligns closed loops with shifted seams and opposite winding without flattening the controls', () => {
     const a = arcContour(0, 0, 20, 10, 0, Math.PI * 2);
     const b = arcContour(100, 50, 40, 20, Math.PI / 2, -Math.PI * 2);

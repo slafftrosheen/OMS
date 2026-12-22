@@ -1311,3 +1311,139 @@ for (const mode of ['idea', 'order']) {
     expect(await readShape(copy.id)).toEqual(copy);
   });
 }
+
+async function selectStraightGuide(page: Page) {
+  await page.evaluate(() => (window as any).__drawingFixture.pathRepeatSample());
+  await page.getByTestId('drawing-objects-toggle').click();
+  await page.getByTestId('drawing-object-tree').getByRole('treeitem', { name: 'Path repeat guide', exact: true }).click();
+  await expect.poll(async () => (await scene(page)).selected).toEqual(['shape:path-repeat-guide']);
+}
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} reviews a blend, rejects a stale step count and undoes the grouped curves together`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    const tree = page.getByTestId('drawing-object-tree');
+    await tree.getByRole('treeitem', { name: 'Panel B', exact: true }).click();
+    await tree.getByRole('treeitem', { name: 'Panel C', exact: true }).click({ modifiers: ['Control'] });
+    const before = await scene(page);
+    await page.locator('[data-drawing-menu="effects"] > summary').click();
+    await page.locator('[data-drawing-menu="effects"] [data-command="blend"]').click();
+    const panel = page.getByTestId('drawing-cad-shaping');
+    const count = panel.getByTestId('drawing-blend-count');
+    const preview = panel.getByRole('button', { name: 'Prepare preview', exact: true });
+    const apply = panel.getByTestId('drawing-cad-apply-plan');
+    await count.fill('1');
+    await panel.getByTestId('drawing-blend-position').fill('25');
+    await preview.click();
+    await expect(apply).toBeEnabled();
+    await panel.getByTestId('drawing-blend-swap').click();
+    await expect(apply).toBeDisabled();
+    await count.fill('3');
+    await panel.getByTestId('drawing-blend-spacing').selectOption('first');
+    await preview.click();
+    await expect(panel.getByTestId('drawing-blend-swatches').locator('rect')).toHaveCount(3);
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+    await apply.click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 4);
+    const after = await scene(page);
+    expect(after.selected).toHaveLength(1);
+    const curves = after.shapes.filter((shape: any) => shape.parentId === after.selected[0]);
+    expect(curves).toHaveLength(3);
+    expect(curves.every((shape: any) => shape.type === 'cad-bezier' && shape.props.contours[0].closed)).toBe(true);
+    expect(new Set(curves.map((shape: any) => shape.meta.omsVectorPaint.stroke)).size).toBe(3);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before.shapes);
+  });
+
+  test(`${mode} rotates a Pick line around its midpoint and edits just one absolute coordinate`, async ({ page }) => {
+    await load(page, mode);
+    await selectStraightGuide(page);
+    const guide = async () => (await scene(page)).shapes.find((shape: any) => shape.id === 'shape:path-repeat-guide');
+    const before = await guide();
+    await page.getByTestId('drawing-pick-line-anchor').selectOption('middle');
+    const angle = page.getByRole('spinbutton', { name: /Line direction from start/ });
+    await angle.fill('90');
+    await angle.press('Enter');
+    await expect.poll(async () => (await guide()).props.points[0].y).toBeCloseTo(95);
+    const rotated = await guide();
+    expect(rotated.props.points[0].x).toBeCloseTo(95);
+    expect(rotated.props.points[1].x).toBeCloseTo(95);
+    expect(rotated.props.points[1].y).toBeCloseTo(-95);
+    await page.getByTestId('drawing-pick-line-coordinates').click();
+    const end = page.getByRole('spinbutton', { name: /Line end X/ });
+    const x = Number(await end.inputValue()) + 15;
+    await end.fill(String(x));
+    await end.press('Enter');
+    await expect.poll(async () => ((await guide()).props.points[1].x + rotated.x) * 25.4 / 96).toBeCloseTo(x, 5);
+    expect((await guide()).props.points[0]).toEqual(rotated.props.points[0]);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(guide).toEqual(rotated);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(guide).toEqual(before);
+  });
+
+  test(`${mode} fits drill centres to a maximum pitch and persists a group of native circles`, async ({ page }) => {
+    await load(page, mode);
+    await selectStraightGuide(page);
+    const before = await scene(page);
+    await page.getByTestId('drawing-tools-dimension').click();
+    await page.getByTestId('drawing-flyout-cad-drill-row').click();
+    await page.getByTestId('drawing-drill-mode').selectOption('pitch');
+    await page.getByTestId('drawing-drill-pitch').fill('12');
+    await page.getByTestId('drawing-drill-offset').fill('3');
+    await expect(page.getByTestId('drawing-drill-preview').locator('circle')).toHaveCount(4);
+    await expect(page.getByTestId('drawing-drill-actual')).toContainText('10.09 mm');
+    const create = page.getByTestId('drawing-drill-create');
+    await page.getByTestId('drawing-drill-diameter').fill('11');
+    await expect(create).toBeDisabled();
+    await page.getByTestId('drawing-drill-diameter').fill('6');
+    await create.click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 5);
+    const group = (await scene(page)).selected[0];
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    const after = await scene(page);
+    const holes = after.shapes.filter((shape: any) => shape.parentId === group);
+    expect(holes).toHaveLength(4);
+    for (const hole of holes) {
+      expect(hole.type).toBe('cad-ellipse');
+      expect(hole.props.w).toBeCloseTo(6 * 96 / 25.4);
+      expect(hole.props.h).toBeCloseTo(hole.props.w);
+      expect(hole.meta.omsVectorPaint.hairline).toBe(true);
+    }
+    const source = (shape: any) => shape.id === 'shape:path-repeat-guide';
+    expect(after.shapes.find(source)).toEqual(before.shapes.find(source));
+    await page.getByRole('button', { name: 'Toggle read only', exact: true }).click();
+    await page.getByTestId('drawing-tools-dimension').click();
+    await expect(page.getByTestId('drawing-flyout-cad-drill-row')).toBeDisabled();
+  });
+
+  test(`${mode} spaces, mirrors and repeats gradient stops on a letter with a hole`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    await page.getByTestId('drawing-tools-paint').click();
+    await page.getByTestId('drawing-flyout-gradient-fill').click();
+    const fill = page.getByTestId('gradient-fill-section');
+    await fill.getByTestId('gradient-fill-insert-position').fill('25');
+    await fill.getByTestId('gradient-fill-insert').click();
+    await expect(fill.getByTestId('gradient-fill-position-1')).toHaveValue('25');
+    await fill.getByTestId('gradient-fill-space').click();
+    await expect(fill.getByTestId('gradient-fill-position-1')).toHaveValue('50');
+    await fill.getByTestId('gradient-fill-mirror').click();
+    await fill.getByTestId('gradient-fill-review').click();
+    const apply = fill.getByTestId('gradient-fill-apply');
+    await expect(apply).toBeEnabled();
+    await fill.getByTestId('gradient-fill-repeat').click();
+    await expect(apply).toBeDisabled();
+    expect(await artwork(page)).toEqual(before);
+    await fill.getByTestId('gradient-fill-review').click();
+    await apply.click();
+    const letter = (await artwork(page)).find((shape: any) => shape.id === 'shape:corel-a');
+    expect(letter.props.contours).toHaveLength(2);
+    expect(letter.meta.omsVectorPaint.gradient.stops.map((stop: any) => stop.offset))
+      .toEqual([0, .125, .25, .375, .5, .5, .625, .75, .875, 1]);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+}

@@ -13,6 +13,61 @@ export interface GradientFillSettings {
   refit?: boolean;
   stops: Array<{ offset: number; color: string }>;
 }
+export const MAX_GRADIENT_STOPS = 256;
+export type GradientStopEdit = { type: 'insert'; offset: number } |
+  { type: 'add' | 'space' | 'reverse' | 'mirror' | 'repeat' };
+
+type Stops = GradientFillSettings['stops'];
+
+/** Work on the draft only. A repeated offset is a hard edge with an incoming
+ * and an outgoing colour, so keep its order when sampling or spacing stops. */
+export function editGradientStops(stops: Stops, edit: GradientStopEdit): Stops | null {
+  const count = stops.length;
+  if (count < 2 || count > MAX_GRADIENT_STOPS || stops[0].offset !== 0 || stops[count - 1].offset !== 1 ||
+      stops.some(({ offset, color }, i) => !Number.isFinite(offset) ||
+        (i > 0 && offset < stops[i - 1].offset) || !/^#[0-9a-f]{6}$/i.test(color))) return null;
+
+  if (edit.type === 'space') {
+    const positions = [...new Set(stops.map(stop => stop.offset))];
+    const spaced = new Map(positions.map((position, i) => [position, i / (positions.length - 1)]));
+    return stops.map(({ color, offset }) => ({ color, offset: spaced.get(offset)! }));
+  }
+  if (edit.type === 'reverse') return [...stops].reverse().map(({ color, offset }) => ({ color, offset: 1 - offset }));
+  if (edit.type === 'mirror' || edit.type === 'repeat') {
+    const mirror = edit.type === 'mirror';
+    if (2 * count - (mirror ? 1 : 0) > MAX_GRADIENT_STOPS) return null;
+    const first = stops.map(({ color, offset }) => ({ color, offset: offset / 2 }));
+    // Mirror shares its turning stop. Repeat keeps both colours at the seam.
+    const second = mirror ? first.slice(0, -1).reverse() : first;
+    return [...first, ...second.map(({ color, offset }) => ({ color, offset: mirror ? 1 - offset : .5 + offset }))];
+  }
+
+  if (count >= MAX_GRADIENT_STOPS) return null;
+  let offset = 0;
+  if (edit.type === 'insert') {
+    if (!Number.isFinite(edit.offset) || edit.offset <= 0 || edit.offset >= 1) return null;
+    offset = edit.offset;
+  } else {
+    let largest = 0;
+    for (let i = 1; i < count; i++) {
+      const gap = stops[i].offset - stops[i - 1].offset;
+      if (gap > largest) {
+        largest = gap;
+        offset = stops[i - 1].offset + gap / 2;
+      }
+    }
+  }
+  const i = stops.findIndex(stop => stop.offset > offset);
+  const a = stops[i - 1], b = stops[i];
+  const fraction = edit.type === 'add' ? .5 : (offset - a.offset) / (b.offset - a.offset);
+  const color = '#' + [1, 3, 5].map(channel => {
+    const start = parseInt(a.color.slice(channel, channel + 2), 16);
+    const end = parseInt(b.color.slice(channel, channel + 2), 16);
+    return Math.round(start + (end - start) * fraction).toString(16).padStart(2, '0');
+  }).join('');
+  return [...stops.slice(0, i), { color, offset }, ...stops.slice(i)];
+}
+
 export interface GradientFillPlan {
   revision: string;
   shapeId: TLShapeId;

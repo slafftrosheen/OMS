@@ -624,6 +624,7 @@ export function DrawingChrome() {
   const [selectSameFocusRequest, setSelectSameFocusRequest] = useState(0);
   const [objectOrderFocusRequest, setObjectOrderFocusRequest] = useState(0);
   const [layerFocusRequest, setLayerFocusRequest] = useState(0);
+  const [drillRequest, setDrillRequest] = useState(0);
   const [guidesFocusRequest, setGuidesFocusRequest] = useState(0);
   useEffect(() => { if (context?.panel) setLastPanel(context.panel); }, [context?.panel]);
   const [cadFocus, setCadFocus] = useState<CadFocusRequest>();
@@ -1351,7 +1352,7 @@ export function DrawingChrome() {
   const toolActive = (tool: DrawingToolId) => {
     if (tool === 'nodes') return nodeEditing || controls.tool === drawingToolTargets.nodes.propertyTool;
     if (tool === 'free-transform') return skewMode;
-    if (['fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping', 'outline'].includes(tool)) return false;
+    if (['fx-contour', 'fx-blend', 'cad-drill-row', 'fx-repeat', 'fx-radial', 'fx-shaping', 'outline'].includes(tool)) return false;
     if (tool === 'select') return controls.tool === 'select' && !nodeEditing && !skewMode;
     if (tool === 'clipart') return panel === 'clipart';
     if (tool === 'cad-measure-tools') return panel === 'measure';
@@ -1486,6 +1487,7 @@ export function DrawingChrome() {
       }
       case 'document': return cad('document');
       case 'guidesSetup': return make(true, openGuides);
+      case 'drillRow': return make(true, () => { setPanel('measure'); setDrillRequest(value => value + 1); });
       case 'measure': return make(true, () => setPanel('measure'));
       case 'nest': return make(true, () => openArrange('nest'));
       case 'clipart': return make(true, () => setPanel('clipart'));
@@ -1537,6 +1539,7 @@ export function DrawingChrome() {
       case 'outline': return cad('outline');
       case 'outlineColor': return cad('outlineColor');
       case 'contour': return cad('offset');
+      case 'blend': return cad('blend');
       case 'midline': return cad('midline');
       case 'commonTangents': return cad('commonTangents');
       case 'radial': return make(true, () => openArrange('radial'));
@@ -1879,7 +1882,7 @@ export function DrawingChrome() {
         : mode === 'pen' ? panel === 'pen' && <DrawingPenPanel onFreehand={() => chooseTool('cad-freehand')} />
         : mode === 'snap' ? <CadSnapPanel settings={settings} onPageSetup={() => focusCad('pageSetup')}/> : mode === 'text' ? <><DrawingFindReplacePanel focusRequest={findFocusRequest}/><TextPanel onOutlines={()=>focusCad('convert')} onLettering={()=>focusCad('lettering')} fontFocusRequest={fontFocusRequest}/></> : mode === 'measure' ? <>
           <MeasurePanel active={panel === 'measure'} settings={settings} onTool={chooseTool} onDocument={() => focusCad('document')} />
-          <CadStraightEdgeTools settings={settings} />
+          <CadStraightEdgeTools settings={settings} drillRequest={drillRequest} />
         </> : mode === 'clipart' ? <CadProductionClipart settings={settings} onSetup={() => focusCad('document')} /> : mode === 'arrange' ? <>
           <label className="drawing-cad-task"><span>{arrangeTaskLabel('task')}</span><select value={arrangeTask} data-testid="drawing-arrange-task" onChange={event => setArrangeTask(event.target.value as ArrangeTask)}>
             {(['transform','align','mirror','artworkClip','repeat','pathRepeat','radial','nest'] as const).map(task => <option key={task} value={task}>{arrangeTaskLabel(task)}</option>)}

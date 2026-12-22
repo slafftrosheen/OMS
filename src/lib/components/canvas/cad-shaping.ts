@@ -10,11 +10,12 @@ import { assertCadMergeContext, cadReferencePaintWarnings, sourceCurveResult } f
 import { makeCadPlan, CadOperationError, type CadPlan } from './cad-plans';
 import { newCadOutlinePaint } from './drawing-outline-defaults';
 import { offsetOpenPolyline } from './cad-open-offset';
+import { prepareCadBlend, type BlendOptions } from './cad-blend';
 import { prepareMidline, type MidlineMatching, type MidlinePairing } from './cad-midline';
 import { prepareCommonTangentPlan, type CommonTangentFamily } from './cad-common-tangents';
 import type { CadArcShape, CadEllipseShape } from './shapes/CadShapes';
 
-export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary', 'offset', 'midline', 'commonTangents'] as const;
+export const shapingOperations = ['weld', 'trim', 'intersect', 'frontMinusBack', 'backMinusFront', 'boundary', 'offset', 'midline', 'blend', 'commonTangents'] as const;
 export type ShapingOperation = typeof shapingOperations[number];
 
 export function isShapingOperation(value: string | undefined): value is ShapingOperation {
@@ -36,6 +37,7 @@ export interface CadShapingOptions {
   keepTrimCutters?: boolean;
   midlinePairing?: MidlinePairing;
   midlineMatching?: MidlineMatching;
+  blend?: BlendOptions;
   tangentFamily?: CommonTangentFamily;
 }
 const SCALE = 10000;
@@ -134,6 +136,7 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
     !['round', 'miter', 'square'].includes(options.join)
   )
     throw new CadOperationError('geometry');
+  if (options.operation === 'blend' && options.blend?.swap) shapes.reverse();
   const boundary = options.operation === 'boundary';
   const difference = isShapingDifference(options.operation);
   if (!boundary && options.operation !== 'offset' && shapes.length < 2) throw new CadOperationError('selection');
@@ -150,6 +153,8 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
   if (boundary && shapes.some(shape => editor.getShapeMask(shape.id) || (shape.meta.omsVectorPaint as { clips?: unknown[] })?.clips?.length))
     throw new CadOperationError('unsupported');
   const sourceCurves = shapes.map(shape => shapeCadContours(editor, shape, tolerance / factor / 8));
+  if (options.operation === 'blend') return prepareCadBlend(editor, settings, shapes, sourceCurves, tolerance,
+    { pairing: options.midlinePairing, matching: options.midlineMatching }, options.blend ?? { count: 3 });
   const hasOpen = sourceCurves.some(curves => curves.some(curve => !curve.closed));
   const distanceMm = options.offset * unitMm(settings.unit);
   if (options.operation === 'offset' && (!Number.isFinite(distanceMm) || !distanceMm || Math.abs(distanceMm) > 100_000))

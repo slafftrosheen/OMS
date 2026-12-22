@@ -50,6 +50,8 @@ export const drawingIconPaths: Record<string, ReactNode> = {
   arrow: <path d="M4 20 20 4M10 4h10v10" />,
   frame: <path d="M3 6h18M3 18h18M6 3v18M18 3v18" />,
   // Effects
+  'fx-blend': <><rect x="2.5" y="12" width="9.5" height="9.5" rx=".7"/><rect x="9" y="7" width="8" height="8" rx="2.4" opacity=".65"/><circle cx="18" cy="5.5" r="3.5"/></>,
+  'cad-drill-row': <><path d="M2 5h20M2 19h20M3 12h18" strokeDasharray="2 2"/><circle cx="5" cy="12" r="2.4"/><circle cx="12" cy="12" r="2.4"/><circle cx="19" cy="12" r="2.4"/></>,
   'fx-contour': <><rect x="7" y="7" width="10" height="10" rx="1" /><rect x="4" y="4" width="16" height="16" rx="3" strokeDasharray="2.5 2" /></>,
   'fx-repeat': <><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" strokeDasharray="2 2" /><rect x="3" y="14" width="7" height="7" strokeDasharray="2 2" /><rect x="14" y="14" width="7" height="7" strokeDasharray="2 2" /></>,
   'fx-radial': <><circle cx="12" cy="12" r="2" /><circle cx="12" cy="4" r="1.6" /><circle cx="19" cy="9" r="1.6" /><circle cx="16.5" cy="18" r="1.6" /><circle cx="7.5" cy="18" r="1.6" /><circle cx="5" cy="9" r="1.6" /></>,

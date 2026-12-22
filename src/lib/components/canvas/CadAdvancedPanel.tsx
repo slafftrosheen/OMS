@@ -28,6 +28,8 @@ import { prepareCadJoin, type CadJoinOptions, type CadJoinPlan } from './cad-joi
 import { drawnKnifeReview } from './CadKnifeTool';
 import { isKnifeTarget, prepareCadKnife, type CadKnifePlan } from './cad-knife';
 import { applyCadCompound } from './cad-compound';
+import { MAX_BLEND_STEPS, type BlendOptions } from './cad-blend';
+import { validVectorPaint } from './cad-paint';
 import { isShapingDifference, isShapingOperation, prepareCadShaping, shapingOperations, type CadShapingOptions, type ShapingOperation } from './cad-shaping';
 import { decodeDxfAsync, dxfContainsText } from './cad-dxf-decode';
 import { NativeCdrExportPanel } from './NativeCdrExportPanel';
@@ -56,6 +58,9 @@ function canChange(editor: Editor, selection = true) {
 }
 function errorLabel(error: unknown, fallback: CadAdvancedLabel = 'failed'): CadAdvancedLabel {
   const code = (error as { code?: string })?.code ?? (error as Error)?.message;
+  if (code === 'blend-style') return 'blendStyle';
+  if (code === 'blend-pair') return 'blendHelp';
+  if (code === 'blend-coincident') return 'blendCoincident';
   if (code === 'tangent-sources') return 'tangentHelp';
   if (code === 'tangent-empty') return 'tangentEmpty';
   return ({ 'spline-fit-only': 'splineFitOnly', 'spline-fit-points': 'splineFitPoints', 'spline-discontinuous': 'splineDiscontinuous', 'spline-control-points': 'splineControlPoints', 'spline-count': 'splineCount', 'spline-knots': 'splineKnots', 'spline-weights': 'splineWeights', 'spline-degree': 'splineDegree', 'spline-closure': 'splineClosure', 'spline-limit': 'splineLimit', 'join-selection': 'joinHelp', 'join-gap': 'joinGapError', 'arc-text-fit': 'arcTextFit', 'arc-text-advance': 'arcTextAdvance', 'arc-text-line': 'arcTextLine', 'arc-text-layout': 'unsupportedFont', 'guide-selection': 'guideSelection', 'guide-source': 'guideSource', 'guide-fit': 'guideTextFit', 'guide-tangent': 'guideTextTangent', 'guide-limit': 'guideTextLimit', 'guide-layout': 'unsupportedFont', 'fill-rule': 'compoundFailed', 'midline-pair': 'midlineHelp', 'offset-open': 'offsetOpenHelp', 'offset-collapse': 'offsetCollapse', 'mixed-parents': 'mixedParents', 'mixed-clips': 'mixedClips', 'conversion-native-style': 'convertNativeStyle', empty: 'empty', readonly: 'blocked', locked: 'blocked', font: 'invalidFont', 'missing-glyph': 'unsupportedFont', unit: 'unitRequired', format: 'invalidDxf', unsupported: 'unsupported', stale: 'stale', geometry: 'invalid', selection: 'selectionHelp', open: 'selectionHelp', limit: 'limit', capacity: 'limit', bound: 'bound' } as Record<string, CadAdvancedLabel>)[code ?? ''] ?? fallback;
@@ -645,19 +650,29 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
   const [midlineMatching, setMidlineMatching] = useState<NonNullable<CadShapingOptions['midlineMatching']>>('auto');
   const [tangentFamily, setTangentFamily] = useState<NonNullable<CadShapingOptions['tangentFamily']>>('all');
   const tangents = operation === 'commonTangents';
+  const blending = operation === 'blend';
+  const [swap, setSwap] = useState(false);
+  const sources = blending && swap ? [...selected].reverse() : selected;
+  const [count, setCount] = useState('3'), [position, setPosition] = useState('50');
+  const [spacing, setSpacing] = useState<NonNullable<BlendOptions['spacing']>>('even');
+  const [mixColors, setMixColors] = useState(true), [group, setGroup] = useState(true);
+  const single = number(count) === 1;
+  const blend = blending ? { count: number(count), position: single ? number(position) : undefined, spacing, swap, mixColors, group } : undefined;
   const [review, setReview] = useState<Review | null>(null); const [message, setMessage] = useState<CadAdvancedLabel | ''>(''); const [failed, setFailed] = useState(false);
   useEffect(() => { if (requestedOperation) { setOperation(requestedOperation); setMessage(''); } }, [requestedOperation, sequence]);
-  const inputKey = JSON.stringify([operation, tolerance, values.offset, join, keepSources, keepTrimTarget, keepTrimCutters, targetId, midlinePairing, midlineMatching, tangentFamily, settings]);
+  const inputKey = JSON.stringify([operation, tolerance, values.offset, join, keepSources, keepTrimTarget, keepTrimCutters, targetId, midlinePairing, midlineMatching, tangentFamily, blend, settings]);
   const valid = (tangents || Number.isFinite(number(tolerance)) && number(tolerance) >= 0.001 && number(tolerance) <= 1) &&
-    (operation === 'midline' || tangents ? selected.length === 2 : selected.length >= (operation === 'offset' || operation === 'boundary' ? 1 : 2)) &&
+    (!blend || Number.isInteger(blend.count) && blend.count >= 1 && blend.count <= MAX_BLEND_STEPS &&
+      (!single || number(position) >= .01 && number(position) <= 99.99)) &&
+    (operation === 'midline' || blending || tangents ? selected.length === 2 : selected.length >= (operation === 'offset' || operation === 'boundary' ? 1 : 2)) &&
     (operation !== 'offset' || Number.isFinite(number(values.offset)) && number(values.offset) !== 0 && Math.abs(number(values.offset)) <= 1_000_000) && (operation !== 'trim' || selected.some(shape => shape.id === targetId));
   return <details ref={section} className="drawing-cad-section" data-testid="drawing-cad-shaping">
     <summary>{label('shaping')}</summary>
-    <p className="drawing-help">{label(tangents ? 'tangentHelp' : operation === 'midline' ? 'midlineHelp' : operation === 'boundary' ? 'boundaryHelp' : operation === 'frontMinusBack' ? 'frontMinusBackHelp' : operation === 'backMinusFront' ? 'backMinusFrontHelp' : 'selectionHelp')}</p>
+    <p className="drawing-help">{label(blending ? 'blendHelp' : tangents ? 'tangentHelp' : operation === 'midline' ? 'midlineHelp' : operation === 'boundary' ? 'boundaryHelp' : operation === 'frontMinusBack' ? 'frontMinusBackHelp' : operation === 'backMinusFront' ? 'backMinusFrontHelp' : 'selectionHelp')}</p>
     <form onSubmit={event => {
       event.preventDefault(); if (!settings || !valid || disabled || !canChange(editor)) return;
       setMessage(''); setReview(null);
-      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, toleranceMm: number(tolerance), offset: number(values.offset), join, keepSources, keepTrimTarget, keepTrimCutters, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching, tangentFamily }), inputKey }); }
+      try { setReview({ plan: prepareCadShaping(editor, settings, { operation, toleranceMm: number(tolerance), offset: number(values.offset), join, keepSources, keepTrimTarget, keepTrimCutters, targetId: operation === 'trim' ? targetId : undefined, midlinePairing, midlineMatching, tangentFamily, blend }), inputKey }); }
       catch (error) { setFailed(true); setMessage(errorLabel(error)); }
     }}>
       <fieldset className="drawing-cad-fields" disabled={disabled || !settings}>
@@ -666,8 +681,20 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
           onChange={event => { setTangentFamily(event.target.value as typeof tangentFamily); setMessage(''); }}>
           <option value="all">{label('tangentAll')}</option><option value="outer">{label('tangentOuter')}</option><option value="crossed">{label('tangentCrossed')}</option>
         </select></Field>}
-        {operation === 'midline' && <>
-          {selected.length === 2 && <p className="drawing-help">{label('midlineSources').replace(/\{(first|second)\}/g, (_match, key) => selected[key === 'first' ? 0 : 1].name)}</p>}
+        {blending && <>
+          <Field label={label('blendCount')}><input data-testid="drawing-blend-count" type="number" required min={1} max={MAX_BLEND_STEPS}
+            step={1} value={count} onChange={event => { setCount(event.target.value); setMessage(''); }} /></Field>
+          {single ? <Field label={label('blendPosition')}><input data-testid="drawing-blend-position" type="number" required min={.01} max={99.99}
+            step="any" value={position} onChange={event => setPosition(event.target.value)} /></Field>
+            : <Field label={label('blendSpacing')}><select data-testid="drawing-blend-spacing" value={spacing} onChange={event => setSpacing(event.target.value as typeof spacing)}>
+              <option value="even">{label('blendEven')}</option><option value="first">{label('blendFirst')}</option><option value="second">{label('blendSecond')}</option>
+            </select></Field>}
+          <label className="drawing-cad-check"><input type="checkbox" checked={mixColors} onChange={event => { setMixColors(event.target.checked); setMessage(''); }} /><span>{label('blendMix')}</span></label>
+          {!single && <label className="drawing-cad-check"><input data-testid="drawing-blend-group" type="checkbox" checked={group} onChange={event => setGroup(event.target.checked)} /><span>{label('blendGroup')}</span></label>}
+        </>}
+        {(operation === 'midline' || blending) && <>
+          {selected.length === 2 && <p className="drawing-help">{label('midlineSources').replace(/\{(first|second)\}/g, (_match, key) => sources[key === 'first' ? 0 : 1].name)}</p>}
+          {blending && selected.length === 2 && <button type="button" data-testid="drawing-blend-swap" onClick={() => setSwap(current => !current)}>{label('knifeSwap')}</button>}
           <Field label={label('midlinePairing')}><select value={midlinePairing} data-testid="drawing-midline-pairing" onChange={event => { setMidlinePairing(event.target.value as typeof midlinePairing); setMessage(''); }}>
             <option value="auto">{label('midlinePairAuto')}</option><option value="same">{label('midlinePairSame')}</option><option value="reverse">{label('midlinePairReverse')}</option>
           </select></Field>
@@ -686,12 +713,23 @@ function Shaping({ settings, revision, disabled, focus, sequence, requestedOpera
         {difference ? <>
           <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimTarget} onChange={event => setKeepTrimTarget(event.target.checked)} /><span>{label('keepTrimTarget')}</span></label>
           <label className="drawing-cad-check"><input type="checkbox" checked={keepTrimCutters} onChange={event => setKeepTrimCutters(event.target.checked)} /><span>{label('keepTrimCutters')}</span></label>
-        </> : operation !== 'boundary' && !tangents && <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>}
+        </> : operation !== 'boundary' && !blending && !tangents && <label className="drawing-cad-check"><input type="checkbox" checked={keepSources} onChange={event => setKeepSources(event.target.checked)} /><span>{label('keepSources')}</span></label>}
         <button type="submit" disabled={!valid}>{label('preview')}</button>
       </fieldset>
     </form>
-    {operation !== 'midline' && !tangents && <p className="drawing-help">{label('shapingHelp')}</p>}
-    {review && <PlanReview review={review} inputKey={inputKey} revision={revision} disabled={disabled || !settings} onApplied={success => { setFailed(!success); setMessage(success ? 'applied' : 'failed'); if (success) setReview(null); }} />}
+    {operation !== 'midline' && !blending && !tangents && <p className="drawing-help">{label('shapingHelp')}</p>}
+    {review && <PlanReview review={review} inputKey={inputKey} revision={revision} disabled={disabled || !settings} onApplied={success => { setFailed(!success); setMessage(success ? 'applied' : 'failed'); if (success) setReview(null); }}>
+      {blending && review.inputKey === inputKey && review.plan.shapes && <svg role="img" aria-label={label('blendSwatches')}
+        data-testid="drawing-blend-swatches" width="100%" height="16" viewBox={`0 0 ${review.plan.shapes.length} 1`} preserveAspectRatio="none">
+        {review.plan.shapes.map((shape, index) => {
+          const paint = shape.meta?.omsVectorPaint;
+          if (!validVectorPaint(paint)) return null;
+          const filled = paint.fill !== 'none' && paint.fillOpacity > 0;
+          return <rect key={index} x={index} width="1" height="1" fill={filled ? paint.fill : paint.stroke}
+            opacity={(shape.opacity ?? 1) * (filled ? paint.fillOpacity : paint.strokeOpacity)}/>;
+        })}
+      </svg>}
+    </PlanReview>}
     <Message value={message} error={failed} />
   </details>;
 }

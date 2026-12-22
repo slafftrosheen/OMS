@@ -100,6 +100,7 @@ export const drawingCommands = {
   document: { icon: 'document', readOnly: true },
   guidesSetup: { icon: 'guides', readOnly: true, testId: 'drawing-menu-guides' },
   measure: { icon: 'measure', readOnly: true },
+  drillRow: { icon: 'cad-drill-row' },
   nest: { icon: 'nest' },
   clipart: { icon: 'clipart', readOnly: true },
   // Object
@@ -157,6 +158,7 @@ export const drawingCommands = {
   outlineColor: { icon: 'outline', keys: 'Shift+F12' },
   // Effects
   contour: { icon: 'fx-contour', keys: 'Ctrl+F9' },
+  blend: { icon: 'fx-blend' },
   midline: { icon: 'fx-midline' },
   commonTangents: { icon: 'fx-tangents' },
   radial: { icon: 'fx-radial' },
@@ -198,7 +200,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
   { id: 'file', items: ['import', { sub: 'importFormats', items: ['importDxf', 'importVector'] }, '-', 'export', 'exportDxf', 'exportCdr', 'publishPdf', 'printSeparations', '-', 'files', 'preflight'] },
   { id: 'edit', items: ['undo', 'redo', 'repeatLast', '-', 'cut', 'copy', 'paste', 'duplicate', 'duplicateInPlace', 'repeat', 'delete', '-', { sub: 'selection', items: ['select-all', 'selectText', 'selectBitmaps', 'selectGroups', 'selectNodes', '-', 'selectNext', 'selectPrevious', '-', 'selectOpenCurves', 'selectClosedCurves', 'selectSame'] }, 'findReplace', '-', 'copyProperties'] },
   { id: 'view', items: ['wireframe', '-', { sub: 'zoomViews', items: ['zoom-in', 'zoomArea', 'zoom-out', 'previousView', 'nextView', '-', 'fit', 'fitArtwork', 'fit-selection', 'fitPage', 'fitPageWidth', 'fitPageHeight', 'zoom-reset'] }, 'fullscreen', 'rulers', 'grid', 'guidesVisible', 'surface', '-', { sub: 'snapTo', items: ['snapObjects', 'snapGrid', 'snapGuides', 'snapPage'] }, 'snap', 'snapOptions', 'penSettings'] },
-  { id: 'layout', items: ['pageSetup', 'document', { sub: 'pages', items: ['insertPageBefore', 'insertPageAfter', 'renamePage', '-', 'movePageEarlier', 'movePageLater', '-', 'previousPage', 'nextPage'] }, '-', 'guidesSetup', 'measure', '-', 'nest', 'clipart'] },
+  { id: 'layout', items: ['pageSetup', 'document', { sub: 'pages', items: ['insertPageBefore', 'insertPageAfter', 'renamePage', '-', 'movePageEarlier', 'movePageLater', '-', 'previousPage', 'nextPage'] }, '-', 'guidesSetup', 'measure', 'drillRow', '-', 'nest', 'clipart'] },
   { id: 'object', items: [
     'group', 'ungroup', 'combine', 'breakApart', 'lock', 'productionLayers', '-',
     { sub: 'order', items: ['front', 'back', 'frontLayer', 'backLayer', 'forward', 'backward', '-', 'reverseOrder', 'relativeOrder'] },
@@ -210,7 +212,7 @@ export const drawingMenuBar: ReadonlyArray<{ id: DrawingMenuId; items: readonly 
     { sub: 'shapeProperties', items: ['rectangleCorners', 'polygonShape', 'blockArrow', 'ellipseSegments'] },
     '-', { sub: 'appearance', items: ['paint', 'gradientFill', 'printInks', '-', 'outline', 'outlineColor', 'copyProperties'] },
   ] },
-  { id: 'effects', items: ['contour', 'midline', 'commonTangents', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
+  { id: 'effects', items: ['contour', 'blend', 'midline', 'commonTangents', '-', 'repeat', 'repeatPath', 'radial', '-', 'lettering'] },
   { id: 'bitmaps', items: ['trace'] },
   { id: 'text', items: ['textDocker', 'fonts', 'findReplace', '-', 'fitTextPath', 'convert', 'lettering'] },
   { id: 'tools', items: [
@@ -231,8 +233,8 @@ export const drawingToolIds = [
   'cad-freehand', 'line', 'cad-bezier', 'cad-polyline', 'cad-bspline', 'cad-curve-three', 'draw', 'highlight',
   'rectangle', 'cad-rectangle-three', 'ellipse', 'cad-ellipse-three', 'cad-circle', 'cad-circle-three', 'cad-arc-three',
   'pentagon', 'star', 'triangle', 'diamond', 'cad-graph-paper', 'block-arrow',
-  'text', 'cad-guide-two', 'cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-measure-tools', 'arrow', 'frame',
-  'fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping',
+  'text', 'cad-guide-two', 'cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-measure-tools', 'cad-drill-row', 'arrow', 'frame',
+  'fx-contour', 'fx-blend', 'fx-repeat', 'fx-radial', 'fx-shaping',
   'eyedropper', 'paint', 'gradient-fill', 'outline', 'outline-color', 'outline-object', 'node-arrange', 'node-reduce', 'corners', 'clipart',
 ] as const;
 export type DrawingToolId = typeof drawingToolIds[number];
@@ -281,6 +283,8 @@ export const drawingToolTargets = {
   'cad-measure-tools': { kind: 'command', command: 'measure' },
   arrow: { kind: 'editor', tool: 'arrow' },
   frame: { kind: 'editor', tool: 'frame' },
+  'cad-drill-row': { kind: 'command', command: 'drillRow' },
+  'fx-blend': { kind: 'command', command: 'blend' },
   'fx-contour': { kind: 'command', command: 'contour' },
   'fx-repeat': { kind: 'command', command: 'repeat' },
   'fx-radial': { kind: 'command', command: 'radial' },
@@ -327,11 +331,11 @@ export const drawingToolbox: ReadonlyArray<{ id: DrawingToolSection; groups: Rea
   ] },
   { id: 'annotateTools', groups: [
     { id: 'text', tools: ['text'] },
-    { id: 'dimension', tools: ['cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-guide-two', 'cad-measure-tools'] },
+    { id: 'dimension', tools: ['cad-dimension', 'cad-dimension-horizontal', 'cad-dimension-vertical', 'cad-dimension-angular', 'cad-guide-two', 'cad-measure-tools', 'cad-drill-row'] },
     { id: 'annotations', tools: ['arrow', 'frame'] },
   ] },
   { id: 'effectTools', groups: [
-    { id: 'effects', tools: ['fx-contour', 'fx-repeat', 'fx-radial', 'fx-shaping'] },
+    { id: 'effects', tools: ['fx-contour', 'fx-blend', 'fx-repeat', 'fx-radial', 'fx-shaping'] },
   ] },
   { id: 'productionTools', groups: [
     { id: 'eyedropper', tools: ['eyedropper'] },

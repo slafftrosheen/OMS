@@ -2,13 +2,15 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { useEditor, useValue, type Editor, type TLShape } from '@tldraw/tldraw';
 import { arcContour, curvePathData, mapContours, nodeAt, validContours, type CadBezierNode, type CadContour } from './cad-curves';
 import { getSelectedCadNodes, isCadNodeEditing } from './cad-node-selection';
-import { cadShapeDxfGeometry, cadShapeIsClipped } from './cad-dxf';
-import { applyCadPlan, makeCadPlan, type CadPlannedShape } from './cad-plans';
+import { cadDrillRow, MAX_DRILL_HOLES, type DrillRow } from './cad-drill-row';
+import { cadShapeDxfGeometry, cadShapeHasCuttingClip, cadShapeHasNonCuttingRaster, cadShapeIsClipped } from './cad-dxf';
+import { newCadOutlineMeta } from './drawing-outline-defaults';
+import { applyCadPlan, assertCadEditable, makeCadPlan, type CadPlannedShape } from './cad-plans';
 import {
   angledCadSegment, measureCadEdgeAngle, measureCadJointAngle, measureCadSegment, parallelCadSegment,
   productionPresetGeometry, productionPresets, segmentContour, type CadSegment, type ProductionPreset
 } from './cad-production-geometry';
-import { cadMmPerPixel, readCadSettings, unitMm, type CadSettings } from './cad-settings';
+import { cadMmPerPixel, convertCadUnit, readCadSettings, unitMm, type CadSettings, type CadUnit } from './cad-settings';
 import { useProductionToolsText } from './production-tools-copy';
 import { applyDrawingGuideChange, prepareDrawingGuideChange } from './drawing-guides';
 import { requestDrawingUi } from './drawing-ui-requests';
@@ -84,10 +86,11 @@ function selectedSegments(editor: Editor, settings: CadSettings | null) {
     ? shapes.map(shape => straightSegment(editor, shape, settings)) : [];
 }
 
-function addGeometry(editor: Editor, settings: CadSettings, contours: CadContour[], name: string, shapes: CadPlannedShape[], groupResult = false) {
+function addGeometry(editor: Editor, settings: CadSettings, contours: CadContour[], name: string, shapes: CadPlannedShape[], groupResult = false, sourceIds: string[] = []) {
   try {
+    const outline = newCadOutlineMeta(editor, settings);
     return applyCadPlan(editor, makeCadPlan(editor, settings, contours, {
-      name, shapes: shapes.map(shape => ({ ...shape, opacity: 1 })), groupResult
+      name, sourceIds, shapes: shapes.map(shape => ({ ...shape, opacity: 1, meta: { ...outline, ...shape.meta } })), groupResult
     }));
   } catch {
     return false;
@@ -109,7 +112,109 @@ function addSegments(editor: Editor, settings: CadSettings, segments: CadSegment
 
 const numeric = (text: string) => text.trim() ? Number(text) : NaN;
 
-export function CadStraightEdgeTools({ settings }: { settings: CadSettings | null }) {
+function DrillPreview({ row }: { row: DrillRow }) {
+  const { edge: { start, end }, shapes } = row;
+  const radius = shapes[0].props.w / 2;
+  const x = Math.min(start.x, end.x, ...shapes.map(shape => shape.x));
+  const y = Math.min(start.y, end.y, ...shapes.map(shape => shape.y));
+  const w = Math.max(start.x, end.x, ...shapes.map(shape => shape.x + shape.props.w)) - x;
+  const h = Math.max(start.y, end.y, ...shapes.map(shape => shape.y + shape.props.h)) - y;
+  const pad = Math.max(w, h) * .06;
+  return <div className="drawing-clipart-preview" data-testid="drawing-drill-preview">
+    <svg viewBox={`${x - pad} ${y - pad} ${w + 2 * pad} ${h + 2 * pad}`} fill="none" stroke="currentColor" aria-hidden="true">
+      <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+      <rect x={start.x - pad / 4} y={start.y - pad / 4} width={pad / 2} height={pad / 2} fill="currentColor" stroke="none" />
+      {shapes.map((shape, i) => <circle key={i} cx={shape.x + radius} cy={shape.y + radius} r={radius} vectorEffect="non-scaling-stroke" />)}
+    </svg>
+  </div>;
+}
+
+function drillReference(editor: Editor, segments: (CadSegment | null)[]) {
+  if (segments.length !== 1 || !segments[0]) return;
+  const source = editor.getOnlySelectedShape();
+  if (!source || cadShapeHasNonCuttingRaster(source) || cadShapeHasCuttingClip(source)) return;
+  try { assertCadEditable(editor, [source.id]); } catch { return; }
+  return { id: source.id, segment: segments[0] };
+}
+
+function DrillRowTools({ settings, segments, focusRequest }: {
+  settings: CadSettings | null; segments: (CadSegment | null)[]; focusRequest: number;
+}) {
+  const editor = useEditor();
+  const t = useProductionToolsText();
+  const section = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [mode, setMode] = useState<'count' | 'pitch'>('count');
+  const [draft, setDraft] = useState({ unit: 'mm' as CadUnit, count: '4', pitch: '100', diameter: '6', start: '10', end: '10', offset: '0' });
+  const unit = settings?.unit ?? draft.unit;
+  const reference = useValue('Drill row reference', () => open && settings ? drillReference(editor, segments) : undefined,
+    [editor, open, settings, segments]);
+  useEffect(() => {
+    if (!focusRequest || !section.current) return;
+    section.current.open = true;
+    setOpen(true);
+    const frame = requestAnimationFrame(() => {
+      const first = section.current?.querySelector('select') ?? section.current?.querySelector('summary');
+      first?.focus({ preventScroll: true });
+      section.current?.scrollIntoView?.({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
+  useEffect(() => {
+    if (unit === draft.unit) return;
+    const convert = (s: string) => s ? String(convertCadUnit(Number(s), draft.unit, unit)) : '';
+    setDraft({ unit, count: draft.count, diameter: convert(draft.diameter), pitch: convert(draft.pitch),
+      start: convert(draft.start), end: convert(draft.end), offset: convert(draft.offset) });
+  }, [unit, draft]);
+
+  const result = reference && settings && unit === draft.unit ? cadDrillRow(reference.segment, settings, {
+    diameter: numeric(draft.diameter), start: numeric(draft.start), end: numeric(draft.end), offset: numeric(draft.offset),
+    ...(mode === 'count' ? { mode, count: numeric(draft.count) } : { mode, pitch: numeric(draft.pitch) })
+  }) : undefined;
+  const row = typeof result === 'object' ? result : null;
+
+  function create() {
+    if (!row || !reference || !settings) return;
+    const current = readCadSettings(editor);
+    const latest = drillReference(editor, selectedSegments(editor, current));
+    if (JSON.stringify([current, latest]) !== JSON.stringify([settings, reference])) { setFailed(true); return; }
+    setFailed(!addGeometry(editor, settings, row.contours, t('drillRow'), row.shapes, true, [reference.id]));
+  }
+
+  return <details ref={section} className="drawing-cad-section" data-testid="drawing-drill-row"
+    onToggle={event => { setOpen(event.currentTarget.open); setFailed(false); }}>
+    <summary>{t('drillRow')}</summary>
+    {open && (!reference || !settings ? <p className="drawing-help">{t(settings ? 'drillSelect' : 'documentRequired')}</p>
+      : <form className="drawing-cad-fields" onSubmit={event => { event.preventDefault(); create(); }}>
+        <label className="drawing-cad-field"><span>{t('drillSpacing')}</span>
+          <select data-testid="drawing-drill-mode" value={mode} onChange={event => { setMode(event.target.value as typeof mode); setFailed(false); }}>
+            <option value="count">{t('drillCount')}</option><option value="pitch">{t('drillPitch')}</option>
+          </select>
+        </label>
+        {([mode, 'diameter', 'start', 'end', 'offset'] as const).map(key => {
+          const label = { count: 'drillCount', pitch: 'drillPitch', diameter: 'drillDiameter',
+            start: 'drillStart', end: 'drillEnd', offset: 'drillOffset' } as const;
+          return <label key={key} className="drawing-cad-field"><span>{t(label[key])}{key !== 'count' && ` (${unit})`}</span>
+            <input data-testid={`drawing-drill-${key}`} type="number" step={key === 'count' ? 1 : 'any'} required
+              min={key === 'count' ? 2 : key === 'offset' ? undefined : 0} max={key === 'count' ? MAX_DRILL_HOLES : undefined}
+              value={draft[key]} onChange={event => { setDraft({ ...draft, [key]: event.target.value }); setFailed(false); }} />
+          </label>;
+        })}
+        <p className="drawing-help">{t('drillHelp')}</p>
+        {row && <>
+          <DrillPreview row={row}/>
+          <p role="status" className="drawing-help" data-testid="drawing-drill-actual">{t('drillActual')
+            .replace('{count}', String(row.shapes.length)).replace('{pitch}', `${row.pitch.toFixed(settings.precision)} ${unit}`)}</p>
+        </>}
+        {typeof result === 'string' && <p className="drawing-help is-error" role="alert">{t(result).replace('{max}', String(MAX_DRILL_HOLES))}</p>}
+        {failed && <p className="drawing-help is-error" role="alert">{t('failed')}</p>}
+        <button type="submit" disabled={!row} data-testid="drawing-drill-create">{t('drillCreate')}</button>
+      </form>)}
+  </details>;
+}
+
+export function CadStraightEdgeTools({ settings, drillRequest = 0 }: { settings: CadSettings | null; drillRequest?: number }) {
   const editor = useEditor();
   const t = useProductionToolsText();
   const readOnly = useValue('CAD construction read-only', () => editor.getInstanceState().isReadonly, [editor]);
@@ -213,6 +318,7 @@ export function CadStraightEdgeTools({ settings }: { settings: CadSettings | nul
       <button type="submit" disabled={!editable || !validOffset} data-testid="drawing-create-parallel">{t('createParallel')}</button>
       <button type="button" disabled={!editable} onClick={guideFromEdge}>{t('guideFromEdge')}</button>
     </form>}
+    <DrillRowTools settings={settings} segments={segments} focusRequest={drillRequest}/>
     <form className="drawing-cad-fields" onSubmit={event => { event.preventDefault(); construct('angled'); }}>
       <h4>{t('angledLine')}</h4>
       <label className="drawing-cad-field"><span>{t('lineStart')}</span><select value={startMode} disabled={!editable}
