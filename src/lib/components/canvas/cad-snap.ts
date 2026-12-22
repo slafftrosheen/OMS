@@ -1,10 +1,10 @@
 import { arcNormalParameters, arcPoint, closestArcParameter } from './cad-arc-geometry';
 import { atom, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
-import { validCadPoint, type CadPoint } from './cad-settings';
+import { CAD_MAX_COORDINATE, validCadPoint, type CadPoint } from './cad-settings';
 import { isCadSnapSuppressed, readCadSnapSettings, type CadSnapSettings } from './cad-snap-settings';
 import { curveSnapBounds, isCadSnapTarget, isSnapEllipse, snapEllipseFrame } from './cad-snap-targets';
 import { cadSnapCenter, cadSnapGeometry, nearSnapBounds, nearbyCadSpans } from './cad-snap-spans';
-import { nearestDrawingGuidePoint, readDrawingGuides } from './drawing-guides';
+import { drawingGuideLine, nearestDrawingGuidePoint, readDrawingGuides, type DrawingGuideGeometry } from './drawing-guides';
 import { drawingPageBounds } from './drawing-pages';
 import { nearestDrawingPageSnap } from './drawing-page-snap';
 import { cubicAt, splitCubic } from './cad-curves';
@@ -16,6 +16,7 @@ import { MAX_CUBIC_CUBIC_SNAP_PAIRS, MAX_CUBIC_CUBIC_SNAP_STEPS } from './cad-cu
 export { lineSnapIntersection } from './cad-intersections';
 
 const MAX_ELLIPSE_NORMAL_SOURCES = 64;
+const MAX_GUIDE_ARTWORK_PAIRS = 1024;
 
 export type CadSnapKind = 'endpoints' | 'midpoints' | 'centers' | 'quadrants' | 'intersections' | 'perpendicular' | 'tangent' | 'guidelines' | 'page' | 'nearest' | 'grid';
 export interface CadSnapResult { point: CadPoint; kind: CadSnapKind; edgeAngle?: number }
@@ -25,6 +26,8 @@ export interface CadSnapQuery {
   includeEdgeAngle?: boolean;
   /** A translating guide can touch a curve with its existing orientation. */
   guideNormal?: CadPoint;
+  /** A pivot slides along its own guide and accepts only artwork crossings. */
+  pivotGuide?: DrawingGuideGeometry;
   excludeIds?: ReadonlySet<TLShapeId>;
   onlyIds?: ReadonlySet<TLShapeId>;
   shapes?: readonly TLShape[];
@@ -65,11 +68,41 @@ function cubicMidpoint(points: CadPoint[]): CadPoint {
   return cubicAt(points, (lo + hi) / 2);
 }
 
+/** Bound an infinite guide to the cursor neighbourhood. The curve solvers
+ * need finite endpoints inside the CAD coordinate range, even near its edge. */
+function nearbyGuideSegments(guides: DrawingGuideGeometry[], point: CadPoint, tolerance: number) {
+  const segments: Array<{ distance: number; line: Extract<SnapIntersectionSource, { kind: 'line' }> }> = [];
+  for (const guide of guides) {
+    const { point: origin, normal, along } = drawingGuideLine(guide);
+    if (!origin) continue;
+    const offset = (point.x - origin.x) * normal.x + (point.y - origin.y) * normal.y;
+    if (Math.abs(offset) > tolerance) continue;
+    const foot = { x: point.x - offset * normal.x, y: point.y - offset * normal.y };
+    let lo = -2 * tolerance, hi = 2 * tolerance;
+    for (const axis of ['x', 'y'] as const) {
+      if (!along[axis]) continue;
+      const a = (-CAD_MAX_COORDINATE - foot[axis]) / along[axis], b = (CAD_MAX_COORDINATE - foot[axis]) / along[axis];
+      lo = Math.max(lo, Math.min(a, b));
+      hi = Math.min(hi, Math.max(a, b));
+    }
+    if (lo >= hi) continue;
+    const at = (t: number) => ({ x: foot.x + t * along.x, y: foot.y + t * along.y });
+    segments.push({ distance: Math.abs(offset), line: { kind: 'line', a: at(lo), b: at(hi) } });
+  }
+  return segments.sort((a, b) => a.distance - b.distance);
+}
+
 /** Geometric snaps are shared by every CAD drawing tool. Discrete targets win
  * over nearest-edge and grid fallback; each category remains independently off. */
 export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId | null, anchor?: CadPoint | null, query: CadSnapQuery = {}): CadSnapResult | null {
   if (!validCadPoint(point) || !(query.enabled ?? (!isCadSnapSuppressed(editor) && editor.user.getIsSnapMode() !== !!editor.inputs.ctrlKey))) return null;
   const settings = { ...readCadSnapSettings(editor), ...query.settings }, tolerance = settings.tolerance / editor.getZoomLevel();
+  const { pivotGuide } = query;
+  if (pivotGuide) {
+    if (!settings.objects || !settings.intersections || !settings.guidelines) return null;
+    settings.endpoints = settings.midpoints = settings.centers = settings.quadrants = false;
+    settings.nearest = settings.tangent = settings.perpendicular = false;
+  }
   const constructionAnchor = anchor && validCadPoint(anchor) ? anchor : null;
   if (!Number.isFinite(tolerance) || tolerance <= 0) return null;
   let best: CadSnapResult | null = null, bestDistance = tolerance;
@@ -225,7 +258,7 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
   }
   let cubicEllipsePairs = 0, cubicPairs = 0, noncircularPairs = 0;
   const cubicBudget = { remaining: MAX_CUBIC_CUBIC_SNAP_STEPS };
-  if (settings.intersections && bestDistance > 0) for (let i = 0; i < intersections.length; i++) for (let j = i + 1; j < intersections.length; j++) {
+  if (!pivotGuide && settings.intersections && bestDistance > 0) for (let i = 0; i < intersections.length; i++) for (let j = i + 1; j < intersections.length; j++) {
     const a = intersections[i], b = intersections[j];
     const cubicEllipse = a.kind === 'cubic' && b.kind === 'ellipse' || a.kind === 'ellipse' && b.kind === 'cubic';
     if (cubicEllipse && cubicEllipsePairs++ >= MAX_CUBIC_ELLIPSE_SNAP_PAIRS) continue;
@@ -234,9 +267,25 @@ export function findCadSnap(editor: Editor, point: CadPoint, exclude: TLShapeId 
         noncircularPairs++ >= MAX_NONCIRCULAR_SNAP_PAIRS) continue;
     for (const intersection of snapIntersections(a, b, cubicBudget)) offer(intersection, 'intersections');
   }
+  // Preserve existing landmark and artwork intersection priority. Guide
+  // crossings take precedence over a projection, nearest edge or grid.
   if (best) return best;
-  if (settings.guidelines) {
-    const guide = nearestDrawingGuidePoint(readDrawingGuides(editor), point, tolerance);
+  const state = settings.guidelines && !pivotGuide ? readDrawingGuides(editor) : null;
+  const guides = pivotGuide ? [pivotGuide] : state?.guides;
+  if (guides?.length && intersections.length) {
+    // Separate budget so a dense set of guides cannot crowd out artwork pairs.
+    let remaining = MAX_GUIDE_ARTWORK_PAIRS;
+    for (const { line, distance } of nearbyGuideSegments(guides, point, tolerance)) {
+      if (distance > bestDistance || remaining <= 0) break;
+      for (const source of intersections) {
+        if (remaining-- <= 0) break;
+        for (const crossing of snapIntersections(line, source)) offer(crossing, 'intersections');
+      }
+    }
+  }
+  if (best || pivotGuide) return best;
+  if (state) {
+    const guide = nearestDrawingGuidePoint(state, point, tolerance);
     if (guide) return { point: guide, kind: 'guidelines' };
   }
   if (settings.page) {

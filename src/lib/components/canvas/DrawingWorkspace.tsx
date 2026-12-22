@@ -103,6 +103,7 @@ import { fitDrawingArtwork, isDrawingArtwork, planDrawingExport, type DrawingExp
 import { exportDrawingArtwork } from './drawing-artwork-export';
 import { applyCadCompound, type CadCompoundOperation } from './cad-compound';
 import { applyArrangePlan, arrangementRoots, prepareArrangePlan, type ArrangeOptions } from './drawing-arrange';
+import { arrangementRepeatTitle, canRepeatArrangement, rememberArrangement, type ArrangeRepeat } from './drawing-arrange-repeat';
 import { CadPanel } from './CadPanel';
 import { cadCompoundFeedback, useCadAdvancedText } from './cad-advanced-copy';
 import type { CadFocusRequest } from './CadAdvancedPanel';
@@ -537,7 +538,7 @@ export function DrawingChrome() {
   const nativeActions = useActions();
   const [quick, setQuick] = useState<null | 'search' | 'shortcuts'>(null);
   const commandRef = useRef<(id: DrawingCommandId, fromKeyboard?: boolean) => boolean>(() => false);
-  const [lastCommand, setLastCommand] = useState<DrawingCommandId | null>(null);
+  const [lastCommand, setLastCommand] = useState<DrawingCommandId | ArrangeRepeat | null>(null);
   const previousTool = useRef<DrawingToolId | null>(null);
   const oneShotZoom = useRef<string | null>(null);
   const spaceRef = useRef<{ at: number; moved: boolean } | null>(null);
@@ -1319,11 +1320,17 @@ export function DrawingChrome() {
   /** Every menu, Quick access and shortcut resolves through here, so they never disagree. */
   function commandState(id: DrawingCommandId): DrawingCommandState {
     const spec: DrawingCommandSpec = drawingCommands[id];
-    const blocked = controls.readOnly && !spec.readOnly;
+    const copyOrRepeat = id === 'duplicate' || id === 'duplicateInPlace' || id === 'repeatLast';
+    const blocked = (controls.readOnly && !spec.readOnly) || (copyOrRepeat && nodeEditing);
     const make = (enabled: boolean, action: () => boolean | void, checked?: boolean, keepMenu = false): DrawingCommandState => ({
       enabled: enabled && !blocked, checked,
       run: () => {
         if (!enabled || blocked || (!spec.readOnly && editor.getInstanceState().isReadonly)) return false;
+        // The key handler still consumes Ctrl+D/R to suppress bookmarks and reload.
+        // Draft and pointer ownership can change between the last render and keydown.
+        if (copyOrRepeat && (hasCanvasDraft(editor) || editor.inputs.isPointing || editor.inputs.isDragging ||
+            isDrawingPointerGestureActive(editor) || isCadNodeEditing(editor) || editor.getEditingShapeId() ||
+            (editor.isIn('select') && !editor.isIn('select.idle')) || captureToolkitControls(editor).selectionLocked)) return false;
         if (!keepMenu) closeMenus();
         if (action() === false) return false;
         if (drawingRepeatable.has(id)) setLastCommand(id);
@@ -1489,12 +1496,16 @@ export function DrawingChrome() {
       case 'closeDocker': return make(!!panel, () => setPanel(null));
       case 'repeatLast': {
         if (!lastCommand || lastCommand === 'repeatLast') return { ...make(false, () => false), title: words.ui.nothingToRepeat };
-        const target = commandState(lastCommand);
+        const title = typeof lastCommand === 'string' ? words.commands[lastCommand] : arrangementRepeatTitle(lastCommand, workbenchLabel, settings);
+        const target = typeof lastCommand === 'string' ? commandState(lastCommand) : {
+          enabled: canRepeatArrangement(editor, lastCommand),
+          run: () => canRepeatArrangement(editor, lastCommand) && arrangeSelection(lastCommand.options),
+        };
         return { ...make(target.enabled, () => {
           if (!target.run()) return false;
-          flash(`${words.ui.repeated}: ${words.commands[lastCommand]}`, 'Ctrl+R');
+          flash(`${words.ui.repeated}: ${title}`, 'Ctrl+R');
           return true;
-        }), title: `${words.commands.repeatLast}: ${words.commands[lastCommand]}` };
+        }), title: `${words.commands.repeatLast}: ${title}` };
       }
       case 'duplicateInPlace': return make(controls.canEditSelection, duplicateInPlace);
       case 'selectNext': return make(controls.hasShapes, () => cycleSelection(1));
@@ -1772,7 +1783,10 @@ export function DrawingChrome() {
             {(['transform','align','mirror','artworkClip','repeat','pathRepeat','radial','nest'] as const).map(task => <option key={task} value={task}>{arrangeTaskLabel(task)}</option>)}
           </select></label>
           <div hidden={arrangeTask !== 'transform'}><DrawingTransformPanel settings={settings} focusRequest={arrangeTask === 'transform' ? transformFocusRequest : 0}/></div>
-          <div hidden={arrangeTask !== 'align'}><ArrangePanel settings={settings}><details><summary>{label('object')}</summary><div className="drawing-align-grid">{menuActions(['front','back','forward','backward','rotate-left','rotate-right','flip-horizontal','flip-vertical','group','ungroup'])}</div></details></ArrangePanel></div>
+          <div hidden={arrangeTask !== 'align'}><ArrangePanel settings={settings} onApplied={plan => {
+            const repeat = rememberArrangement(editor, plan);
+            if (repeat) setLastCommand(repeat);
+          }}><details><summary>{label('object')}</summary><div className="drawing-align-grid">{menuActions(['front','back','forward','backward','rotate-left','rotate-right','flip-horizontal','flip-vertical','group','ungroup'])}</div></details></ArrangePanel></div>
           <div hidden={arrangeTask !== 'repeat'}><RepeatGrid selected={state.selected} disabled={!controls.canEditSelection} settings={settings}
             active={panel === 'arrange' && arrangeTask === 'repeat'} focusRequest={arrangeTask === 'repeat' ? repeatFocusRequest : 0}
             onSetup={() => focusCad('pageSetup')} expanded/></div>

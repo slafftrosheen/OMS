@@ -135,6 +135,27 @@ describe('precise duplicate command', () => {
     near(editor.getOnlySelectedShape().x, 550); near(editor.getOnlySelectedShape().y, 295);
   }));
 
+  it('continues a Pick pivot rotation on the same copies and undoes each repeat separately', async () => harness(async h => {
+    const { editor, duplicate: d, add, snapshot, applyToolkitToolbarAction } = h;
+    const { prepareRadialPlan, applyRadialPlan } = await import('../../src/lib/components/canvas/drawing-radial');
+    const original = add(200, 100);
+    editor.select(original);
+    assert.equal(d.duplicateDrawingSelection(editor, { x: 0, y: 0 }), true);
+    const plan = prepareRadialPlan(editor, { center: { x: 100, y: 100 }, angle: 90, copies: 0, rotateCopies: true });
+    assert.equal(applyRadialPlan(editor, plan), true);
+    const rotated = snapshot();
+    assert.equal(applyToolkitToolbarAction(editor, 'duplicate'), true);
+    const second = editor.getOnlySelectedShape();
+    near(second.x, 0); near(second.y, 100); near(second.rotation, Math.PI);
+    const repeated = snapshot();
+    assert.equal(applyToolkitToolbarAction(editor, 'duplicate'), true);
+    const third = editor.getOnlySelectedShape();
+    near(third.x, 100); near(third.y, 200); near(third.rotation, Math.PI / 2);
+    near(editor.getShape(original).x, 200); near(editor.getShape(original).rotation, 0);
+    editor.undo(); assert.deepEqual(snapshot(), repeated);
+    editor.undo(); assert.deepEqual(snapshot(), rotated);
+  }));
+
   it('duplicates a rotated editable vector group once, including styling, with one undo and explicit in-place copy', async () => harness(async h => {
     const { editor, duplicate: d, tl, snapshot } = h;
     const group = tl.createShapeId(), a = tl.createShapeId(), b = tl.createShapeId();

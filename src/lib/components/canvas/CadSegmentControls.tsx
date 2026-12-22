@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
 import { useEditor, useValue } from '@tldraw/tldraw';
+import { useCadAdvancedText } from './cad-advanced-copy';
+import { cadNodeModes, cadNodeModeState } from './cad-node-mode';
 import { CAD_CURVE_NODE_LIMIT } from './cad-curves';
-import { breakCadCurveNodes, editSelectedCadSegments, joinSelectedCadNodes } from './cad-editing';
+import { breakCadCurveNodes, editSelectedCadSegments, joinSelectedCadNodes, setSelectedCadNodeMode } from './cad-editing';
 import { getSelectedCadNodes, selectedCadSegments, selectedCadSegmentLength } from './cad-node-selection';
 import { canJoinCadEndpoints, cadNodeBreaks } from './cad-node-topology';
 import { cadMmPerPixel, canvasLengthToUnit, readCadSettings } from './cad-settings';
@@ -11,10 +13,11 @@ import type { CadBezierShape } from './shapes/CadBezierShape';
 
 export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; onResult: (ok: boolean) => void }) {
   const editor = useEditor(), t = useNodeArrangeText();
+  const { label: nodeLabel } = useCadAdvancedText();
   const selection = useValue('Selected Bézier nodes', () => {
     const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
     if (shape?.type !== 'cad-bezier') return null;
-    return { contours: shape.props.contours, nodes: getSelectedCadNodes(editor) };
+    return { contours: shape.props.contours, nodes: getSelectedCadNodes(editor), bound: !!editor.getBindingsInvolvingShape(shape.id).length };
   }, [editor]);
   const settings = useValue('Segment length units', () => readCadSettings(editor), [editor]);
   const tolerance = settings ? .001 / cadMmPerPixel(settings) : .001;
@@ -25,13 +28,13 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
     const curves = segments.filter(s => s.curved).length;
     const lines = segments.filter(s => !s.curved && !s.coincident).length;
     const nodes = contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
-    return { count: segments.length, line: curves > 0, curve: lines > 0,
+    return { modes: cadNodeModeState(contours, selectedNodes), count: segments.length, line: curves > 0, curve: lines > 0,
       join: canJoinCadEndpoints(contours, selectedNodes), break: !!cadNodeBreaks(contours, selectedNodes),
       split: lines + curves > 0 && nodes + lines + curves <= CAD_CURVE_NODE_LIMIT,
       measurement: selectedCadSegmentLength(contours, segments, tolerance) };
   }, [contours, selectedNodes, tolerance]);
   if (!state) return null;
-  const measured = state.measurement;
+  const { measurement: measured, modes } = state;
   const length = measured && (settings ? canvasLengthToUnit(measured.length, settings) : measured.length);
   return <>
     <span className="drawing-unit" title={t('segmentSelectionHint')} data-testid="drawing-selected-segments">{t('segments')} · {state.count}</span>
@@ -60,6 +63,31 @@ export function CadSegmentControls({ disabled, onResult }: { disabled: boolean; 
         {action === 'split' ? <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
           <path d="M2 18 11 9l11 9M12 1v6m-3-3h6"/><path d="M9 8h5v5H9z" fill="var(--bg-1,currentColor)"/>
         </svg> : <DrawingIcon name={action === 'line' ? 'line' : 'cad-bezier'} />}
+      </button>;
+    })}
+    {cadNodeModes.map(mode => {
+      const pressed = modes?.counts[mode] ? modes.counts[mode] === modes.total || 'mixed' : false;
+      const needsCurve = mode === 'symmetric' && modes && !modes.mirror;
+      const label = nodeLabel(mode);
+      return <button key={mode} type="button" className={`drawing-button ${pressed === true ? 'is-active' : ''}`}
+        data-testid={`drawing-nodes-${mode}`}
+        aria-label={label} aria-pressed={pressed} title={needsCurve ? `${label} · ${nodeLabel('toCurve')}` : label}
+        disabled={disabled || selection?.bound || !modes || pressed === true || !!needsCurve}
+        onClick={() => {
+          const applied = setSelectedCadNodeMode(editor, mode);
+          onResult(applied);
+          if (applied) editor.focus();
+        }}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+          {mode === 'corner' ? <path d="M3 16 12 6l9 10M10 4h4v4h-4z" /> : <>
+            <path d={mode === 'smooth' ? 'M6 13 21 8' : 'M3 14 21 8'}/>
+            <circle cx={mode === 'smooth' ? 6 : 3} cy={mode === 'smooth' ? 13 : 14} r="1.6"/>
+            <circle cx="21" cy="8" r="1.6"/>
+            {mode === 'smooth' ? <rect x="10" y="9" width="4" height="4" fill="currentColor"/> :
+              <circle cx="12" cy="11" r="2" fill="currentColor"/>}
+          </>}
+          {pressed === 'mixed' && <path d="M8 21h8" strokeWidth="2.5"/>}
+        </svg>
       </button>;
     })}
   </>;

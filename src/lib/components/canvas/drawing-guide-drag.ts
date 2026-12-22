@@ -1,7 +1,7 @@
 import { atom, type Editor, type TLPageId } from '@tldraw/tldraw';
 import { isCadNodeEditing } from './cad-node-selection';
 import { validCadPoint, type CadPoint } from './cad-settings';
-import type { CadSnapResult } from './cad-snap';
+import { findCadSnap, type CadSnapResult } from './cad-snap';
 import { snapDrawingGuideToObjects } from './drawing-guide-object-snap';
 import { isCadSnapSuppressed, setCadSnapSuppressed } from './cad-snap-settings';
 import {
@@ -95,8 +95,13 @@ export function beginDrawingGuideDrag(
     const p = editor.screenToPage({ x: point.clientX, y: point.clientY });
     const common = { guideId: source.guideId, pointer: { x: p.x, y: p.y }, copying, outside: !guidePointerInsideViewport(editor, point) };
     const snap = (geometry: DrawingGuideGeometry, valid = true): DrawingGuideDragPreview => {
-      const result = moved && valid && !common.outside && source.mode !== 'pivot' && !(source.mode === 'rotate' && point.shiftKey)
-        ? snapDrawingGuideToObjects(editor, geometry, p, editor.user.getIsSnapMode() !== !!point.ctrlKey && !qHeld && !isCadSnapSuppressed(editor), source.mode === 'rotate') : null;
+      const enabled = moved && valid && !common.outside && editor.user.getIsSnapMode() !== !!point.ctrlKey && !qHeld && !isCadSnapSuppressed(editor);
+      if (source.mode === 'pivot' && geometry.axis === 'angle') {
+        const hit = findCadSnap(editor, geometry.pivot, null, null, { enabled, pivotGuide: geometry });
+        return { ...common, ...geometry, valid, ...(hit ? { pivot: projectToDrawingGuide(geometry, hit.point), snap: hit } : {}) };
+      }
+      const result = enabled && !(source.mode === 'rotate' && point.shiftKey)
+        ? snapDrawingGuideToObjects(editor, geometry, p, enabled, source.mode === 'rotate') : null;
       return { ...common, ...(result?.geometry ?? geometry), valid, ...(result ? { snap: result.snap } : {}) };
     };
     if (angled) {

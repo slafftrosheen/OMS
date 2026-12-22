@@ -1,3 +1,5 @@
+import { editingBSpline } from './cad-bspline-edit';
+import { cadNodeModeState, cadNodeModes, constrainCadNode } from './cad-node-mode';
 import { getSelectedCadNodes, selectedCadSegments, setSelectedCadNodes } from './cad-node-selection';
 import { breakCadNodes, cadNodeBreaks, joinCadEndpoints, type NodeIndex } from './cad-node-topology';
 import { getDefaultColorTheme, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
@@ -13,6 +15,7 @@ import {
   splitCubic,
   validContours,
   type CadContour,
+  type CadNodeMode,
   type CadBezierNode
 } from './cad-curves';
 import { assertCadEditable, cadRevision, CadOperationError } from './cad-plans';
@@ -156,10 +159,35 @@ function editCurve(editor: Editor, change: (contours: CadContour[]) => void, ret
   const nodes = retainNodes ? getSelectedCadNodes(editor) : [];
   const success = drawingTransaction(editor, () => {
     editor.updateShapes([{ id: shape.id, type: shape.type, props: { contours } }]);
+    const saved = editor.getShape(shape.id) as CadBezierShape | undefined;
+    if (saved?.props.contours !== contours && JSON.stringify(saved?.props.contours) !== JSON.stringify(contours))
+      throw new CadOperationError('failed');
   });
   if (success && retainNodes) setSelectedCadNodes(editor, nodes);
   return success;
 }
+/** Apply all selected node types in one history step, keeping the active node last. */
+export function setSelectedCadNodeMode(editor: Editor, mode: CadNodeMode): boolean {
+  const shape = editor.getOnlySelectedShape() as CadBezierShape | undefined;
+  if (shape?.type !== 'cad-bezier' || !cadNodeModes.includes(mode) || editingBSpline(editor) ||
+      editor.getBindingsInvolvingShape(shape.id).length) return false;
+  const selected = getSelectedCadNodes(editor);
+  const state = cadNodeModeState(shape.props.contours, selected);
+  if (!state || state.counts[mode] === state.total || (mode === 'symmetric' && !state.mirror)) return false;
+  return editCurve(editor, contours => {
+    for (const { contourIndex, nodeIndex } of selected) {
+      const contour = contours[contourIndex], node = contour.nodes[nodeIndex];
+      if (node.mode === mode) continue;
+      const next = constrainCadNode(contour, nodeIndex, { ...node, mode });
+      if (!next) throw new CadOperationError('geometry');
+      contour.nodes[nodeIndex] = next;
+    }
+    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
+        JSON.stringify(contours).length - JSON.stringify(shape.props.contours).length > 1_900_000)
+      throw new CadOperationError('save-limit');
+  }, true);
+}
+
 export function updateCadCurveNode(
   editor: Editor,
   settings: CadSettings,
@@ -168,21 +196,26 @@ export function updateCadCurveNode(
   node: CadBezierNode
 ): boolean {
   const shape = editor.getOnlySelectedShape();
-  if (!shape) return false;
-  const local = mapContours([{ closed: false, nodes: [node, node] }], (p) =>
-    editor.getPointInShapeSpace(shape, cadPointToCanvas(p, settings))
-  )[0].nodes[0];
-  if (local.mode !== 'corner') {
-    const length = local.mode === 'symmetric' ? Math.hypot(local.outX, local.outY) : Math.hypot(local.inX, local.inY);
-    const out = Math.hypot(local.outX, local.outY);
-    if (out) {
-      local.inX = (-local.outX / out) * length;
-      local.inY = (-local.outY / out) * length;
-    }
-  }
-  return editCurve(editor, (contours) => {
-    if (!contours[ci]?.nodes[ni]) throw new Error('node');
-    contours[ci].nodes[ni] = local;
+  if (shape?.type !== 'cad-bezier' || !validateCadSettings(settings) || editingBSpline(editor) ||
+      editor.getBindingsInvolvingShape(shape.id).length) return false;
+  return editCurve(editor, contours => {
+    const contour = contours[ci], original = contour?.nodes[ni];
+    if (!original) throw new CadOperationError('geometry');
+    const before = getCadCurveSelection(editor, settings)!.contours[ci].nodes[ni];
+    // The inspector displays 14 significant digits. Preserve unedited local
+    // coordinates exactly, including zero controls through rotated parents.
+    const changed = (key: Exclude<keyof CadBezierNode, 'mode'>) =>
+      node[key] !== before[key] && node[key] !== Number(before[key].toPrecision(14));
+    const incoming = changed('inX') || changed('inY'), outgoing = changed('outX') || changed('outY');
+    const local = mapContours([{ closed: false, nodes: [node, node] }], (p) =>
+      editor.getPointInShapeSpace(shape, cadPointToCanvas(p, settings))
+    )[0].nodes[0];
+    if (!changed('x') && !changed('y')) { local.x = original.x; local.y = original.y; }
+    if (!incoming) { local.inX = original.inX; local.inY = original.inY; }
+    if (!outgoing) { local.outX = original.outX; local.outY = original.outY; }
+    const next = constrainCadNode(contour, ni, local, outgoing ? 'out' : incoming ? 'in' : undefined);
+    if (!next) throw new CadOperationError('geometry');
+    contour.nodes[ni] = next;
   }, true);
 }
 function splitSegment(contour: CadContour, index: number, t: number) {

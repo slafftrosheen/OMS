@@ -223,6 +223,11 @@ for (const mode of ['idea', 'order']) {
     await horizontal.click();
     const positions = async () => (await artwork(page)).sort((a:any,b:any)=>a.x-b.x).map((s:any)=>[Math.round(s.x),Math.round(s.y)]);
     await expect.poll(positions).toEqual([[120,0],[400,0],[680,0]]);
+    // The last docker operation supersedes Pick's equal gaps command.
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => artwork(page)).toEqual(before);
+    await page.keyboard.press('Control+r');
+    await expect.poll(positions).toEqual([[120,0],[400,0],[680,0]]);
     await page.keyboard.press('p');
     await expect.poll(positions).toEqual([[120,190],[400,190],[680,190]]);
     await page.getByTestId('drawing-undo').click();
@@ -263,6 +268,28 @@ for (const mode of ['idea', 'order']) {
     expect(second.x + second.y).toBeCloseTo(200, 5);
     await page.getByTestId('drawing-undo').click();
     expect(await artwork(page)).toEqual(before);
+  });
+
+  test(`${mode} changes all selected node types in one undo and keeps Ctrl+D inside Shape mode`, async ({ page }) => {
+    await load(page, mode);
+    await page.getByTestId('drawing-objects-toggle').click();
+    await page.getByTestId('drawing-object-tree').getByRole('treeitem', { name: 'Letter A', exact: true }).click();
+    await page.getByTestId('drawing-tool-nodes').click();
+    await page.getByTestId('drawing-property-node-arrange').click();
+    await page.getByTestId('drawing-cad-node-arrange').getByRole('button', { name: 'Select all nodes', exact: true }).click();
+    const before = await artwork(page), count = (await scene(page)).shapes.length;
+    const smooth = page.getByTestId('drawing-nodes-smooth');
+    await smooth.click();
+    await expect(smooth).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('drawing-node-selection-count')).toContainText('8');
+    const modes = async () => (await artwork(page)).find((s: any) => s.id === 'shape:corel-a')
+      .props.contours.flatMap((c: any) => c.nodes.map((n: any) => n.mode));
+    await expect.poll(modes).toEqual(Array(8).fill('smooth'));
+    await page.keyboard.press('Control+d');
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(count);
+    await expect(smooth).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => artwork(page)).toEqual(before);
   });
 
   test(`${mode} subdivides selected compound edges from the Shape property bar`, async ({ page }) => {

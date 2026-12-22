@@ -1,6 +1,8 @@
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
 import { CAD_MAX_COORDINATE, canvasLengthToUnit, unitLengthToCanvas, validCadPoint, type CadPoint, type CadSettings } from './cad-settings';
+import { assertCadEditable } from './cad-plans';
+import { canRotateDrawingShape } from './drawing-radial';
 import { arrangementRoots } from './drawing-arrange';
 import { drawingTransaction } from './drawing-commands';
 import { canWriteCadSnapSettings } from './cad-snap-settings';
@@ -12,8 +14,10 @@ export function drawingCopyFitsDocument(editor: Editor): boolean {
   return !editor.store || JSON.stringify(editor.store.getStoreSnapshot()).length <= MAX_DRAWING_BYTES;
 }
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-7, Math.abs(b) * 1e-10);
-const sameIds = (a: readonly TLShapeId[], b: readonly TLShapeId[]) =>
-  a.length === b.length && new Set(a).size === a.length && a.every(id => b.includes(id));
+const sameIds = (a: readonly TLShapeId[], b: readonly TLShapeId[]) => {
+  const ids = new Set(a);
+  return a.length === b.length && ids.size === a.length && b.every(id => ids.delete(id));
+};
 
 /** Offsets are stored in page coordinates, independent of display units/zoom.
  * The property form presents CAD directions: positive X right, positive Y up. */
@@ -35,11 +39,18 @@ export function drawingDuplicateOffsetToDisplay(offset: CadPoint, settings: CadS
   return { x: convert(offset.x), y: -convert(offset.y) };
 }
 
+interface PagePose {
+  point: CadPoint;
+  rotation: number;
+  type: TLShape['type'];
+  parentId: TLShape['parentId'];
+}
 interface DuplicateMemory {
   pageId: string;
   roots: TLShapeId[];
   offset: CadPoint;
-  origins: CadPoint[];
+  // Page poses of the original artwork, paired with the copy IDs.
+  sources: PagePose[];
   signature: string;
 }
 const memories = new WeakMap<Editor, DuplicateMemory>();
@@ -48,9 +59,9 @@ function shapeSignature(editor: Editor, roots: TLShapeId[]): string {
   const rootIds = new Set(roots);
   return JSON.stringify([...editor.getShapeAndDescendantIds(roots)].sort().map(id => {
     const shape = editor.getShape(id);
-    // Only translation of the whole copied selection is repeatable here.
-    // A resize, changed group membership, paint edit or rotation invalidates it.
-    return shape && rootIds.has(id) ? { ...shape, x: 0, y: 0 } : shape;
+    // A change of pose is allowed on the roots only. Keep all child geometry,
+    // group membership, paint, etc. in the signature.
+    return shape && rootIds.has(id) ? { ...shape, x: 0, y: 0, rotation: 0 } : shape;
   }));
 }
 
@@ -75,34 +86,68 @@ export function writeDrawingDuplicateOffset(editor: Editor, offset: CadPoint): b
   return true;
 }
 
-function offsetForSelection(editor: Editor, roots: TLShapeId[]): CadPoint {
-  const native = editor.getInstanceState().duplicateProps;
-  if (!native || !sameIds(native.shapeIds, roots) || !validCadPoint(native.offset)) return readDrawingDuplicateOffset(editor);
-  const offset = { ...native.offset }, memory = memories.get(editor);
-  if (!memory || memory.pageId !== editor.getCurrentPageId() || !sameIds(memory.roots, roots) ||
-      !near(memory.offset.x, offset.x) || !near(memory.offset.y, offset.y) ||
-      shapeSignature(editor, memory.roots) !== memory.signature) return offset;
-  const deltas = memory.roots.map((id, index) => {
-    const point = editor.getShapePageTransform(id).point(), previous = memory.origins[index];
-    return { x: point.x - previous.x, y: point.y - previous.y };
-  });
-  if (deltas.length && deltas.every(delta => near(delta.x, deltas[0].x) && near(delta.y, deltas[0].y))) {
-    // Corel-style: duplicate once, move the new copy, then Ctrl+D continues at
-    // that new displacement. Non-translation changes retain the native offset.
-    offset.x += deltas[0].x; offset.y += deltas[0].y;
-  }
-  return offset;
+function pagePose(editor: Editor, id: TLShapeId): PagePose {
+  const shape = editor.getShape(id)!, matrix = editor.getShapePageTransform(shape);
+  return { point: matrix.point(), rotation: matrix.rotation(), type: shape.type, parentId: shape.parentId };
 }
 
-function validateCopy(editor: Editor, roots: TLShapeId[], offset: CadPoint): TLShape[] | null {
+interface DuplicateStep { offset: CadPoint; angle: number }
+const angleDelta = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+function advance(point: CadPoint, { angle, offset }: DuplicateStep): CadPoint {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return { x: c * point.x - s * point.y + offset.x, y: s * point.x + c * point.y + offset.y };
+}
+function matches(source: PagePose, target: PagePose, step: DuplicateStep): boolean {
+  const expected = advance(source.point, step);
+  return source.type === target.type && source.parentId === target.parentId &&
+    near(expected.x, target.point.x) && near(expected.y, target.point.y) &&
+    Math.abs(angleDelta(source.rotation + step.angle, target.rotation)) <= 1e-9;
+}
+
+function stepForSelection(editor: Editor, roots: TLShapeId[]): DuplicateStep {
+  const native = editor.getInstanceState().duplicateProps;
+  if (!native || !sameIds(native.shapeIds, roots) || !validCadPoint(native.offset))
+    return { offset: readDrawingDuplicateOffset(editor), angle: 0 };
+  const fallback = { offset: { ...native.offset }, angle: 0 }, memory = memories.get(editor);
+  if (!memory || memory.pageId !== editor.getCurrentPageId() || !sameIds(memory.roots, roots) ||
+      !near(memory.offset.x, native.offset.x) || !near(memory.offset.y, native.offset.y) ||
+      shapeSignature(editor, memory.roots) !== memory.signature) return fallback;
+
+  // Recover the common page-space transform p' = R p + t. This includes
+  // rotation about a moved pivot and a subsequent nudge, in either order.
+  const current = memory.roots.map(id => pagePose(editor, id)), first = memory.sources[0];
+  const delta = angleDelta(current[0].rotation, first.rotation);
+  const angle = Math.abs(delta) < 1e-12 ? 0 : delta;
+  const rotated = advance(first.point, { angle, offset: { x: 0, y: 0 } });
+  const step = { angle, offset: { x: current[0].point.x - rotated.x, y: current[0].point.y - rotated.y } };
+  return current.every((pose, i) => matches(memory.sources[i], pose, step)) ? step : fallback;
+}
+
+// Native selection order can change. Consume each source exactly once, including
+// coincident shapes, and preserve the common ordered case in linear time.
+function matchCopies(sources: PagePose[], copies: PagePose[], offset: CadPoint): PagePose[] {
+  const remaining = [...sources].reverse(), step = { offset, angle: 0 };
+  return copies.map(copy => {
+    const last = remaining.length - 1;
+    const i = matches(remaining[last], copy, step) ? last : remaining.findIndex(s => matches(s, copy, step));
+    if (i < 0) throw new Error('Duplicate pose was not applied');
+    const source = remaining[i];
+    remaining[i] = remaining[last];
+    remaining.pop();
+    return source;
+  });
+}
+
+function validateCopy(editor: Editor, roots: TLShapeId[], offset: CadPoint, created = false): TLShape[] | null {
   if (!roots.length || !validCadPoint(offset) || editor.getInstanceState().isReadonly) return null;
+  assertCadEditable(editor, roots);
   const currentPageIds = editor.getCurrentPageShapeIds();
   const descendants = [...editor.getShapeAndDescendantIds(roots)];
-  if (!descendants.length || descendants.length + currentPageIds.size > editor.options.maxShapesPerPage) return null;
+  if (!descendants.length || (created ? 0 : descendants.length) + currentPageIds.size > editor.options.maxShapesPerPage) return null;
   const shapes: TLShape[] = [];
   for (const id of descendants) {
     const shape = editor.getShape(id);
-    if (!shape || !currentPageIds.has(id) || editor.isShapeOrAncestorLocked(shape)) return null;
+    if (!shape || !currentPageIds.has(id)) return null;
     const origin = editor.getShapePageTransform(shape).point();
     if (!validCadPoint({ x: origin.x + offset.x, y: origin.y + offset.y })) return null;
     if (shape.type !== 'group') {
@@ -117,7 +162,7 @@ function validateCopy(editor: Editor, roots: TLShapeId[], offset: CadPoint): TLS
     const shape = editor.getShape(id)!, origin = editor.getShapePageTransform(shape).point();
     if (!validCadPoint(editor.getPointInParentSpace(shape, { x: origin.x + offset.x, y: origin.y + offset.y }))) return null;
   }
-  if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shapes).length > MAX_DRAWING_BYTES) return null;
+  if (!created && editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shapes).length > MAX_DRAWING_BYTES) return null;
   return shapes;
 }
 
@@ -131,31 +176,43 @@ export function canDuplicateMovingSelection(editor: Editor): boolean {
  * editable groups, paint, assets and bindings; rejection cannot leave half a copy.
  * An explicit offset bypasses remembered displacement (e.g. numpad + at {0,0}). */
 export function duplicateDrawingSelection(editor: Editor, explicitOffset?: CadPoint): boolean {
-  if (editor.getInstanceState().isReadonly || !editor.getSelectedShapeIds().length) return false;
+  if (!canWriteCadSnapSettings(editor) || !editor.getSelectedShapeIds().length) return false;
   editor.complete(); editor.setCurrentTool('select');
-  let roots: TLShapeId[], offset: CadPoint, source: TLShape[];
+  let roots: TLShapeId[], step: DuplicateStep, offset: CadPoint, source: TLShape[];
   try {
     roots = arrangementRoots(editor);
-    offset = explicitOffset ? { ...explicitOffset } : offsetForSelection(editor, roots);
+    step = explicitOffset ? { offset: { ...explicitOffset }, angle: 0 } : stepForSelection(editor, roots);
+    // A rotated repeat starts in place. Its translation term can be much larger
+    // than the drawing itself, so validate the resulting geometry instead.
+    offset = step.angle ? { x: 0, y: 0 } : step.offset;
     const checked = validateCopy(editor, roots, offset);
-    if (!checked) return false;
+    if (!checked || (step.angle && checked.some(shape => editor.getShapeMask(shape.id) ||
+        editor.getBindingsInvolvingShape(shape.id).length || !canRotateDrawingShape(editor, shape)))) return false;
     source = checked;
   } catch { return false; }
   const before = new Set(editor.getCurrentPageShapeIds()), camera = { ...editor.getCamera() };
   const previousDuplicate = editor.getInstanceState().duplicateProps;
-  const origins = roots.map(id => editor.getShapePageTransform(id).point());
+  const poses = roots.map(id => pagePose(editor, id));
   const previousSelection = [...editor.getSelectedShapeIds()];
-  let copies: TLShapeId[] = [];
+  let copies: TLShapeId[] = [], sources: PagePose[] = [];
   const success = drawingTransaction(editor, () => {
-    editor.duplicateShapes(roots, offset);
+    editor.duplicateShapes(roots, step.angle ? undefined : offset);
     copies = [...editor.getSelectedShapeIds()];
-    if (copies.length !== roots.length || copies.some(id => before.has(id)) ||
+    if (copies.length !== roots.length || new Set(copies).size !== copies.length || copies.some(id => before.has(id)) ||
         editor.getCurrentPageShapeIds().size - before.size !== source.length)
       throw new Error('Incomplete duplicate');
-    for (let index = 0; index < copies.length; index++) {
-      const point = editor.getShapePageTransform(copies[index]).point();
-      if (!near(point.x, origins[index].x + offset.x) || !near(point.y, origins[index].y + offset.y))
-        throw new Error('Duplicate displacement was not applied');
+    sources = matchCopies(poses, copies.map(id => pagePose(editor, id)), offset);
+    if (step.angle) {
+      const tau = 2 * Math.PI;
+      editor.updateShapes(copies.map((id, i) => {
+        const shape = editor.getShape(id)!, target = advance(sources[i].point, step);
+        const point = editor.getPointInParentSpace(shape, target);
+        if (!validCadPoint(target) || !validCadPoint(point)) throw new Error('Duplicate outside drawing');
+        return { id, type: shape.type, x: point.x, y: point.y, rotation: ((shape.rotation + step.angle) % tau + tau) % tau };
+      }));
+      if (copies.some((id, i) => !matches(sources[i], pagePose(editor, id), step)) ||
+          validateCopy(editor, copies, offset, true)?.length !== source.length)
+        throw new Error('Duplicate rotation was not applied');
     }
     if (!drawingCopyFitsDocument(editor))
       throw new Error('Duplicate exceeds drawing capacity');
@@ -168,7 +225,7 @@ export function duplicateDrawingSelection(editor: Editor, explicitOffset?: CadPo
   }
   editor.updateInstanceState({ duplicateProps: { shapeIds: copies, offset } });
   memories.set(editor, { pageId: editor.getCurrentPageId(), roots: copies, offset: { ...offset },
-    origins: copies.map(id => editor.getShapePageTransform(id).point()), signature: shapeSignature(editor, copies) });
+    sources, signature: shapeSignature(editor, copies) });
   editor.focus();
   return true;
 }

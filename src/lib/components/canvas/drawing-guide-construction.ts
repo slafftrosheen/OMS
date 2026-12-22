@@ -130,7 +130,7 @@ function straightShapeGuide(editor: Editor, shape: TLShape): DrawingGuideGeometr
   let points: CadPoint[];
   if (shape.type === 'cad-path' && !props.closed && Array.isArray(props.points)) points = props.points;
   else if (shape.type === 'line' && props.spline === 'line') {
-    points = (Object.values(props.points) as Array<CadPoint & { index: string }>).sort((a, b) => a.index.localeCompare(b.index));
+    points = (Object.values(props.points) as Array<CadPoint & { index: string }>).sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0);
   } else if (shape.type === 'cad-bezier' && props.contours?.length === 1 && !props.contours[0].closed) {
     const contour = props.contours[0] as CadContour;
     if (contour.nodes.length > 1000) return null;

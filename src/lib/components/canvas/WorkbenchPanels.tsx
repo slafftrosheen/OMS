@@ -16,7 +16,7 @@ import {SelectionMeasurementDetails} from './SelectionMeasurementDetails';
 import {useCadText} from './cad-copy';
 import {dimensionPrecision} from './cad-dimension-settings';
 import type {CadDimensionShape} from './shapes/CadShapes';
-import {applyArrangePlan,arrangementRoots,arrangeGapFromDisplay,MAX_ARRANGE_GAP,prepareArrangePlan,type ArrangeOptions} from './drawing-arrange';
+import {applyArrangePlan,arrangementRoots,arrangeGapFromDisplay,MAX_ARRANGE_GAP,prepareArrangePlan,type ArrangeOptions,type ArrangePlan} from './drawing-arrange';
 import {drawingObjectName,drawingObjectAlias} from './drawing-operations';
 import {CadOperationError,cadRevision} from './cad-plans';
 import {enArrange} from './arrange-copy';
@@ -86,7 +86,7 @@ function TextObjectEditor({shape,disabled,onOutlines}:{shape:TLTextShape;disable
 
 type SpacingMode = Extract<ArrangeOptions, {kind:'distribute'}>['mode'] | 'exact' | 'page-gaps';
 
-export function ArrangePanel({settings,children}:{settings:CadSettings|null;children:ReactNode}){
+export function ArrangePanel({settings,children,onApplied}:{settings:CadSettings|null;children:ReactNode;onApplied?:(plan:ArrangePlan)=>void}){
  const editor=useEditor(),t=useWorkbenchText();
  const controls=useValue('arrange permissions',()=>captureToolkitControls(editor),[editor]);
 
@@ -156,6 +156,7 @@ export function ArrangePanel({settings,children}:{settings:CadSettings|null;chil
   try{
    const plan=prepareArrangePlan(editor,options);
    if(!applyArrangePlan(editor,plan))throw new CadOperationError('arrangeFailed');
+   if(plan.moved)onApplied?.(plan);
    setMessage({key:plan.moved?'arrangeDone':'arrangeUnchanged',success:true,gap:plan.gap,revision:cadRevision(editor)});
    editor.focus();
   }catch(error){

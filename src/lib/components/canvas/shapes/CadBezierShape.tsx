@@ -4,6 +4,7 @@ import {snapCadHandle} from '../cad-snap';
 import React from "react";
 import { VectorArtwork } from "../VectorArtwork";
 import { getSelectedCadNode, getSelectedCadNodes, isCadNodeEditing, retainCadNodesAfterHandleDrag } from "../cad-node-selection";
+import { constrainCadNode } from "../cad-node-mode";
 import { assertCadEditable } from "../cad-plans";
 import { transformAppearance } from "../cad-appearance";
 import { vectorPaint, paintMetadata } from "../cad-vector";
@@ -465,31 +466,14 @@ export class CadBezierShapeUtil extends ShapeUtil<CadBezierShape> {
       node.x = point.x;
       node.y = point.y;
     } else {
-      const incoming = kind === "in",
-        x = handle.x - node.x,
-        y = handle.y - node.y;
-      const previousLength = Math.hypot(
-        incoming ? node.outX : node.inX,
-        incoming ? node.outY : node.inY,
-      );
-      if (incoming) {
-        node.inX = x;
-        node.inY = y;
-      } else {
-        node.outX = x;
-        node.outY = y;
-      }
-      const length = Math.hypot(x, y);
-      if (node.mode !== "corner" && length) {
-        const ratio = node.mode === "symmetric" ? 1 : previousLength / length;
-        if (incoming) {
-          node.outX = -x * ratio;
-          node.outY = -y * ratio;
-        } else {
-          node.inX = -x * ratio;
-          node.inY = -y * ratio;
-        }
-      }
+      if ((kind !== "in" && kind !== "out") || this.editor.getBindingsInvolvingShape(shape.id).length) return;
+      const x = handle.x - node.x, y = handle.y - node.y;
+      const contour = list[Number(ci)];
+      const next = constrainCadNode(contour, Number(ni), kind === "in"
+        ? { ...node, inX: x, inY: y }
+        : { ...node, outX: x, outY: y }, kind);
+      if (!next) return;
+      contour.nodes[Number(ni)] = next;
     }
     if (!validContours(list)) return;
     retainCadNodesAfterHandleDrag(this.editor, list);

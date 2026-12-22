@@ -188,7 +188,23 @@ Convert native shapes to curves first. For closed artwork, coincident crossings,
 12. Open **DXF export**, choose selected objects or the entire page, select exact SPLINE or flattened Bézier polylines, and **Review export**. Flattened output has an explicit 0.001–1 mm tolerance for downstream software that cannot read SPLINE; circles/ellipses/arcs retain their own analytic DXF types. Check the entity count, open/closed contour counts, physical extents and omissions. Any omitted objects require explicit acknowledgment before download. An empty export is blocked. Editing the drawing, selection or settings invalidates the report until reviewed again.
     Native elliptical spans use the DXF ELLIPSE entity with an open parameter range. Export review and preflight count them as open, and the cut estimate integrates only the exported span. DXF arcs and ellipses keep editable geometry through nonuniform scales, mirrored blocks, nested transforms and XY, XZ or YZ projections with two nonzero axes. For edge-on projections the import review flags the resulting curve approximation. Offsetting an elliptical arc uses the existing tolerance-based open curve offset.
 
+## Repeating a move, rotation or layout
+
+- **Ctrl+D** makes a copy using the page offset. **Numpad +** starts a copy in place. Move the copy, rotate it around a custom Pick pivot, or do both. Press **Ctrl+D** again to continue the same move and turn. Each press selects the new artwork and adds one undo step.
+- For a circular row of fixings, start with **Numpad +**, place the pivot at the circle centre, rotate the copy by 30°, then press **Ctrl+D** for each additional fixing. Stop before the copy overlaps the first fixing.
+- Keep the copies selected and move them together. Editing individual positions, styling, group contents or dimensions breaks the shared pattern. Applying a page offset resets the repeat. A rotated repeat needs unbound, unclipped artwork that supports rotation. Order forms, their contents and groups containing them are protected.
+- **Ctrl+R** repeats the last successful Arrange docker operation on the current selection on the same page. It recalculates the placement using current sizes. Exact gaps retain their physical distance when display units change. An explicitly named anchor must still be selected. A last-selected reference uses the new selection order.
+- Finish the current drawing or pointer gesture and leave Shape mode before using the object copy or repeat shortcuts.
+
+## Snapping at guide crossings
+
+Enable **Objects**, **Guidelines** and **Intersections** to snap at the crossing of a guide and a finite line, curve or arc. The guide extends indefinitely. The artwork ends at its actual endpoints. Hidden and locked guides remain snap targets under the page's guideline settings. Dragging an angled guide's pivot can acquire a crossing without shifting the guide. Hold **Q** to bypass snapping.
+
 ## Node and segment inspection
+
+Select one or more Bézier nodes with **F10**, then choose **Corner**, **Smooth** or **Symmetric** in the property bar. A short underline marks a mode used by only part of the selection. One undo restores every affected node, including nodes in separate contours of the same object.
+
+**Corner** lets the two handles move independently. **Smooth** keeps the opposite handle's length. **Symmetric** mirrors the edited handle, including when you collapse it onto the anchor. To preserve an adjacent straight edge, Symmetric is unavailable when mirroring would bend that edge. Use **To Bézier segment** on the edge first if you intend to curve it.
 
 **F10 → Bézier nodes** follows a node or control handle clicked on the canvas. A ring and `contour:node` label identify the current node and a highlight marks its outgoing segment. The contour/node selectors work in both directions, including compounds above the 128-node direct-handle limit. Collapsed control handles no longer cover the anchor; use **To Bézier segment** or numeric handle offsets to add controls to a straight segment. Inspection state is editor-local and is neither saved nor exported.
 
