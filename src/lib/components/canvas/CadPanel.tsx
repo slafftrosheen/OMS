@@ -66,7 +66,7 @@ export function CadPanel({ settings, focusRequest, multiplePages = false, import
   const consumedFocus = useRef<number>();
   useEffect(() => {
     if (!focusRequest || consumedFocus.current === focusRequest.sequence) return;
-    const drawingFocus = focusRequest.section === 'rectangle' || focusRequest.section === 'ellipse' || focusRequest.section === 'polygon' || focusRequest.section === 'blockArrow' || focusRequest.section === 'lettering' || focusRequest.section === 'fitTextPath' || focusRequest.section === 'convert' && sourceIsText;
+    const drawingFocus = focusRequest.section === 'rectangle' || focusRequest.section === 'ellipse' || focusRequest.section === 'polygon' || focusRequest.section === 'spiral' || focusRequest.section === 'blockArrow' || focusRequest.section === 'lettering' || focusRequest.section === 'fitTextPath' || focusRequest.section === 'convert' && sourceIsText;
     if (!settings && drawingFocus) { setTask('document'); return; }
     consumedFocus.current = focusRequest.sequence;
     const fileFocus = ['files', 'publishPdf', 'printSeparations', 'exportCdr', 'importDxf', 'exportDxf', 'importVector'].includes(focusRequest.section);

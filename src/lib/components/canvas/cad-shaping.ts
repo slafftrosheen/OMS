@@ -10,6 +10,7 @@ import { assertCadMergeContext, cadReferencePaintWarnings, sourceCurveResult } f
 import { makeCadPlan, CadOperationError, type CadPlan } from './cad-plans';
 import { newCadOutlinePaint } from './drawing-outline-defaults';
 import { offsetOpenPolyline } from './cad-open-offset';
+import { contourSpacingMm, prepareContourSeries, type ContourSeriesOptions } from './cad-contour-series';
 import { prepareCadBlend, type BlendOptions } from './cad-blend';
 import { prepareMidline, type MidlineMatching, type MidlinePairing } from './cad-midline';
 import { prepareCommonTangentPlan, type CommonTangentFamily } from './cad-common-tangents';
@@ -38,6 +39,7 @@ export interface CadShapingOptions {
   midlinePairing?: MidlinePairing;
   midlineMatching?: MidlineMatching;
   blend?: BlendOptions;
+  series?: ContourSeriesOptions;
   tangentFamily?: CommonTangentFamily;
 }
 const SCALE = 10000;
@@ -84,10 +86,7 @@ function concentric(a: CadEllipseShape, b: CadEllipseShape) {
   return Math.hypot(p.x - q.x, p.y - q.y) <= 64 * Number.EPSILON * scale;
 }
 
-/** The preview uses cubic spans. Persist a real circle for dimensions,
- * snapping and DXF, with the same centre and artwork in page coordinates. */
-function circlePlan(editor: Editor, settings: CadSettings, source: CadEllipseShape, diameter: number,
-  tolerance: number, options: Pick<CadPlan, 'sourceIds' | 'removeIds' | 'name' | 'warnings' | 'reviewContext'>) {
+function circleGeometry(editor: Editor, source: CadEllipseShape, diameter: number, tolerance: number) {
   if (diameter <= 2e-8) throw new CadOperationError('offset-collapse');
   if (!Number.isFinite(diameter) || diameter > CAD_MAX_COORDINATE) throw new CadOperationError('geometry');
   const delta = (diameter - source.props.w) / 2;
@@ -98,11 +97,19 @@ function circlePlan(editor: Editor, settings: CadSettings, source: CadEllipseSha
   const matrix = editor.getShapePageTransform(source);
   const preview = shapeCadLocalContours(editor, { ...source, props }, tolerance);
   const contours = mapContours(preview, p => matrix.applyToPoint({ x: p.x - delta, y: p.y - delta }));
+  return { contours, delta, shape: { type: 'cad-ellipse' as const, aboveSourceId: source.id, x, y, rotation, opacity, props } };
+}
+
+/** The preview uses cubic spans. Persist a real circle for dimensions,
+ * snapping and DXF, with the same centre and artwork in page coordinates. */
+function circlePlan(editor: Editor, settings: CadSettings, source: CadEllipseShape, diameter: number,
+  tolerance: number, options: Pick<CadPlan, 'sourceIds' | 'removeIds' | 'name' | 'warnings' | 'reviewContext'>) {
+  const { contours, shape, delta } = circleGeometry(editor, source, diameter, tolerance);
   const paint = transformAppearance(convertedCurvePaint(editor, source), [1, 0, 0, 1, delta, delta]);
   const sizeMm = diameter * cadMmPerPixel(settings);
   return makeCadPlan(editor, settings, contours, {
     ...options, widthMm: sizeMm, heightMm: sizeMm,
-    shapes: [{ type: 'cad-ellipse', aboveSourceId: source.id, x, y, rotation, opacity, props,
+    shapes: [{ ...shape,
       meta: { ...source.meta, omsVectorPaint: paintMetadata(paint) } }]
   });
 }
@@ -137,11 +144,12 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
   )
     throw new CadOperationError('geometry');
   if (options.operation === 'blend' && options.blend?.swap) shapes.reverse();
+  const series = options.operation === 'offset' ? options.series : undefined;
   const boundary = options.operation === 'boundary';
   const difference = isShapingDifference(options.operation);
   if (!boundary && options.operation !== 'offset' && shapes.length < 2) throw new CadOperationError('selection');
   assertCadMergeContext(shapes, shapes[0]);
-  const ordered = options.operation === 'frontMinusBack' || options.operation === 'backMinusFront' || boundary;
+  const ordered = !!series || options.operation === 'frontMinusBack' || options.operation === 'backMinusFront' || boundary;
   if (ordered) {
     if (new Set(shapes.map(shape => shape.index)).size !== shapes.length) throw new CadOperationError('geometry');
     shapes.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : 0);
@@ -150,13 +158,15 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
     : options.operation === 'backMinusFront' ? 0 : shapes.length - 1;
   if (target < 0) throw new CadOperationError('selection');
   const reference = shapes[target];
-  if (boundary && shapes.some(shape => editor.getShapeMask(shape.id) || (shape.meta.omsVectorPaint as { clips?: unknown[] })?.clips?.length))
+  if ((boundary || series) && shapes.some(shape => editor.getShapeMask(shape.id) || (shape.meta.omsVectorPaint as { clips?: unknown[] })?.clips?.length))
     throw new CadOperationError('unsupported');
   const sourceCurves = shapes.map(shape => shapeCadContours(editor, shape, tolerance / factor / 8));
   if (options.operation === 'blend') return prepareCadBlend(editor, settings, shapes, sourceCurves, tolerance,
     { pairing: options.midlinePairing, matching: options.midlineMatching }, options.blend ?? { count: 3 });
   const hasOpen = sourceCurves.some(curves => curves.some(curve => !curve.closed));
-  const distanceMm = options.offset * unitMm(settings.unit);
+  const distanceMm = series ? contourSpacingMm(options.offset, settings, series) : options.offset * unitMm(settings.unit);
+  if (series && hasOpen && (series.side === 'center' || shapes.length !== 1 || sourceCurves[0].some(path => path.closed)))
+    throw new CadOperationError('series-open');
   if (options.operation === 'offset' && (!Number.isFinite(distanceMm) || !distanceMm || Math.abs(distanceMm) > 100_000))
     throw new CadOperationError('geometry');
   const ids = shapes.map(shape => shape.id);
@@ -184,14 +194,21 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
   }
   if (options.operation === 'offset' && shapes.length === 1) {
     const circle = nativeCircle(reference);
+    if (series && circle) return prepareContourSeries(editor, settings, shapes, sourceCurves[0], series, distanceMm, distance => {
+      const diameter = circle.props.w + 2 * distance / factor;
+      return diameter <= 2e-8 ? null : circleGeometry(editor, circle, diameter, tolerance / factor / 8);
+    });
     if (circle) return circlePlan(editor, settings, circle, circle.props.w + 2 * distanceMm / factor, tolerance / factor / 8, {
       sourceIds: ids, removeIds, name: 'CAD offset', reviewContext: sourceCurves.flat(),
       warnings: options.keepSources ? ['sources-overlap'] : []
     });
   }
   if (options.operation === 'offset' && hasOpen) {
-    const offsetPolyline = (curves: typeof sourceCurves[number]) =>
-      curves.map(contour => offsetOpenPolyline(contour, distanceMm / factor, options.join, tolerance / factor));
+    const offsetPolyline = (curves: typeof sourceCurves[number], distance = distanceMm) =>
+      curves.map(contour => offsetOpenPolyline(contour, distance / factor, options.join, tolerance / factor));
+    if (series) return prepareContourSeries(editor, settings, shapes, sourceCurves[0], series, distanceMm, distance =>
+      isCircularArc(reference) ? offsetArc(editor, reference, distance / factor, tolerance / factor / 8) :
+        { contours: offsetPolyline(sourceCurves[0], distance) });
     if (shapes.some(isCircularArc)) {
       const results = shapes.map((source, i) => {
         if (isCircularArc(source)) return offsetArc(editor, source, distanceMm / factor, tolerance / factor / 8);
@@ -202,7 +219,7 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
         sourceIds: ids, removeIds, name: 'CAD offset', shapes: results.map(result => result.shape)
       });
     }
-    const contours = sourceCurves.flatMap(offsetPolyline);
+    const contours = sourceCurves.flatMap(curves => offsetPolyline(curves));
     return makeCadPlan(editor, settings, contours, {
       sourceIds: ids, removeIds, name: 'CAD offset',
       shapes: [sourceCurveResult(editor, reference, contours, 'nonzero')],
@@ -256,16 +273,19 @@ export function prepareCadShaping(editor: Editor, settings: CadSettings, options
       .reduce((a, b) => (a.length ? clip(a, b, ClipperLib.ClipType.ctIntersection) : []), polygons[0]);
   else result = clip(polygons.flat(), [], ClipperLib.ClipType.ctUnion, false, boundary);
   if (options.operation === 'offset') {
-    const offset = new ClipperLib.ClipperOffset(2, (tolerance * SCALE) / 4);
-    offset.AddPaths(
-      result,
-      { round: ClipperLib.JoinType.jtRound, miter: ClipperLib.JoinType.jtMiter, square: ClipperLib.JoinType.jtSquare }[
-        options.join
-      ],
-      ClipperLib.EndType.etClosedPolygon
-    );
-    result = [];
-    offset.Execute(result, distanceMm * SCALE);
+    const base = result;
+    const offsetAt = (distance: number) => {
+      const offset = new ClipperLib.ClipperOffset(2, (tolerance * SCALE) / 4);
+      offset.AddPaths(base, {
+        round: ClipperLib.JoinType.jtRound, miter: ClipperLib.JoinType.jtMiter, square: ClipperLib.JoinType.jtSquare
+      }[options.join], ClipperLib.EndType.etClosedPolygon);
+      const output: Polygon[] = [];
+      offset.Execute(output, distance * SCALE);
+      return output;
+    };
+    if (series) return prepareContourSeries(editor, settings, shapes, sourceCurves.flat(), series, distanceMm, distance =>
+      restoreShapingCurves(offsetAt(distance), [], tolerance * SCALE + 2, toPage), true);
+    result = offsetAt(distanceMm);
   }
   if (!result.length) throw new CadOperationError('empty');
   const { contours, restored } = restoreShapingCurves(result, spans, tolerance * SCALE + 2, toPage);

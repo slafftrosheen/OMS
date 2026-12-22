@@ -1447,3 +1447,126 @@ for (const mode of ['idea', 'order']) {
     await expect.poll(() => artwork(page)).toEqual(before);
   });
 }
+
+for (const mode of ['idea', 'order']) {
+  test(`${mode} creates a two-sided series with the specified reach and undoes the entire group`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.dimensionSample(100, 100));
+    const before = await scene(page);
+    await page.locator('[data-drawing-menu="effects"] > summary').click();
+    await page.locator('[data-drawing-menu="effects"] [data-command="contour"]').click();
+    const panel = page.getByTestId('drawing-cad-shaping');
+    await panel.getByTestId('drawing-contour-side').selectOption('both');
+    await panel.getByTestId('drawing-contour-steps').fill('2');
+    await panel.getByTestId('drawing-contour-by').selectOption('total');
+    const amount = panel.getByTestId('drawing-contour-amount');
+    await amount.fill('8');
+    const preview = panel.getByRole('button', { name: 'Prepare preview', exact: true });
+    const apply = panel.getByTestId('drawing-cad-apply-plan');
+    await preview.click();
+    await expect(apply).toBeEnabled();
+    await amount.fill('10');
+    await expect(apply).toBeDisabled();
+    await preview.click();
+    await expect(panel.getByTestId('drawing-contour-pitch')).toContainText('5 mm');
+    expect((await scene(page)).shapes).toEqual(before.shapes);
+    await apply.click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 5);
+    const after = await scene(page);
+    const rings = after.shapes.filter((shape: any) => shape.parentId === after.selected[0]);
+    expect(rings.every((s: any) => s.type === 'cad-ellipse' && s.meta.omsVectorPaint.hairline)).toBe(true);
+    expect(rings.map((s: any) => Math.round(s.props.w * 25.4 / 96)).sort((a: number, b: number) => a - b))
+      .toEqual([80, 90, 110, 120]);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before.shapes);
+  });
+
+  test(`${mode} spaces four bolt holes across a clockwise half-circle and rejects overlaps`, async ({ page }) => {
+    await load(page, mode);
+    await page.evaluate(() => (window as any).__drawingFixture.dimensionSample(100, 100));
+    const before = await scene(page);
+    await page.getByTestId('drawing-tools-dimension').click();
+    await page.getByTestId('drawing-flyout-cad-bolt-circle').click();
+    await page.getByTestId('drawing-bolt-count').fill('4');
+    await page.getByTestId('drawing-bolt-sweep').fill('-180');
+    await expect(page.getByTestId('drawing-bolt-preview').locator('[data-hole]')).toHaveCount(4);
+    await expect(page.getByTestId('drawing-bolt-actual')).toContainText('-60');
+    const create = page.getByTestId('drawing-bolt-create');
+    await page.getByTestId('drawing-bolt-diameter').fill('41');
+    await expect(create).toBeDisabled();
+    await page.getByTestId('drawing-bolt-diameter').fill('6');
+    await create.click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 5);
+    const group = (await scene(page)).selected[0];
+    await page.evaluate(() => (window as any).__drawingFixture.roundTrip());
+    const after = await scene(page);
+    const holes = after.shapes.filter((s: any) => s.parentId === group);
+    expect(holes).toHaveLength(4);
+    for (const hole of holes) {
+      expect(hole.type).toBe('cad-ellipse');
+      expect(hole.props.w * 25.4 / 96).toBeCloseTo(6);
+    }
+    const source = (shape: any) => shape.id === 'shape:dimension-sample';
+    expect(after.shapes.find(source)).toEqual(before.shapes.find(source));
+  });
+
+  test(`${mode} draws a clockwise spiral with a fractional turn and editable cubic handles`, async ({ page }) => {
+    await load(page, mode);
+    const before = await scene(page);
+    await page.getByTestId('drawing-tools-shapes').click();
+    await page.getByTestId('drawing-flyout-spiral').click();
+    await expect(page.getByTestId('parametric-kind')).toHaveValue('spiral');
+    await page.getByTestId('parametric-turns').fill('2.25');
+    await page.getByTestId('parametric-spacing').selectOption('growing');
+    await page.getByTestId('parametric-growth').fill('30');
+    await page.getByTestId('parametric-preview').click();
+    const apply = page.getByTestId('parametric-apply');
+    await expect(apply).toBeEnabled();
+    await page.getByTestId('parametric-winding').selectOption('cw');
+    await expect(apply).toBeDisabled();
+    await page.getByTestId('parametric-preview').click();
+    await apply.click();
+    await expect.poll(async () => (await scene(page)).shapes.length).toBe(before.shapes.length + 1);
+    const after = await scene(page);
+    const curve = after.shapes.find((s: any) => s.id === after.selected[0]);
+    expect(curve.type).toBe('cad-bezier');
+    const [{ nodes, closed }] = curve.props.contours;
+    expect(closed).toBe(false);
+    expect(nodes[1].mode).toBe('symmetric');
+    expect(nodes.at(-1).x - nodes[0].x).toBeCloseTo(0);
+    expect((nodes.at(-1).y - nodes[0].y) * 25.4 / 96).toBeCloseTo(50);
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(async () => (await scene(page)).shapes).toEqual(before.shapes);
+  });
+
+  test(`${mode} replaces only the reviewed fill on a compound letter and preserves its stroke`, async ({ page }) => {
+    await load(page, mode);
+    await pick(page, 'shape:corel-a');
+    const before = await artwork(page);
+    await page.locator('[data-drawing-menu="edit"] > summary').click();
+    await page.locator('[data-drawing-menu="edit"] [data-command="replaceColour"]').click();
+    const panel = page.getByTestId('drawing-replace-colour');
+    await expect(panel.getByTestId('replace-colour-scope')).toHaveValue('selection');
+    await panel.getByTestId('replace-colour-source').selectOption('#2563eb');
+    await panel.getByTestId('replace-colour-outline').uncheck();
+    const target = panel.getByTestId('replace-colour-hex');
+    await target.fill('#ff5500');
+    const preview = panel.getByTestId('replace-colour-review');
+    const apply = panel.getByTestId('replace-colour-apply');
+    await preview.click();
+    await expect(apply).toBeEnabled();
+    await target.fill('#80ff00');
+    await expect(apply).toBeDisabled();
+    expect(await artwork(page)).toEqual(before);
+    await preview.click();
+    await apply.click();
+    const letter = (shape: any) => shape.id === 'shape:corel-a';
+    await expect.poll(async () => (await artwork(page)).find(letter).meta.omsVectorPaint.fill).toBe('#80ff00');
+    const after = await artwork(page);
+    expect(after.find(letter).meta.omsVectorPaint.stroke).toBe('#172554');
+    expect(after.find(letter).props).toEqual(before.find(letter).props);
+    expect(after.filter((shape: any) => !letter(shape))).toEqual(before.filter((shape: any) => !letter(shape)));
+    await page.getByTestId('drawing-undo').click();
+    await expect.poll(() => artwork(page)).toEqual(before);
+  });
+}

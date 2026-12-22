@@ -36,6 +36,26 @@ Choose **Hole count** or **Maximum pitch**, then enter the diameter and allowanc
 
 Drill rows, constructed straight segments and production clipart use the current document outline, which defaults to a hairline.
 
+## Bolt circles
+
+Select one native CAD circle and open **Layout → Bolt circle** or the **Dimensions** flyout. Enter 2–200 holes, their diameter and the radial inset from the reference edge to each hole centre. A negative inset puts the centres outside the reference. On a Ø100 mm circle, a 10 mm inset gives a pitch circle of Ø80 mm.
+
+Angles start at the positive X axis. Positive sweeps run counterclockwise. A full turn spaces the holes evenly without repeating the starting point. A partial sweep includes both endpoints. Four holes over −180° give a −60° step. Check the preview and the straight distance between adjacent centres. Touching or overlapping holes block creation, including across the gap between the last and first holes. The tool warns when holes meet the reference edge. Check the actual stock clearance before cutting. The result is a separate group of native circles.
+
+## Contour series
+
+Choose **Effects → Contour (offset)** or press **Ctrl+F9**. Use **Single offset** for one signed distance. For a series, choose **Outside / left**, **Inside / right**, **Both sides** or **To centre**. Closed shapes on the same level contribute one combined region, including its holes. For a single open polyline or circular arc, read left and right looking along the path from start to end.
+
+Choose 1–64 steps per side. Enter either the spacing or the final reach per side. With **Both sides**, two steps and 10 mm reach, a Ø100 mm circle produces Ø80, Ø90, Ø110 and Ø120 mm circles. **To centre** takes a spacing and stops before the next inward step empties the region. Increase spacing if more than 64 steps would be needed. A fixed count must fit in full.
+
+Review the dashed originals and check for holes closing, regions merging or a contour splitting. Each distance is measured from the original geometry. A single native circle or circular arc stays native for DXF. Other closed curves use the preview tolerance. Series preserve the originals and use the current outline on the top source's production layer. Clear **Group new contours** to select the outputs individually. Changes to the originals after Apply leave the generated paths in place.
+
+## Spirals
+
+Open **Shapes → Spiral** in the toolbox. Set the outer ellipse width and height, centre, start angle, direction and number of turns (0.25–64). Set the starting radius as a percentage of the outer radius. Choose uniform spacing or increasing spacing with a growth percentage per full turn. The outer ellipse defines the construction size. A fractional turn may leave the visible bounds smaller.
+
+Preview and apply to create one open Bézier curve with the current outline. Use **F10** for node edits. The curve has a 0.005 mm fitting tolerance. Reduce the turn count, growth or size if a pattern exceeds the node or precision limits.
+
 ## Blend between paths
 
 Select two open paths or two closed paths on the same page, group or frame level. Each must have one contour. Choose **Effects → Blend** or use the **Interactive effects** flyout. Check the two names shown in the panel. **Swap roles** exchanges the first and second sources for this operation without moving the artwork.
@@ -71,6 +91,14 @@ Apply creates editable curves in one undo operation using the existing save and 
 Select one polyline, single-contour Bézier curve, or straight native line. Open **Text → New outline lettering… → Baseline → Selected curve**. Start/centre/end alignment uses the full shaped advance along the guide. **Along-path shift** and **Distance from path** use drawing units; positive distance is to the left of travel (above a rightward baseline). Reverse changes travel direction and the side used by positive distance. An open guide rejects text extending beyond either end; a closed guide wraps the shift but accepts at most one full circuit.
 
 Glyphs rotate rigidly onto the original curve tangent. Guide length and distance sampling target 0.001 mm numerical accuracy under a work limit; outlines are not flattened. The guide stays unchanged, and Apply adds editable letter curves in one undo step. This is a placement operation: editing the guide later does not reflow existing letters. Review spacing at sharp corners, tight bends and joined scripts; the tool does not prevent overlaps. Convert circles/arcs to curves first. Multiple contours, clipped/bound objects and form/frame children are refused.
+
+## Replace colour
+
+Select artwork or a group and choose **Edit → Replace colour**. With no selection the scope starts on the current page. Check the scope, choose a source swatch and enter the replacement with the picker or an exact RGB hex value such as `#FF5500`. Use the filter to narrow palettes larger than 256 colours.
+
+Choose solid fills, outlines or gradient stops. Stops are opt-in. **Preview matches** counts affected objects and occurrences per channel. Confirm with **Replace all**. Changing the drawing, selection or replacement settings requires a fresh review. One undo restores the entire batch.
+
+The command searches editable CAD objects and group members. It preserves print inks, image fills, clip masks and gradient geometry. It skips locked artwork, frames and order forms. Select the RGB channel you intend to change before applying a page-wide replacement.
 
 ## Attributes eyedropper
 
@@ -364,6 +392,7 @@ The CAD unit suite exercises the native schema store round trip and native resiz
 ```sh
 node packages/vitest/bin.js tests/unit/cad-drawing.test.ts tests/unit/cad-advanced.test.ts tests/unit/cad-compound.test.ts tests/unit/cad-join.test.ts
 node packages/vitest/bin.js tests/unit/cad-precision-entry.test.ts
+node packages/vitest/bin.js tests/unit/cad-contour-series.test.ts tests/unit/cad-bolt-circle.test.ts tests/unit/cad-spiral.test.ts tests/unit/drawing-replace-colour.test.ts
 node packages/vitest/bin.js tests/unit/cad-blend.test.ts tests/unit/cad-drill-row.test.ts tests/unit/drawing-pick-line.test.ts tests/unit/gradient-fill.test.ts
 node packages/vitest/bin.js tests/unit/drawing-arrange.test.ts tests/unit/cad-circle-offset.test.ts tests/unit/cad-common-tangents.test.ts tests/unit/cad-midline.test.ts
 node packages/vitest/bin.js tests/unit/cad-node-editing.test.ts

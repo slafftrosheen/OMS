@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { useEditor, useValue, type Editor, type TLShape } from '@tldraw/tldraw';
 import { arcContour, curvePathData, mapContours, nodeAt, validContours, type CadBezierNode, type CadContour } from './cad-curves';
 import { getSelectedCadNodes, isCadNodeEditing } from './cad-node-selection';
+import { cadBoltCircle, selectedBoltReference, type BoltCircle } from './cad-bolt-circle';
 import { cadDrillRow, MAX_DRILL_HOLES, type DrillRow } from './cad-drill-row';
 import { cadShapeDxfGeometry, cadShapeHasCuttingClip, cadShapeHasNonCuttingRaster, cadShapeIsClipped } from './cad-dxf';
 import { newCadOutlineMeta } from './drawing-outline-defaults';
@@ -137,30 +138,35 @@ function drillReference(editor: Editor, segments: (CadSegment | null)[]) {
   return { id: source.id, segment: segments[0] };
 }
 
-function DrillRowTools({ settings, segments, focusRequest }: {
-  settings: CadSettings | null; segments: (CadSegment | null)[]; focusRequest: number;
-}) {
-  const editor = useEditor();
-  const t = useProductionToolsText();
+function useDrillSection(focusRequest: number) {
   const section = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [mode, setMode] = useState<'count' | 'pitch'>('count');
-  const [draft, setDraft] = useState({ unit: 'mm' as CadUnit, count: '4', pitch: '100', diameter: '6', start: '10', end: '10', offset: '0' });
-  const unit = settings?.unit ?? draft.unit;
-  const reference = useValue('Drill row reference', () => open && settings ? drillReference(editor, segments) : undefined,
-    [editor, open, settings, segments]);
   useEffect(() => {
     if (!focusRequest || !section.current) return;
     section.current.open = true;
     setOpen(true);
     const frame = requestAnimationFrame(() => {
-      const first = section.current?.querySelector('select') ?? section.current?.querySelector('summary');
+      const first = section.current?.querySelector<HTMLElement>('select, input') ?? section.current?.querySelector('summary');
       first?.focus({ preventScroll: true });
       section.current?.scrollIntoView?.({ block: 'nearest' });
     });
     return () => cancelAnimationFrame(frame);
   }, [focusRequest]);
+  return { section, open, setOpen, failed, setFailed };
+}
+
+function DrillRowTools({ settings, segments, focusRequest }: {
+  settings: CadSettings | null; segments: (CadSegment | null)[]; focusRequest: number;
+}) {
+  const editor = useEditor();
+  const t = useProductionToolsText();
+  const { section, open, setOpen, failed, setFailed } = useDrillSection(focusRequest);
+  const [mode, setMode] = useState<'count' | 'pitch'>('count');
+  const [draft, setDraft] = useState({ unit: 'mm' as CadUnit, count: '4', pitch: '100', diameter: '6', start: '10', end: '10', offset: '0' });
+  const unit = settings?.unit ?? draft.unit;
+  const reference = useValue('Drill row reference', () => open && settings ? drillReference(editor, segments) : undefined,
+    [editor, open, settings, segments]);
   useEffect(() => {
     if (unit === draft.unit) return;
     const convert = (s: string) => s ? String(convertCadUnit(Number(s), draft.unit, unit)) : '';
@@ -214,7 +220,81 @@ function DrillRowTools({ settings, segments, focusRequest }: {
   </details>;
 }
 
-export function CadStraightEdgeTools({ settings, drillRequest = 0 }: { settings: CadSettings | null; drillRequest?: number }) {
+function BoltPreview({ pattern }: { pattern: BoltCircle }) {
+  const { reference: { center, radius }, pitchRadius, shapes } = pattern;
+  const hole = shapes[0].props.w / 2, extent = Math.max(radius, pitchRadius + hole) * 1.08;
+  return <div className="drawing-clipart-preview" data-testid="drawing-bolt-preview">
+    <svg viewBox={`${center.x - extent} ${center.y - extent} ${2 * extent} ${2 * extent}`} fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx={center.x} cy={center.y} r={radius} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+      {radius !== pitchRadius && <circle cx={center.x} cy={center.y} r={pitchRadius} strokeDasharray="1 3" opacity=".6" vectorEffect="non-scaling-stroke"/>}
+      <line x1={center.x} y1={center.y} x2={shapes[0].x + hole} y2={shapes[0].y + hole} opacity=".6" vectorEffect="non-scaling-stroke"/>
+      {shapes.map((shape, i) => <circle key={i} data-hole={i} cx={shape.x + hole} cy={shape.y + hole} r={hole}
+        fill={i === 0 ? 'currentColor' : 'none'} vectorEffect="non-scaling-stroke" />)}
+    </svg>
+  </div>;
+}
+
+function BoltCircleTools({ settings, focusRequest }: { settings: CadSettings | null; focusRequest: number }) {
+  const editor = useEditor(), t = useProductionToolsText();
+  const { section, open, setOpen, failed, setFailed } = useDrillSection(focusRequest);
+  const [draft, setDraft] = useState({ unit: 'mm' as CadUnit, count: '6', diameter: '6', inset: '10', start: '0', sweep: '360' });
+  const unit = settings?.unit ?? draft.unit;
+  const reference = useValue('Bolt circle source', () => open && settings ? selectedBoltReference(editor, settings) : undefined,
+    [editor, open, settings]);
+  useEffect(() => {
+    if (unit === draft.unit) return;
+    const convert = (s: string) => s ? String(convertCadUnit(Number(s), draft.unit, unit)) : '';
+    setDraft({ ...draft, unit, diameter: convert(draft.diameter), inset: convert(draft.inset) });
+  }, [unit, draft]);
+
+  const result = reference && settings && unit === draft.unit ? cadBoltCircle(reference, settings, {
+    count: numeric(draft.count), diameter: numeric(draft.diameter), inset: numeric(draft.inset),
+    start: numeric(draft.start), sweep: numeric(draft.sweep)
+  }) : undefined;
+  const pattern = typeof result === 'object' ? result : null;
+
+  function create() {
+    if (!pattern || !reference || !settings) return;
+    const current = readCadSettings(editor);
+    const latest = current && selectedBoltReference(editor, current);
+    if (JSON.stringify([current, latest]) !== JSON.stringify([settings, reference])) { setFailed(true); return; }
+    setFailed(!addGeometry(editor, settings, pattern.contours, t('boltCircle'), pattern.shapes, true, [reference.id]));
+  }
+
+  return <details ref={section} className="drawing-cad-section" data-testid="drawing-bolt-circle"
+    onToggle={event => { setOpen(event.currentTarget.open); setFailed(false); }}>
+    <summary>{t('boltCircle')}</summary>
+    {open && (!reference || !settings ? <p className="drawing-help">{t(settings ? 'boltSelect' : 'documentRequired')}</p>
+      : <form className="drawing-cad-fields" onSubmit={event => { event.preventDefault(); create(); }}>
+        {(['count', 'diameter', 'inset', 'start', 'sweep'] as const).map(key => {
+          const label = { count: 'drillCount', diameter: 'drillDiameter', inset: 'boltInset', start: 'boltStart', sweep: 'boltSweep' } as const;
+          const angle = key === 'start' || key === 'sweep';
+          return <label key={key} className="drawing-cad-field"><span>{t(label[key])}{key !== 'count' && ` (${angle ? '°' : unit})`}</span>
+            <input data-testid={`drawing-bolt-${key}`} type="number" step={key === 'count' ? 1 : 'any'} required
+              min={angle ? -360 : key === 'count' ? 2 : key === 'diameter' ? 0 : undefined}
+              max={angle ? 360 : key === 'count' ? MAX_DRILL_HOLES : undefined}
+              value={draft[key]} onChange={event => { setDraft({ ...draft, [key]: event.target.value }); setFailed(false); }} />
+          </label>;
+        })}
+        <p className="drawing-help">{t('boltHelp')}</p>
+        {pattern && <>
+          <BoltPreview pattern={pattern}/>
+          <p role="status" className="drawing-help" data-testid="drawing-bolt-actual">{t('boltActual')
+            .replace('{diameter}', `${pattern.pitchDiameter.toFixed(settings.precision)} ${unit}`)
+            .replace('{step}', String(Number(pattern.step.toFixed(5))))
+            .replace('{pitch}', `${pattern.chord.toFixed(settings.precision)} ${unit}`)}</p>
+          {pattern.touchesSource && <p className="drawing-help" role="status">{t('boltTouches')}</p>}
+        </>}
+        {typeof result === 'string' && <p className="drawing-help is-error" role="alert">{t(result).replace('{max}', String(MAX_DRILL_HOLES))}</p>}
+        {failed && <p className="drawing-help is-error" role="alert">{t('failed')}</p>}
+        <button type="submit" disabled={!pattern} data-testid="drawing-bolt-create">{t('boltCreate')}</button>
+      </form>)}
+  </details>;
+}
+
+export function CadStraightEdgeTools({ settings, drillRequest = 0, boltRequest = 0 }: {
+  settings: CadSettings | null; drillRequest?: number; boltRequest?: number;
+}) {
   const editor = useEditor();
   const t = useProductionToolsText();
   const readOnly = useValue('CAD construction read-only', () => editor.getInstanceState().isReadonly, [editor]);
@@ -319,6 +399,7 @@ export function CadStraightEdgeTools({ settings, drillRequest = 0 }: { settings:
       <button type="button" disabled={!editable} onClick={guideFromEdge}>{t('guideFromEdge')}</button>
     </form>}
     <DrillRowTools settings={settings} segments={segments} focusRequest={drillRequest}/>
+    <BoltCircleTools settings={settings} focusRequest={boltRequest}/>
     <form className="drawing-cad-fields" onSubmit={event => { event.preventDefault(); construct('angled'); }}>
       <h4>{t('angledLine')}</h4>
       <label className="drawing-cad-field"><span>{t('lineStart')}</span><select value={startMode} disabled={!editable}

@@ -26,6 +26,7 @@ import { applyDrawingAppearance, copyDrawingAppearance } from './drawing-appeara
 import {useAppearanceText} from './appearance-copy';
 import {DrawingFindReplacePanel} from './DrawingFindReplacePanel';
 import {useFindReplaceText} from './find-replace-copy';
+import { DrawingReplaceColourPanel } from './DrawingReplaceColourPanel';
 import {DrawingSelectSamePanel} from './SelectSamePanel';
 import { canSelectPageArtwork, selectPageArtwork } from './drawing-contour-selection';
 import {useSelectSameText} from './select-same-copy';
@@ -621,9 +622,11 @@ export function DrawingChrome() {
   const [repeatFocusRequest, setRepeatFocusRequest] = useState(0);
   const [appearanceFocusRequest, setAppearanceFocusRequest] = useState(0);
   const [findFocusRequest, setFindFocusRequest] = useState(0);
+  const [replaceColourRequest, setReplaceColourRequest] = useState(0);
   const [selectSameFocusRequest, setSelectSameFocusRequest] = useState(0);
   const [objectOrderFocusRequest, setObjectOrderFocusRequest] = useState(0);
   const [layerFocusRequest, setLayerFocusRequest] = useState(0);
+  const [boltRequest, setBoltRequest] = useState(0);
   const [drillRequest, setDrillRequest] = useState(0);
   const [guidesFocusRequest, setGuidesFocusRequest] = useState(0);
   useEffect(() => { if (context?.panel) setLastPanel(context.panel); }, [context?.panel]);
@@ -826,7 +829,7 @@ export function DrawingChrome() {
         (section === 'convert' && editor.getOnlySelectedShape()?.type !== 'text')) {
       setDrawingSkewMode(editor, false);
       editor.complete(); editor.setCurrentTool('select'); setCadNodeEditing(editor, true);
-    } else if (section === 'blockArrow' || section === 'polygon') {
+    } else if (section === 'blockArrow' || section === 'spiral' || section === 'polygon') {
       setDrawingSkewMode(editor, false);
       setCadNodeEditing(editor, false);
       if (!editor.isIn('select.idle')) { editor.complete(); editor.setCurrentTool('select'); }
@@ -1352,7 +1355,7 @@ export function DrawingChrome() {
   const toolActive = (tool: DrawingToolId) => {
     if (tool === 'nodes') return nodeEditing || controls.tool === drawingToolTargets.nodes.propertyTool;
     if (tool === 'free-transform') return skewMode;
-    if (['fx-contour', 'fx-blend', 'cad-drill-row', 'fx-repeat', 'fx-radial', 'fx-shaping', 'outline'].includes(tool)) return false;
+    if (['fx-contour', 'fx-blend', 'cad-drill-row', 'cad-bolt-circle', 'spiral', 'fx-repeat', 'fx-radial', 'fx-shaping', 'outline'].includes(tool)) return false;
     if (tool === 'select') return controls.tool === 'select' && !nodeEditing && !skewMode;
     if (tool === 'clipart') return panel === 'clipart';
     if (tool === 'cad-measure-tools') return panel === 'measure';
@@ -1426,6 +1429,7 @@ export function DrawingChrome() {
         editor.focus();
         return true;
       });
+      case 'replaceColour': return make(true, () => { setPanel('objects'); setReplaceColourRequest(value => value + 1); });
       case 'selectSame': return make(true, openSelectSame);
       case 'findReplace': return make(true, openFindReplace);
       case 'copyProperties': return make(true, openAppearance);
@@ -1487,6 +1491,7 @@ export function DrawingChrome() {
       }
       case 'document': return cad('document');
       case 'guidesSetup': return make(true, openGuides);
+      case 'boltCircle': return make(true, () => { setPanel('measure'); setBoltRequest(value => value + 1); });
       case 'drillRow': return make(true, () => { setPanel('measure'); setDrillRequest(value => value + 1); });
       case 'measure': return make(true, () => setPanel('measure'));
       case 'nest': return make(true, () => openArrange('nest'));
@@ -1532,6 +1537,7 @@ export function DrawingChrome() {
       case 'nodeReduce': return cad('nodeReduce');
       case 'rectangleCorners': return cad('rectangle');
       case 'polygonShape': return cad('polygon');
+      case 'spiral': return cad('spiral');
       case 'blockArrow': return cad('blockArrow');
       case 'ellipseSegments': return cad('ellipse');
       case 'paint': return cad('paint');
@@ -1626,7 +1632,8 @@ export function DrawingChrome() {
       select: () => { command('select-all'); flash(words.commands['select-all'], 'Ctrl+A'); },
       nodes: () => focusCad('nodes'), zoom: () => command('fit'), hand: () => { if (!pageBounds || !fitDrawingPage(editor)) command('fit'); },
       rectangle: () => pageFrame(), ellipse: () => focusCad('ellipse'), pentagon: () => focusCad('polygon'), star: () => focusCad('polygon'),
-      'block-arrow': () => focusCad('blockArrow'),
+      'block-arrow': () => focusCad('blockArrow'), spiral: () => focusCad('spiral'),
+      'cad-bolt-circle': () => commandRef.current('boltCircle'), 'cad-drill-row': () => commandRef.current('drillRow'),
       'cad-graph-paper': () => context.root.current?.querySelector<HTMLInputElement>('[data-testid="graph-paper-columns"]')?.select(),
       text: () => setPanel('text'), 'cad-freehand': () => setPanel('pen'), draw: () => setPanel('pen'), 'cad-dimension': () => setPanel('measure'), 'cad-dimension-horizontal': () => setPanel('measure'), 'cad-dimension-vertical': () => setPanel('measure'), 'cad-dimension-angular': () => setPanel('measure'),
       paint: () => focusCad('paint'), outline: () => focusCad('outline'), eyedropper: () => openAppearance(), clipart: () => setPanel('clipart'),
@@ -1882,7 +1889,7 @@ export function DrawingChrome() {
         : mode === 'pen' ? panel === 'pen' && <DrawingPenPanel onFreehand={() => chooseTool('cad-freehand')} />
         : mode === 'snap' ? <CadSnapPanel settings={settings} onPageSetup={() => focusCad('pageSetup')}/> : mode === 'text' ? <><DrawingFindReplacePanel focusRequest={findFocusRequest}/><TextPanel onOutlines={()=>focusCad('convert')} onLettering={()=>focusCad('lettering')} fontFocusRequest={fontFocusRequest}/></> : mode === 'measure' ? <>
           <MeasurePanel active={panel === 'measure'} settings={settings} onTool={chooseTool} onDocument={() => focusCad('document')} />
-          <CadStraightEdgeTools settings={settings} drillRequest={drillRequest} />
+          <CadStraightEdgeTools settings={settings} drillRequest={drillRequest} boltRequest={boltRequest} />
         </> : mode === 'clipart' ? <CadProductionClipart settings={settings} onSetup={() => focusCad('document')} /> : mode === 'arrange' ? <>
           <label className="drawing-cad-task"><span>{arrangeTaskLabel('task')}</span><select value={arrangeTask} data-testid="drawing-arrange-task" onChange={event => setArrangeTask(event.target.value as ArrangeTask)}>
             {(['transform','align','mirror','artworkClip','repeat','pathRepeat','radial','nest'] as const).map(task => <option key={task} value={task}>{arrangeTaskLabel(task)}</option>)}
@@ -1904,6 +1911,7 @@ export function DrawingChrome() {
           importQueue={queuedImports?.length ? { entries: queuedImports, finish: finishQueuedImport } : undefined} /> : mode === 'objects' ? <>
           <DrawingObjectsPanel focusRequest={objectOrderFocusRequest} layerFocusRequest={layerFocusRequest}/>
           <DrawingSelectSamePanel focusRequest={selectSameFocusRequest}/>
+          <DrawingReplaceColourPanel active={panel === 'objects'} focusRequest={replaceColourRequest}/>
           <section className="drawing-selection-actions" aria-label={label('selectionActions')}>{menuActions(['fit-selection', 'duplicate', 'delete'])}</section>
         </> : <>
           <div className="drawing-inspector-target" data-testid="drawing-inspector-target">

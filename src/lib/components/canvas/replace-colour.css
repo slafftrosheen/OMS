@@ -1,0 +1,31 @@
+.drawing-replace-colour .replace-colour-pair {
+  display: grid;
+  font-size: 11px;
+  grid-template-columns: minmax(0, 1fr) var(--drawing-control-height) minmax(88px, 42%);
+  gap: 5px;
+  align-items: center;
+}
+.drawing-replace-colour .replace-colour-chip,
+.drawing-replace-colour .replace-colour-pair input[type="color"] {
+  width: var(--drawing-control-height);
+  height: var(--drawing-control-height);
+  box-sizing: border-box;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+.replace-colour-pair > span { overflow-wrap: anywhere; }
+.replace-colour-pair :is(input, select) { min-width: 0; width: 100%; font-variant-numeric: tabular-nums; }
+.drawing-replace-colour .replace-colour-checks {
+  display: flex;
+  font-size: 11px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.replace-colour-checks legend { color: var(--ink-secondary); padding: 0 0 4px; }
+.replace-colour-checks label { display: flex; align-items: center; gap: 4px; min-height: var(--drawing-control-height); }
+.replace-colour-checks input { margin: 0; accent-color: var(--brand); }

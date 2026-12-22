@@ -1,4 +1,5 @@
 import type { Editor } from '@tldraw/tldraw';
+import { spiralContour, type SpiralOptions } from './cad-spiral';
 import { regularPolygon, cornerContour } from './cad-corners';
 import { NODE_FILLET_TOLERANCE_MM } from './cad-node-corners';
 import { mapContours, nodeAt, type CadContour } from './cad-curves';
@@ -20,7 +21,8 @@ interface PolygonShape extends ShapeFrame {
   kind: 'polygon' | 'star' | 'complex-star'; points: number; step: number; innerRatio: number;
   corner: 'sharp' | 'fillet' | 'chamfer'; cornerSize: number;
 }
-export type ParametricShapeOptions = PolygonShape | BlockArrow;
+type Spiral = ShapeFrame & SpiralOptions & { kind: 'spiral'; corner: 'sharp' };
+export type ParametricShapeOptions = PolygonShape | BlockArrow | Spiral;
 export type ParametricShapeKind = ParametricShapeOptions['kind'];
 
 /** Build one clockwise cut path in CAD coordinates. Opposing heads share the
@@ -77,7 +79,8 @@ export function parametricShapeContours(options: ParametricShapeOptions, toleran
   const { width, height, centerX, centerY, rotation } = options;
   if (![width, height, centerX, centerY, rotation].every(Number.isFinite) || width <= 0 || height <= 0 || Math.abs(rotation) > 360)
     throw new CadOperationError(options.kind === 'block-arrow' ? 'shape-arrow' : 'shape-input');
-  const contours = options.kind === 'block-arrow' ? [blockArrow(options)] : polygonContours(options, tolerance);
+  const contours = options.kind === 'spiral' ? [spiralContour(options, tolerance)]
+    : options.kind === 'block-arrow' ? [blockArrow(options)] : polygonContours(options, tolerance);
   const a = rotation * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
   return mapContours(contours, p => ({ x: centerX + p.x * c - p.y * s, y: centerY + p.x * s + p.y * c }));
 }
@@ -92,6 +95,9 @@ export function prepareParametricShape(editor: Editor, settings: CadSettings, op
     const next = nodes[(i + 1) % nodes.length];
     return Math.hypot(next.x - p.x, next.y - p.y) < 1e-8;
   })) throw new CadOperationError('shape-arrow');
-  const name = { polygon: 'Polygon', star: 'Star', 'complex-star': 'Complex star', 'block-arrow': 'Block arrow' }[options.kind];
+  if (options.kind === 'spiral' && contours[0].nodes.some((p, i, nodes) =>
+    i > 0 && Math.hypot(p.x - nodes[i - 1].x, p.y - nodes[i - 1].y) <= 1e-8))
+    throw new CadOperationError('spiral-limit');
+  const name = { spiral: 'Spiral', polygon: 'Polygon', star: 'Star', 'complex-star': 'Complex star', 'block-arrow': 'Block arrow' }[options.kind];
   return makeNewCadShapePlan(editor, settings, contours, name);
 }
