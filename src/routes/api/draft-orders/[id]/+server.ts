@@ -1,3 +1,4 @@
+import { DRAFT_COLUMNS } from '$lib/server/order/draft-columns';
 // src/routes/api/draft-orders/[id]/+server.ts
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
@@ -14,7 +15,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     const { data: order, error: fetchError } = await locals.supabase
       .from('draft_orders')
       .select(`
-        *,
+        ${DRAFT_COLUMNS},
         profiles:order_profiles(
           id,
           profile_template_id,

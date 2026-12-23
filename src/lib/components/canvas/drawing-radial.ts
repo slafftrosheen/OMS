@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { getCadShapePageBounds } from './cad-bounds';
@@ -170,7 +171,7 @@ export function applyRadialPlan(editor: Editor, plan: RadialPlan, selectCopiesOn
           if (Math.hypot(point.x-expected.point.x,point.y-expected.point.y)>1e-6 || Math.abs(Math.sin((matrix.rotation()-expected.rotation)/2))>1e-8) throw new Error('Circular transform refused');
         }
       }
-      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new Error('Drawing payload limit');
+      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor)) throw new Error('Drawing payload limit');
       editor.setSelectedShapes(created.length && selectCopiesOnly ? created : [...roots, ...created]);
     });
     editor.setCamera(camera);

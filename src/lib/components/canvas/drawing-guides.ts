@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { atom, uniqueId, type Editor, type TLPageId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { CAD_MAX_COORDINATE, canvasPointToCad, cadPointToCanvas, type CadPoint, type CadSettings } from './cad-settings';
@@ -181,7 +182,7 @@ function checkCapacity(editor: Editor, current: DrawingGuidesState, next: Drawin
     const old = current.guides.find(before => before.id === guide.id);
     return old?.position !== guide.position || old?.angle !== guide.angle || old?.pivot?.x !== guide.pivot?.x || old?.pivot?.y !== guide.pivot?.y;
   });
-  if (before + delta > 1_900_000 && (before <= 1_900_000 || delta > 0 && geometryChanges)) throw new DrawingGuideError('saveLimit');
+  if (before + delta > drawingSaveBudget(editor) && (before <= drawingSaveBudget(editor) || delta > 0 && geometryChanges)) throw new DrawingGuideError('saveLimit');
 }
 
 export function prepareDrawingGuideChange(editor: Editor, change: DrawingGuideChange, expectedRevision?: string): DrawingGuidePlan {

@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { readBSpline, splineMetadata } from './cad-bspline-controls';
 import { Box, computed, createShapeId, getIndexBetween, type Editor, type Signal, type TLLineShape, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
@@ -224,7 +225,7 @@ function capacity(editor: Editor, shapes: TLShape[], items: SkewItem[], keepOrig
     delta += JSON.stringify(next).length - (keepOriginal ? 0 : JSON.stringify(shape).length);
   }
   // New IDs and root stack indices can be longer than those in the source.
-  if (JSON.stringify(editor.store.getStoreSnapshot()).length + delta + (keepOriginal ? shapes.length * 128 : 0) > 1_900_000)
+  if (JSON.stringify(editor.store.getStoreSnapshot()).length + delta + (keepOriginal ? shapes.length * 128 : 0) > drawingSaveBudget(editor))
     throw new CadOperationError('limit');
 }
 
@@ -371,7 +372,7 @@ export function applySkewPlan(editor: Editor, plan: SkewPlan): boolean {
             !sameValues(actual.props, shape.props) || !sameValues(actual.meta, shape.meta))
           throw new CadOperationError('failed');
       }
-      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new CadOperationError('limit');
+      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor)) throw new CadOperationError('limit');
       editor.setSelectedShapes(fresh.roots.map(id => ids.get(id)!));
     });
     editor.setCamera(camera);

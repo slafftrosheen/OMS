@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { curvePathData, nodeAt, type CadContour } from './cad-curves';
 import { validVectorPaint, type VectorPaint } from './cad-paint';
@@ -54,7 +55,7 @@ export function updateCurveFill(editor: Editor, id: TLShapeId, paint: VectorPain
   const encoded = JSON.stringify(meta), props = JSON.stringify(shape.props);
   const current = editor.store ? JSON.stringify(editor.store.getStoreSnapshot()).length : JSON.stringify(shape.meta).length;
   const next = current - JSON.stringify(shape.meta).length + encoded.length;
-  if (next > 1_900_000 && next >= current) return false;
+  if (next > drawingSaveBudget(editor) && next >= current) return false;
   return drawingTransaction(editor, () => {
     editor.updateShape({ id, type: shape.type, meta });
     const changed = editor.getShape(id);

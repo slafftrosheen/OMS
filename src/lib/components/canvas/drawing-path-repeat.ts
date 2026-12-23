@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
 import { curvePathData, type CadContour } from './cad-curves';
@@ -114,7 +115,7 @@ export function applyPathRepeat(editor: Editor, plan: DrawingPathRepeatPlan): bo
         }
         copiedRoots.push(...copies);
       }
-      if (JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new Error('Drawing payload limit');
+      if (JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor)) throw new Error('Drawing payload limit');
       editor.setSelectedShapes(copiedRoots);
     });
   } catch { return false; }

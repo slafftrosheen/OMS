@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import ClipperLib from 'clipper-lib';
 import { createShapeId, getIndexBetween, type Editor, type TLShapeId } from '@tldraw/tldraw';
 import { readOutlineSelection } from './drawing-outline';
@@ -167,7 +168,7 @@ function checkCapacity(editor: Editor, items: OutlineToObjectItem[]) {
   const estimate=JSON.stringify(items.map(item=>item.contours)).length + items.length*1500 +
     items.reduce((n,item)=>n+JSON.stringify(editor.getShape(item.sourceId)!.meta).length-
       (item.retainSource?0:JSON.stringify(editor.getShape(item.sourceId)).length),0);
-  if(editor.store&&JSON.stringify(editor.store.getStoreSnapshot()).length+estimate>1_900_000)throw new CadOperationError('limit');
+  if(editor.store&&JSON.stringify(editor.store.getStoreSnapshot()).length+estimate>drawingSaveBudget(editor))throw new CadOperationError('limit');
 }
 export function prepareOutlineToObject(editor: Editor, settings: CadSettings, options: OutlineToObjectOptions): OutlineToObjectPlan {
   if(!validateCadSettings(settings)||!options||typeof options.keepOriginal!=='boolean'||

@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
 import { arrangementRoots } from './drawing-arrange';
@@ -206,7 +207,7 @@ export function applyTransformPlan(editor: Editor, plan: TransformPlan): boolean
           }
         }
       }
-      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length>1_900_000) throw new Error('Document limit');
+      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length>drawingSaveBudget(editor)) throw new Error('Document limit');
       editor.setSelectedShapes(options.copies?[...roots,...created]:roots);
     });
     editor.setCamera(camera);

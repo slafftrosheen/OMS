@@ -16,6 +16,9 @@ export interface CadContour {
 export const CAD_CURVE_NODE_LIMIT = 4096,
   CAD_CURVE_CONTOUR_LIMIT = 512,
   CAD_FLATTEN_LIMIT = 50000;
+// Separate aggregate budget for multi-object production drawings.
+// Imported shapes retain the per-object contour and node limits.
+export const ORDER_IMPORT_LIMITS = { maxContours: 8_000, maxNodes: 60_000 } as const;
 export const CAD_PLAN_GEOMETRY_LIMITS = { maxContours: 2000, maxNodes: 20_000 } as const;
 // Editor vectors also carry pressure (z). Saved CAD nodes have a strict 2D schema.
 export const nodeAt = (p: CadPoint): CadBezierNode => ({ x: p.x, y: p.y, inX: 0, inY: 0, outX: 0, outY: 0, mode: 'corner' });

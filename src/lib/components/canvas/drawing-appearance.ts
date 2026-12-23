@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { CAD_APPEARANCE_TYPES, cadAppearanceGeometry, cadShapePaint } from './cad-shape-appearance';
 import { transformAppearance } from './cad-appearance';
@@ -184,7 +185,7 @@ function commitAppearance(editor: Editor, fields?: DrawingAppearanceFields, ids?
     });
     const before = JSON.stringify(editor.store?.getStoreSnapshot() ?? editor.getCurrentPageShapesSorted()).length;
     const delta = expected.reduce((total, shape, i) => total + JSON.stringify(shape).length - JSON.stringify(shapes[i]).length, 0);
-    if (delta > 0 && before + delta > 1_900_000) throw new Error('saveLimit');
+    if (delta > 0 && before + delta > drawingSaveBudget(editor)) throw new Error('saveLimit');
     const applied = drawingTransaction(editor, () => {
       editor.updateShapes(updates);
       if (expected.some(shape => !same(editor.getShape(shape.id), shape))) throw new Error('failed');

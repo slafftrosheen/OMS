@@ -424,6 +424,7 @@ export function VectorImport({ settings, revision, disabled, focusRequest, queue
               try {
                 const result = await loadVectorDrawing(file, pageNumber, outline, signal, {
                   mode, dpi, name: file.name, store: images.stage,
+                  orderDrawing: !!bridge?.orderId && !bridge.toolkitBoardId,
                 }, pdf.session).catch(error => {
                   if (vectorError(error) === 'limit') throw new Error('vector-import-geometry');
                   throw error;

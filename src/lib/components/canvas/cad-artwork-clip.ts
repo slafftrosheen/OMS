@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import type { VectorClip } from './cad-appearance';
 import { curveBounds, curvePathData, mapContours, validContours } from './cad-curves';
@@ -86,7 +87,7 @@ function updateArtworkPaint(editor: Editor, edits: PaintEdit[], selectArtwork = 
   }));
   if (!updates.length) return false;
   const growth = updates.reduce((total, update, i) => total + JSON.stringify(update.meta).length - JSON.stringify(edits[i].shape.meta).length, 0);
-  if (growth > 0 && editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + growth > 1_900_000)
+  if (growth > 0 && editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + growth > drawingSaveBudget(editor))
     throw new CadOperationError('clipLimit');
   return drawingTransaction(editor, () => {
     editor.updateShapes(updates);

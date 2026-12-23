@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { editingBSpline } from './cad-bspline-edit';
 import { cadNodeModeState, cadNodeModes, constrainCadNode } from './cad-node-mode';
 import { getSelectedCadNodes, isCadNodeEditing, selectedCadSegments, setSelectedCadNodes } from './cad-node-selection';
@@ -145,7 +146,7 @@ export function getCadCurveSelection(
 }
 function checkCurveSize(editor: Editor, shape: CadBezierShape, contours: CadContour[]) {
   if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
-      JSON.stringify(contours).length - JSON.stringify(shape.props.contours).length > 1_900_000)
+      JSON.stringify(contours).length - JSON.stringify(shape.props.contours).length > drawingSaveBudget(editor))
     throw new CadOperationError('save-limit');
 }
 
@@ -583,7 +584,7 @@ export function convertSelectionToCurves(editor: Editor, settings: CadSettings):
     });
     if (!validContours(replacements.flatMap(shape => shape.props.contours))) return false;
     if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
-        JSON.stringify(replacements).length - JSON.stringify(targets).length > 1_900_000) return false;
+        JSON.stringify(replacements).length - JSON.stringify(targets).length > drawingSaveBudget(editor)) return false;
     for (const parent of new Set(targets.map(shape => shape.parentId))) finishes.push(retainCadSourceGroups(editor, parent));
     committed = drawingTransaction(editor, () => {
       const replace = () => {
@@ -604,7 +605,7 @@ export function convertSelectionToCurves(editor: Editor, settings: CadSettings):
           Object.entries(expected.props).some(([key, value]) => JSON.stringify((actual.props as any)[key]) !== JSON.stringify(value)))
           throw new CadOperationError('failed');
       }
-      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new CadOperationError('save-limit');
+      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor)) throw new CadOperationError('save-limit');
     });
     return committed;
   } catch { return false; }

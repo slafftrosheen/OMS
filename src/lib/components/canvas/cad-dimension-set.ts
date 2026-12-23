@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { createShapeId, type Editor } from '@tldraw/tldraw';
 import { dimensionCreationInsideLimits, dimensionCreationMatches, type DimensionCreationRequest } from './cad-dimension-creation';
 import { dimensionCreationStyle } from './cad-dimension-defaults';
@@ -63,7 +64,7 @@ export function createCadDimensionSet(editor: Editor, settings: CadSettings, pla
           JSON.stringify(resolveDimensionLink(editor, link, pageId)) !== JSON.stringify(points))
         throw new Error('Dimension set was refused or changed');
     }
-    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000)
+    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor))
       throw new Error('Drawing payload limit');
     editor.setSelectedShapes(plan.map(({ shape }) => shape.id));
   });

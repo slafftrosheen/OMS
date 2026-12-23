@@ -132,6 +132,7 @@ export async function convertVectorFile(
     // Optional read-only, administrator pre-rendered proofs. Never use
     // document names, user paths or a previous version of the same drawing.
     // Large bitmap pools are never inflated by the request process.
+    let prepared: Buffer | undefined;
     const proofRoot = process.env.OMS_CDR_PROOF_DIR;
     if (proofRoot && bytes[0] === 0x50 && bytes[1] === 0x4b && isCdrArchive(bytes)) {
       const digest = createHash("sha256").update(bytes).digest("hex");
@@ -141,25 +142,26 @@ export async function convertVectorFile(
           const info = await file.stat();
           if (info.isFile() && info.size >= 8 && info.size <= PDF_OUTPUT_LIMIT) {
             const proof = await file.readFile({ signal });
-            if (proof.length === info.size && vectorPayloadKind(proof) === "pdf") return proof;
+            if (proof.length === info.size && vectorPayloadKind(proof) === "pdf") prepared = proof;
           }
         } finally { await file.close(); }
       }
     }
-    const kind = vectorFileKind(bytes);
+    const kind = prepared ? "cdr" : vectorFileKind(bytes);
     if (kind === "pdf" && bytes.length > VECTOR_PDF_INPUT_LIMIT)
       throw new VectorConversionError("vector-input-limit", 413);
     if (kind === "eps" && page !== 1) throw new VectorConversionError("page", 400);
     bytes = unwrapEps(bytes);
     directory = await mkdtemp(join(tmpdir(), "oms-vector-"));
-    let input = join(directory, `input.${kind}`);
-    await writeFile(input, bytes, { mode: 0o600, signal });
+    let input = prepared ? join(directory, "input.pdf") : join(directory, `input.${kind}`);
+    await writeFile(input, prepared ?? bytes, { mode: 0o600, signal });
     if (kind === "cdr") {
-      input = await convertCdrPage(directory, input, page, signal);
+      if (!prepared) input = await convertCdrPage(directory, input, page, signal);
       // Draw already produced a bounded single-page PDF. Re-distilling artwork
       // without text can flatten curves into thousands of line segments.
       // Keep the outlining step for fonts and compressed object dictionaries.
-      const drawing = await readFile(input, { signal });
+      // Pre-rendered proofs can still contain live text. Outline it before editing.
+      const drawing = prepared ?? await readFile(input, { signal });
       if (!/\/(?:Type\s*\/Font|BaseFont|FontDescriptor|ObjStm)\b/.test(drawing.toString("latin1")))
         return drawing;
       page = 1;

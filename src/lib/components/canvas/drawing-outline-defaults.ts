@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { DefaultColorStyle, getDefaultColorTheme, type Editor, type JsonObject } from '@tldraw/tldraw';
 import { CAD_HAIRLINE_FALLBACK_MM, VECTOR_DEFAULT_PAINT, validVectorPaint, type VectorPaint } from './cad-paint';
 import { cadMmPerPixel, DEFAULT_CAD_SETTINGS, readCadSettings, validateCadSettings, type CadSettings } from './cad-settings';
@@ -88,7 +89,7 @@ export function applyOutlineDefaultsPlan(editor: Editor, plan: OutlineDefaultsPl
         Object.keys(defaults.outline).some(key => !OUTLINE_FIELDS.includes(key as any)) ||
         !validVectorPaint({ ...VECTOR_DEFAULT_PAINT, ...defaults.outline })) return false;
     const page = editor.getCurrentPage(), meta = { ...page.meta, [OUTLINE_DEFAULTS_META_KEY]: JSON.parse(JSON.stringify(defaults)) };
-    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(defaults).length > 1_900_000) return false;
+    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(defaults).length > drawingSaveBudget(editor)) return false;
     return drawingTransaction(editor, () => {
       assertCadEditable(editor);
       if (!canWriteCadSnapSettings(editor)) throw new CadOperationError('busy');

@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { CAD_APPEARANCE_TYPES } from './cad-shape-appearance';
 import { paintMetadata } from './cad-vector';
@@ -48,7 +49,7 @@ export function writeDrawingPaintBatch(editor: Editor, updates: { shape: TLShape
   const oldSize = updates.reduce((n, {shape}) => n + JSON.stringify(shape.meta).length, 0);
   const current = editor.store ? JSON.stringify(editor.store.getStoreSnapshot()).length : oldSize;
   const nextSize = current - oldSize + updates.reduce((n, {meta}) => n + JSON.stringify(meta).length, 0);
-  if (nextSize > 1_900_000 && nextSize >= current) return false;
+  if (nextSize > drawingSaveBudget(editor) && nextSize >= current) return false;
   return drawingTransaction(editor, () => {
     for (const {shape,meta} of updates) editor.updateShape({ id: shape.id, type: shape.type, meta });
     for (const {shape,meta} of updates) {

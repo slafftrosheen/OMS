@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { CAD_APPEARANCE_TYPES, cadAppearanceGeometry } from './cad-shape-appearance';
 import { vectorPaint, paintMetadata } from './cad-vector';
@@ -73,7 +74,7 @@ function proposed(editor:Editor,patch:OutlinePatch){
   });
   const before=editor.store?JSON.stringify(editor.store.getStoreSnapshot()).length:source.reduce((n,item)=>n+JSON.stringify(item.shape.meta).length,0);
   const after=before-source.reduce((n,item)=>n+JSON.stringify(item.shape.meta).length,0)+updates.reduce((n,item)=>n+JSON.stringify(item.meta).length,0);
-  if(after>1_900_000&&after>=before)throw new CadOperationError('limit');
+  if(after>drawingSaveBudget(editor)&&after>=before)throw new CadOperationError('limit');
   return {source,updates};
 }
 export function prepareOutlinePlan(editor:Editor,input:OutlineInput,settings:CadSettings):OutlinePlan {

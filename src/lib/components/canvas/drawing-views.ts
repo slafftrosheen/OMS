@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLPageId } from '@tldraw/tldraw';
 import { canMoveDrawingView, currentDrawingPose, showDrawingPose, type DrawingCameraPose } from './drawing-camera';
 import { drawingTransaction } from './drawing-commands';
@@ -70,7 +71,7 @@ export function changeDrawingViews(editor: Editor, snapshot: DrawingViews, chang
   return drawingTransaction(editor, () => {
     editor.updatePage({ id: page.id, meta });
     if (!unchanged(editor, { page: page.id, views })) throw new Error('View change refused');
-    if (change.kind !== 'delete' && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000)
+    if (change.kind !== 'delete' && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor))
       throw new Error('Drawing payload limit');
   });
 }

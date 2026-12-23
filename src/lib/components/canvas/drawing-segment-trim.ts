@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { createShapeId, getIndexBetween, type Editor, type TLShape } from '@tldraw/tldraw';
 import { closestArcParameter, type CadArcGeometry } from './cad-arc-geometry';
 import { contourSegments, cubicAt, curvePathData, mix, validContours, type CadContour } from './cad-curves';
@@ -235,7 +236,7 @@ export class DrawingSegmentTrim {
       const [replacement, ...extra] = this.replacements(review);
       if (editor.getCurrentPageShapeIds().size + extra.length > editor.options.maxShapesPerPage ||
           JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify([replacement, ...extra]).length -
-          JSON.stringify(source).length > 1_900_000) return false;
+          JSON.stringify(source).length > drawingSaveBudget(editor)) return false;
       const finish = retainCadSourceGroups(editor, source.parentId);
       let committed = false;
       try {

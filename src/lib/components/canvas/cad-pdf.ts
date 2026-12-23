@@ -9,7 +9,7 @@ import {
 import {
   CAD_CURVE_CONTOUR_LIMIT,
   CAD_CURVE_NODE_LIMIT,
-  CAD_PLAN_GEOMETRY_LIMITS,
+  CAD_PLAN_GEOMETRY_LIMITS, ORDER_IMPORT_LIMITS,
   nodeAt,
   curveBounds,
   validContours,
@@ -47,6 +47,7 @@ const rectangle = (x: number, y: number, w: number, h: number): CadContour => ({
   ].map(nodeAt),
 });
 export interface PdfVectorResources {
+  orderDrawing?: boolean;
   get: (id: string) => any;
   images?: Map<any, Omit<VectorRaster, "matrix">>;
 }
@@ -68,6 +69,7 @@ export function pdfOperatorsToVectors(
   viewport: { width: number; height: number; transform: number[] },
   resources?: PdfVectorResources,
 ): VectorDocument {
+  const limits = resources?.orderDrawing ? ORDER_IMPORT_LIMITS : CAD_PLAN_GEOMETRY_LIMITS;
   if (list.fnArray.length > 150000) throw new Error("limit");
   const rgb = (a: number[]) =>
     "#" +
@@ -100,8 +102,8 @@ export function pdfOperatorsToVectors(
     pendingClip: "evenodd" | "nonzero" | null = null,
     pathNodes = 0, total = 0, totalContours = 0;
   const addPathNode = () => {
-    if (++pathNodes > CAD_PLAN_GEOMETRY_LIMITS.maxNodes ||
-        contours.length > CAD_PLAN_GEOMETRY_LIMITS.maxContours)
+    if (++pathNodes > limits.maxNodes ||
+        contours.length > limits.maxContours)
       throw new Error("limit");
   };
   const point = (x: number, y: number) => transform(state.matrix, x, y);
@@ -206,8 +208,8 @@ export function pdfOperatorsToVectors(
     const count = cs.reduce((n, c) => n + c.nodes.length, 0);
     total += count;
     totalContours += cs.length;
-    if (total > CAD_PLAN_GEOMETRY_LIMITS.maxNodes ||
-        totalContours > CAD_PLAN_GEOMETRY_LIMITS.maxContours)
+    if (total > limits.maxNodes ||
+        totalContours > limits.maxContours)
       throw new Error("limit");
 
     let batches = [cs];
@@ -232,7 +234,7 @@ export function pdfOperatorsToVectors(
       }
       batches.push(batch);
     }
-    if (paths.length + batches.length > 512 ||
+    if (paths.length + batches.length > (resources?.orderDrawing ? 2000 : 512) ||
         batches.some(batch => !validContours(batch))) throw new Error("limit");
     for (const batch of batches)
       paths.push({ contours: structuredClone(batch), fillRule: rule, paint: structuredClone(paint) });

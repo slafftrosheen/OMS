@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { validatedDrawingPageSize } from './drawing-pages';
 import { getPrintInk } from './cad-print-ink';
 import { transformAppearance } from "./cad-appearance";
@@ -91,7 +92,7 @@ export function prepareVectorImport(
   }));
   const warnings = [...document.warnings];
   if (editor.store) {
-    const space = 1_900_000 - JSON.stringify(editor.store.getStoreSnapshot()).length;
+    const space = drawingSaveBudget(editor) - JSON.stringify(editor.store.getStoreSnapshot()).length;
     if (JSON.stringify(shapes).length > space) {
       if (!options.compactForSave || space <= 0) throw new CadOperationError("save-limit");
       // Keep the nodes and Bézier topology. Round anchors and handle deltas to

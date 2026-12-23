@@ -1,3 +1,4 @@
+import { DRAFT_COLUMNS } from '$lib/server/order/draft-columns';
 import type { SupabaseClient } from '@supabase/supabase-js';
 /**
  * Export API
@@ -156,7 +157,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 // All joins below are explicit. draft_orders has no direct FK to loading_days
 // and order_assignees uses draft_order_id + assignee_id, not assignees(email).
 async function fetchOrders(filters: any, supabase: SupabaseClient): Promise<any[]> {
-  let query = supabase.from('draft_orders').select('*').order('created_at', { ascending: false });
+  let query = supabase.from('draft_orders').select(DRAFT_COLUMNS).order('created_at', { ascending: false });
   if (filters.status) query = query.eq('status', filters.status);
   if (filters.client) query = query.ilike('client', `%${filters.client}%`);
   if (filters.dateFrom) query = query.gte('created_at', filters.dateFrom);

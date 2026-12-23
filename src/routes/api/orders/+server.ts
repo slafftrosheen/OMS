@@ -1,3 +1,4 @@
+import { DRAFT_COLUMNS } from '$lib/server/order/draft-columns';
 // src/routes/api/orders/+server.ts
 // NOTE: This endpoint now uses the 'draft_orders' table which is the primary orders table
 // in the system. The 'orders' table may not exist or may be a view.
@@ -25,7 +26,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     // Use draft_orders table - this is the primary orders table
     let query = supabase
       .from('draft_orders')
-      .select('*', { count: 'exact' });
+      .select(DRAFT_COLUMNS, { count: 'exact' });
 
     // Apply filters
     if (status) query = query.eq('status', status);

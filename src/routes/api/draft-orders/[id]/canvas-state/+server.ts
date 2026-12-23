@@ -1,3 +1,4 @@
+import { ORDER_CANVAS_LIMIT } from '$lib/order/canvas-limits';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { canEditDraft } from '$lib/server/order/draft-contract';
@@ -29,7 +30,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
     // Prevent oversized shared snapshots or embedding private discussion
     // messages into a public production drawing.
     const raw = await request.text();
-    if (raw.length > 2_000_000) throw error(413, 'Canvas snapshot too large');
+    if (raw.length > ORDER_CANVAS_LIMIT) throw error(413, 'Canvas snapshot too large');
     let body: any;
     try { body = JSON.parse(raw); } catch { throw error(400, 'Invalid Canvas JSON'); }
     const versioned = splitVersionedOrderPayload(body);

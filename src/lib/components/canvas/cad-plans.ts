@@ -1,9 +1,10 @@
+import { drawingSaveBudget, isOrderDrawing } from './drawing-budget';
 import { validVectorPaint } from './cad-paint';
 import { createShapeId, getIndicesBetween, type Editor, type TLParentId, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { DRAWING_PAGE_SIZE_KEY, validatedDrawingPageSize, type DrawingPageSize } from './drawing-pages';
 import { cadMmPerPixel, readCadSettings, validateCadSettings, type CadSettings } from './cad-settings';
-import { CAD_PLAN_GEOMETRY_LIMITS, curveBounds, validContours, type CadContour } from './cad-curves';
+import { ORDER_IMPORT_LIMITS, CAD_PLAN_GEOMETRY_LIMITS, curveBounds, validContours, type CadContour } from './cad-curves';
 import { retainCadSourceGroups } from './cad-source-groups';
 import { applyProductionLayerDefinitions, type ProductionLayer } from './cad-production-layers';
 
@@ -75,9 +76,9 @@ export function assertCadEditable(editor: Editor, ids: string[] = []): void {
 }
 /** The preview of many independent shapes has a separate aggregate budget.
  * Each persisted Bézier shape still has the ordinary per-object limits. */
-export function validCadPlanContours(contours: CadContour[], shapes?: CadPlannedShape[]): boolean {
+export function validCadPlanContours(contours: CadContour[], shapes?: CadPlannedShape[], orderDrawing = false): boolean {
   if (!shapes) return validContours(contours);
-  return validContours(contours, CAD_PLAN_GEOMETRY_LIMITS) &&
+  return validContours(contours, orderDrawing ? ORDER_IMPORT_LIMITS : CAD_PLAN_GEOMETRY_LIMITS) &&
     shapes.every(shape => shape.type !== 'cad-bezier' || validContours(shape.props.contours as CadContour[]));
 }
 
@@ -87,7 +88,7 @@ export function makeCadPlan(
   contours: CadContour[],
   options: Partial<CadPlan> = {}
 ): CadPlan {
-  if (!validateCadSettings(settings) || !validCadPlanContours(contours, options.shapes)) throw new CadOperationError('geometry');
+  if (!validateCadSettings(settings) || !validCadPlanContours(contours, options.shapes, isOrderDrawing(editor))) throw new CadOperationError('geometry');
   const bounds = curveBounds(contours),
     factor = cadMmPerPixel(settings);
   return {
@@ -137,7 +138,7 @@ export function applyCadPlan(editor: Editor, plan: CadPlan, onCreated?: (ids: TL
     editor.setCurrentTool('select');
     assertCadEditable(editor, plan.sourceIds);
     if (plan.blocked) return false;
-    if (plan.revision !== cadRevision(editor) || !validCadPlanContours(plan.contours, plan.shapes)) return false;
+    if (plan.revision !== cadRevision(editor) || !validCadPlanContours(plan.contours, plan.shapes, isOrderDrawing(editor))) return false;
     let sourceSheet: DrawingPageSize | null = null;
     if (plan.sourceSheet !== undefined) {
       const settings = readCadSettings(editor);
@@ -177,11 +178,11 @@ export function applyCadPlan(editor: Editor, plan: CadPlan, onCreated?: (ids: TL
       return false;
     if(shapes.some(s=>s.meta?.omsVectorPaint && !validVectorPaint(s.meta.omsVectorPaint)))return false;
     if (shapes.some(s => s.opacity !== undefined && (!Number.isFinite(s.opacity) || s.opacity < 0 || s.opacity > 1))) return false;
-    // Shared order/idea documents have a 2 MB persistence limit. Embedded PDF
+    // Check the destination budget before attempting the edit. Embedded PDF
     // bitmaps must fail before mutation, rather than create an unsaveable board.
     if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shapes).length +
         (groupRecord ? JSON.stringify(groupRecord).length : 0) +
-        (plan.productionLayers ? JSON.stringify(plan.productionLayers).length : 0) > 1_900_000) return false;
+        (plan.productionLayers ? JSON.stringify(plan.productionLayers).length : 0) > drawingSaveBudget(editor)) return false;
     const anchorCounts = new Map<TLShapeId, number>();
     for (const shape of shapes) {
       if (shape.aboveSourceId && (plan.placement || grouped)) return false;
@@ -256,7 +257,7 @@ export function applyCadPlan(editor: Editor, plan: CadPlan, onCreated?: (ids: TL
         onCreated?.(ids);
         // Check the size after native defaults, grouping and layer policies have been applied.
         if ((grouped || placements.size || plan.productionLayers || sourceSheet || onCreated) &&
-            editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000)
+            editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor))
           throw new CadOperationError('save-limit');
         if ((grouped || placements.size) && editor.getCurrentPageShapeIds().size > editor.options.maxShapesPerPage)
           throw new CadOperationError('capacity');

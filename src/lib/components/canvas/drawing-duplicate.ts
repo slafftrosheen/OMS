@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShape, TLShapeId } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
 import { CAD_MAX_COORDINATE, canvasLengthToUnit, unitLengthToCanvas, validCadPoint, type CadPoint, type CadSettings } from './cad-settings';
@@ -9,9 +10,8 @@ import { canWriteCadSnapSettings } from './cad-snap-settings';
 
 export const DRAWING_DUPLICATE_META_KEY = 'omsDuplicate';
 export const DEFAULT_DRAWING_DUPLICATE_OFFSET: Readonly<CadPoint> = { x: 24, y: 24 };
-const MAX_DRAWING_BYTES = 1_900_000;
 export function drawingCopyFitsDocument(editor: Editor): boolean {
-  return !editor.store || JSON.stringify(editor.store.getStoreSnapshot()).length <= MAX_DRAWING_BYTES;
+  return !editor.store || JSON.stringify(editor.store.getStoreSnapshot()).length <= drawingSaveBudget(editor);
 }
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-7, Math.abs(b) * 1e-10);
 const sameIds = (a: readonly TLShapeId[], b: readonly TLShapeId[]) => {
@@ -72,7 +72,7 @@ export function writeDrawingDuplicateOffset(editor: Editor, offset: CadPoint): b
   const page = editor.getCurrentPage(), next = { version: 1, x: offset.x, y: offset.y };
   const meta = { ...page.meta, [DRAWING_DUPLICATE_META_KEY]: next };
   if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length +
-      JSON.stringify(meta).length - JSON.stringify(page.meta).length > MAX_DRAWING_BYTES) return false;
+      JSON.stringify(meta).length - JSON.stringify(page.meta).length > drawingSaveBudget(editor)) return false;
   const changed = JSON.stringify(page.meta[DRAWING_DUPLICATE_META_KEY]) !== JSON.stringify(next);
   if (changed && !drawingTransaction(editor, () => {
     editor.updatePage({ id: page.id, meta });
@@ -162,7 +162,7 @@ function validateCopy(editor: Editor, roots: TLShapeId[], offset: CadPoint, crea
     const shape = editor.getShape(id)!, origin = editor.getShapePageTransform(shape).point();
     if (!validCadPoint(editor.getPointInParentSpace(shape, { x: origin.x + offset.x, y: origin.y + offset.y }))) return null;
   }
-  if (!created && editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shapes).length > MAX_DRAWING_BYTES) return null;
+  if (!created && editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shapes).length > drawingSaveBudget(editor)) return null;
   return shapes;
 }
 

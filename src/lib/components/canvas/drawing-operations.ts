@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { getCadSelectionPageBounds, getCadShapePageBounds } from './cad-bounds';
@@ -384,7 +385,7 @@ export function applyRepeatGrid(editor: Editor, plan: RepeatGridPlan): Result<nu
       }
       created.push(...copied);
     }
-    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new Error('Drawing payload limit');
+    if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor)) throw new Error('Drawing payload limit');
     editor.setSelectedShapes([...fresh.roots, ...created]);
   });
   editor.setCamera(camera);

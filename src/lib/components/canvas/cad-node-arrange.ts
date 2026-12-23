@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor } from '@tldraw/tldraw';
 import type { CadBezierShape } from './shapes/CadBezierShape';
 import { validContours, mapContours, type CadContour } from './cad-curves';
@@ -163,7 +164,7 @@ export function prepareNodeArrange(editor:Editor,options:NodeArrangeOptions):Nod
   const sourceContours=mapContours(shape.props.contours,p=>matrix.applyToPoint(p)),result=mapContours(contours,p=>matrix.applyToPoint(p));
   if(!validContours(contours)||!validContours(sourceContours)||!validContours(result))throw Error('bounds');
   if (line) checkLineResult(result, nodes, line.start, line.end);
-  if(editor.store&&JSON.stringify(editor.store.getStoreSnapshot()).length+JSON.stringify(contours).length-JSON.stringify(shape.props.contours).length>1_900_000)throw Error('limit');
+  if(editor.store&&JSON.stringify(editor.store.getStoreSnapshot()).length+JSON.stringify(contours).length-JSON.stringify(shape.props.contours).length>drawingSaveBudget(editor))throw Error('limit');
   return {revision:cadRevision(editor),selected:structuredClone(nodes),options:structuredClone(options),source:sourceContours,result,contours,moved,pivot:transform?.pivot,
     ...(line ? { line: { start: line.start, end: line.end } } : {})};
 }

@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { getDefaultColorTheme, type Editor, type TLShapeId } from '@tldraw/tldraw';
 import { assertCadEditable, cadRevision, CadOperationError } from './cad-plans';
 import { mapContours, validContours, type CadBezierNode, type CadContour } from './cad-curves';
@@ -138,7 +139,7 @@ function freshSource(editor: Editor, captured: CadFreehandContinuation) {
 function capacity(editor: Editor, shape: CadBezierShape, contours: CadContour[]) {
   if (!validContours(contours)) throw fail('freehand-limit');
   const replacement = { ...shape, props: { ...shape.props, contours } };
-  if (JSON.stringify(editor.store.getStoreSnapshot()).length - JSON.stringify(shape).length + JSON.stringify(replacement).length > 1_900_000)
+  if (JSON.stringify(editor.store.getStoreSnapshot()).length - JSON.stringify(shape).length + JSON.stringify(replacement).length > drawingSaveBudget(editor))
     throw fail('freehand-limit');
 }
 

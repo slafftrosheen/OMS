@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import ClipperLib from 'clipper-lib';
 import { atom, createShapeId, type Editor } from '@tldraw/tldraw';
 import { curveBounds, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
@@ -240,7 +241,7 @@ export function applyCadFreehandPlan(editor: Editor, plan: CadFreehandPlan): boo
     const id = createShapeId(), shape = { id, type: 'cad-bezier' as const, parentId: editor.getCurrentPageId(), x: normalize ? bounds.x : 0, y: normalize ? bounds.y : 0, rotation: 0,
       opacity: plan.opacity, props: { contours, fillRule: 'nonzero' as const, color: 'black' as const },
       meta: { omsObjectName: plan.options.mode === 'calligraphy' ? 'Calligraphic ink' : plan.options.mode === 'ink' ? 'Pressure ink' : 'Freehand curve', omsVectorPaint: paintMetadata(plan.geometry.paint) } };
-    if (JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shape).length > 1_900_000) return false;
+    if (JSON.stringify(editor.store.getStoreSnapshot()).length + JSON.stringify(shape).length > drawingSaveBudget(editor)) return false;
     return drawingTransaction(editor, () => {
       editor.createShape(shape);
       const saved = editor.getShape(id);

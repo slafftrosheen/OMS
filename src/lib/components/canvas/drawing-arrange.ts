@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { Box, type Editor, type TLShape, type TLShapeId } from '@tldraw/tldraw';
 import { getCadShapePageBounds } from './cad-bounds';
 import { CAD_PROJECTION_LIMIT, getCadShapePageProjection, type CadProjectionRange } from './cad-projected-bounds';
@@ -316,7 +317,7 @@ export function applyArrangementTranslations(editor: Editor, revision: string,
         if (support.some(range => Math.abs((options.alignment === 'start' ? range.min : range.max) - target) > 1e-6))
           throw new CadOperationError('arrangeFailed');
       }
-      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new CadOperationError('arrangeBounds');
+      if (editor.store && JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor)) throw new CadOperationError('arrangeBounds');
     });
   } catch { return false; }
 }

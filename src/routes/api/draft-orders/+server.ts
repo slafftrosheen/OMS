@@ -1,3 +1,4 @@
+import { DRAFT_COLUMNS } from '$lib/server/order/draft-columns';
 // src/routes/api/draft-orders/+server.ts
 import { json, type RequestHandler } from '@sveltejs/kit';
 import { getPagination } from '$lib/server/pagination';
@@ -25,7 +26,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     // Simplified query without embedded profiles join
     const { data: orders, count, error: fetchError } = await locals.supabase
       .from('draft_orders')
-      .select('*', { count: 'exact' })
+      .select(DRAFT_COLUMNS, { count: 'exact' })
       .neq('status', 'CANCELLED')
       .range(offset, offset + limit - 1)
       .order('created_at', { ascending: false });

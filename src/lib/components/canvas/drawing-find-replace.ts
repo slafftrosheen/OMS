@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShapeId, TLTextShape } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { fontSupportsText, getLoadedDrawingFont, getShapeDrawingFontId } from './drawing-fonts';
@@ -117,7 +118,7 @@ export function applyDrawingTextReplacement(editor: Editor, plan: DrawingTextSea
               current.props[key as keyof TLTextShape['props']] !== change.shape.props[key as keyof TLTextShape['props']]))
           throw new Error('failed');
       }
-      if (JSON.stringify(editor.store.getStoreSnapshot()).length > 1_900_000) throw new Error('saveLimit');
+      if (JSON.stringify(editor.store.getStoreSnapshot()).length > drawingSaveBudget(editor)) throw new Error('saveLimit');
     });
     return applied ? { ok: true, value: changes.reduce((sum, change) => sum + change.count, 0) } : { ok: false, error: 'failed' };
   } catch (error) { return failure(error); }

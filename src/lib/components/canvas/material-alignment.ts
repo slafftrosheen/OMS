@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor, TLShapeId } from '@tldraw/tldraw';
 import { curveBounds, mapContours } from './cad-curves';
 import { multiplyMatrix, transformAppearance, type VectorMatrix } from './cad-appearance';
@@ -13,7 +14,6 @@ import { drawingTransaction } from './drawing-commands';
 const MAX_SELECTION = 50;
 const MAX_NODES = 12000;
 const MAX_PLACEMENTS = 10000;
-const MAX_SNAPSHOT = 1_900_000;
 type MaterialSource = ReturnType<typeof materialTextureSource>;
 type Change = { id: TLShapeId; paint: VectorPaint };
 export interface MaterialAlignmentPlan {
@@ -73,7 +73,7 @@ function updates(editor: Editor, changes: Change[]) {
 function assertSaveBudget(editor: Editor, changes: Change[]) {
   const current = JSON.stringify(editor.store?.getStoreSnapshot() ?? editor.getCurrentPageShapesSorted()).length;
   const delta = updates(editor, changes).reduce((n, u) => n + JSON.stringify(u.meta).length - JSON.stringify(editor.getShape(u.id)!.meta).length, 0);
-  if (current + delta > MAX_SNAPSHOT && delta > 0) throw new Error('save-limit');
+  if (current + delta > drawingSaveBudget(editor) && delta > 0) throw new Error('save-limit');
 }
 
 /** Copy the source's page-space tile mapping into each target's local space.

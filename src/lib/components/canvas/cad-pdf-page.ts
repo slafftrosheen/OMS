@@ -4,6 +4,7 @@ import { encodePdfRaster } from "./cad-raster";
 import { pdfOperatorsToVectors } from "./cad-pdf";
 
 export type PdfImportOptions = {
+  orderDrawing?: boolean;
   store?: (file: File) => Promise<{ id: string; url: string }>;
   mode?: "auto" | "editable" | "appearance";
   dpi?: number;
@@ -138,7 +139,7 @@ export async function readVectorPdfPage(
   if (options.mode === "auto") {
     let scan;
     try {
-      scan = pdfOperatorsToVectors(list, pdfjs.OPS, viewport, { get });
+      scan = pdfOperatorsToVectors(list, pdfjs.OPS, viewport, { get, orderDrawing: options.orderDrawing });
     } catch (error) {
       if (
         (error as Error).message === "limit" ||
@@ -196,6 +197,7 @@ export async function readVectorPdfPage(
   }
   const document = pdfOperatorsToVectors(list, pdfjs.OPS, viewport, {
     get,
+    orderDrawing: options.orderDrawing,
     images,
   });
   document.warnings = [...new Set([...document.warnings, ...imageWarnings])];

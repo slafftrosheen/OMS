@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import type { Editor } from '@tldraw/tldraw';
 import { CAD_CURVE_NODE_LIMIT, CAD_FLATTEN_LIMIT, arcContour, cubicAt, curveBounds, flattenContours, mapContours, nodeAt, validContours, type CadContour } from './cad-curves';
 import { cadMmPerPixel, validateCadSettings, CAD_MAX_COORDINATE, type CadPoint, type CadSettings } from './cad-settings';
@@ -226,7 +227,7 @@ export function applyNodeCorner(editor: Editor, plan: CadNodeCornerPlan): boolea
     if (editor.store) {
       const currentSize = JSON.stringify(editor.store.getStoreSnapshot()).length;
       const oldSize = JSON.stringify((shapes[0] as CadBezierShape).props.contours).length;
-      if (currentSize - oldSize + serialized.length > 1_900_000) return false;
+      if (currentSize - oldSize + serialized.length > drawingSaveBudget(editor)) return false;
     }
     const success = drawingTransaction(editor, () => {
       editor.updateShapes([{ id: shapes[0].id, type: 'cad-bezier', props: { contours: edit.localContours } }]);

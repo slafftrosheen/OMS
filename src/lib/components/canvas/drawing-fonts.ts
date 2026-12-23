@@ -1,3 +1,4 @@
+import { drawingSaveBudget } from './drawing-budget';
 import { DefaultFontStyle, type Editor, type TLShape, type TLShapeId, type TLTextShape } from '@tldraw/tldraw';
 import { drawingTransaction } from './drawing-commands';
 import { canFormatDrawingText } from './drawing-text-formatting';
@@ -130,7 +131,7 @@ function mergeFontBatch(editor: Editor, fonts: DrawingFont[]): DrawingFont[] {
   const merged = [...byId.values()];
   if (merged.length > MAX_DRAWING_FONTS || merged.reduce((n, f) => n + f.bytes, 0) > MAX_DRAWING_FONTS_BYTES) return fail('font-limit');
   const payloadBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
-  if (payloadBytes(editor.store.getStoreSnapshot()) + payloadBytes(merged) - payloadBytes(current) + 128 > 1_900_000) return fail('font-save-limit');
+  if (payloadBytes(editor.store.getStoreSnapshot()) + payloadBytes(merged) - payloadBytes(current) + 128 > drawingSaveBudget(editor)) return fail('font-save-limit');
   return merged;
 }
 /** Validate the entire batch before one document mutation. A bad file never
