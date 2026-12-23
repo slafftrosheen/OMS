@@ -3,8 +3,8 @@
   import { locale } from 'svelte-i18n';
   import { filePreviewKind, filePreviewLabels, filePreviewUrl } from './file-preview';
 
-  let { src, name, mime, file, downloadUrl }: {
-    src: string; name: string; mime?: string | null; file?: File; downloadUrl?: string;
+  let { src, name, mime, file, downloadUrl, autoRender = false }: {
+    src: string; name: string; mime?: string | null; file?: File; downloadUrl?: string; autoRender?: boolean;
   } = $props();
   const source = $derived(filePreviewUrl(src, !!file));
   const download = $derived(filePreviewUrl(downloadUrl || src, !!file));
@@ -43,7 +43,7 @@
         {#await import('./VectorFilePreview.svelte')}
           <p role="status">{labels.loading}</p>
         {:then viewer}
-          <viewer.default source={file || source} {kind} {name} {download} />
+          <viewer.default source={file || source} {kind} {name} {download} {autoRender} />
         {:catch}
           <p role="alert">{labels.failed}</p>
           {#if download}<a href={download} download={name}>{labels.download}</a>{/if}

@@ -4,7 +4,36 @@ import { MAX_CDR_PAGE, openCdrPages } from '../components/canvas/cad-cdr-file';
 import { previewSlices, readPreviewBlob } from './preview-source';
 
 export async function openSavedCdrPages(source: File | string, signal: AbortSignal) {
-  return openCdrPages(await previewSlices(source, VECTOR_CONVERSION_LIMIT, signal), signal);
+  const slices = await previewSlices(source, VECTOR_CONVERSION_LIMIT, signal);
+  if (slices.size >= 56 && slices.size <= VECTOR_CONVERSION_LIMIT &&
+      await (await slices.read(0, 4)).text() === 'RIFF') {
+    // Read the full drawing only for an OMS-produced CDR, never for a generic RIFF file.
+    const header = await (await slices.read(0, Math.min(256, slices.size))).text();
+    const { NATIVE_CDR_PRODUCER } = await import('../components/canvas/cad-native-cdr');
+    if (!header.includes(NATIVE_CDR_PRODUCER)) return null;
+    const { readNativeCdrFile } = await import('../components/canvas/cad-native-cdr-reader');
+    const native = await readNativeCdrFile(await slices.read(0, slices.size));
+    signal.throwIfAborted();
+    if (!native) return null;
+    const blob = await nativeProof(native.document);
+    return { pages: [1], pageCount: 1, async thumbnail(page: number, owner: AbortSignal) {
+      signal.throwIfAborted(); owner.throwIfAborted();
+      return page === 1 ? {blob, cover: false} : null;
+    }};
+  }
+  return openCdrPages(slices, signal);
+}
+
+// Build an image only from decoded numbers and native paint, never embedded source markup.
+async function nativeProof(doc: import('../components/canvas/cad-paint').VectorDocument) {
+  const { curvePathData } = await import('../components/canvas/cad-curves');
+  const color = (value: string) => /^#[a-f0-9]{6}$/i.test(value) ? value : 'none';
+  const paths = doc.paths.map(({contours, paint, fillRule}) =>
+    `<path d="${curvePathData(contours)}" fill="${color(paint.fill)}" fill-rule="${fillRule}" ` +
+    `stroke="${color(paint.stroke)}" stroke-linecap="${paint.lineCap}" stroke-linejoin="${paint.lineJoin}" ` +
+    (paint.hairline ? 'stroke-width="1" vector-effect="non-scaling-stroke"/>' : `stroke-width="${paint.strokeWidth}"/>`));
+  return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${doc.width} ${doc.height}">`,
+    '<rect width="100%" height="100%" fill="white"/>', ...paths, '</svg>'], {type: 'image/svg+xml'});
 }
 
 /** Each viewer retains its bounded original only after an explicit render.
@@ -19,9 +48,11 @@ export function createVectorRenderer(source: File | string, kind: 'eps' | 'cdr')
       signal.throwIfAborted();
       original = new File([blob], 'preview.' + kind, { type: kind === 'eps' ? 'application/postscript' : 'application/vnd.corel-draw' });
     }
-    const { bytes } = await readVectorDrawingFile(original, page, false, signal);
+    const result = await readVectorDrawingFile(original, page, false, signal);
     signal.throwIfAborted();
-    return new Blob([bytes], { type: 'application/pdf' });
+    if ('nativeCdr' in result && result.nativeCdr) return nativeProof(result.document);
+    if (!('bytes' in result) || !result.bytes?.length) throw new Error('vector-response');
+    return new Blob([result.bytes], { type: 'application/pdf' });
   };
 }
 

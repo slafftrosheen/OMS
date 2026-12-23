@@ -1,5 +1,6 @@
 <script lang="ts">
   import {prepareCreationCanvas,creationCanvasFilePockets,updateCreationCanvasPockets} from '$lib/order/creation-canvas';
+  import AttachmentNavigation from '$lib/files/AttachmentNavigation.svelte';
   import FilePreview from '$lib/files/FilePreview.svelte';
   import { filePreviewKind } from '$lib/files/file-preview';
   import { CDR_SOURCE_MAX_BYTES } from '$lib/files/cdr-source-limits';
@@ -1076,8 +1077,8 @@
                   tabindex="0"
                 >
                   <div class="file-list-icon">
-                    {#if fileItem.type === 'pdf'}
-                      <Icon name="file-text" size="md" />
+                    {#if ['dxf','eps','cdr','pdf','xlsx','docx'].includes(fileItem.type)}
+                      <span class="file-format">{fileItem.type.toUpperCase()}</span>
                     {:else if fileItem.type === 'image'}
                       <Icon name="image" size="md" />
                     {:else}
@@ -1119,11 +1120,16 @@
         {#if selectedFileIndex !== null && uploadedFiles[selectedFileIndex]}
           {@const selectedFile = uploadedFiles[selectedFileIndex]}
           <div class="preview-header">
-            <span class="preview-filename">{selectedFile.file.name}</span>
+            <span class="preview-filename" title={selectedFile.file.name}>{selectedFile.file.name}</span>
+            {#if uploadedFiles.length > 1}
+              {@const current = selectedFileIndex}
+              <AttachmentNavigation name={selectedFile.file.name} position={current+1} total={uploadedFiles.length}
+                previous={current > 0} next={current + 1 < uploadedFiles.length} move={step => selectFile(current + step)} />
+            {/if}
           </div>
           <div class="preview-container">
             {#key selectedFile.uploadId}
-              <FilePreview src={selectedFile.url} name={selectedFile.file.name} mime={selectedFile.file.type}
+              <FilePreview autoRender src={selectedFile.url} name={selectedFile.file.name} mime={selectedFile.file.type}
                 file={selectedFile.file} downloadUrl={selectedFile.url} />
             {/key}
           </div>
@@ -2248,6 +2254,13 @@
   .file-list-actions { grid-column:1 / -1;width:100%;justify-content:flex-end;opacity:1; }
   .file-list-item:focus-within .file-list-actions { opacity:1; }
   .preview-section { background:var(--bg-2);border-radius:var(--radius-md); }
+  .file-format { display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;color:var(--accent-1,var(--ink-primary)); }
+  .preview-header :global(.navigation) { margin-inline-end:0; }
+  .file-list-actions { flex-wrap:wrap; }
+  .file-list-actions select { max-width:min(100%,140px); }
+  .preview-container:has(:global([data-preview-kind="dxf"],[data-preview-kind="cdr"],[data-preview-kind="eps"])) {
+    padding:var(--space-xs);align-items:flex-start;
+  }
   .preview-container { padding:var(--space-lg);min-height:260px; }.client-delivery-row { min-width:0; }
   .form-group input,.form-group textarea { color:var(--ink-primary);background:var(--bg-1);
     border:1px solid var(--border);min-height:42px;max-width:100%;border-radius:var(--radius-sm); }

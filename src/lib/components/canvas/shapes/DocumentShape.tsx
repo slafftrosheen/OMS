@@ -2,6 +2,7 @@ import React, { useContext, useState } from 'react';
 import { base } from '$app/paths';
 import { useToolkitText } from '../use-toolkit-text';
 import { PdfPreview } from './PdfPreview';
+import { VectorDocumentPreview } from './VectorDocumentPreview';
 import {DxfDocumentPreview} from './DxfDocumentPreview';
 import { filePreviewKind, filePreviewUrl } from '$lib/files/file-preview';
 import { CanvasCardPreviewContext, canvasCardPreviewFile } from '../canvas-document-file';
@@ -80,6 +81,9 @@ export class DocumentShapeUtil extends BaseBoxShapeUtil<DocumentShape> {
         };
 
         const renderBody = () => {
+            if ((kind === 'cdr' || kind === 'eps') && file) {
+                return <VectorDocumentPreview key={file.src} file={file} kind={kind} />;
+            }
             if (kind === 'dxf' && url) {
                 return <div data-drawing-native-wheel style={{flex:1,minHeight:0,display:'flex',flexDirection:'column'}} onPointerDown={stop} onKeyDown={stop} onWheel={stop}>
                     <DxfDocumentPreview url={url} title={title}/>

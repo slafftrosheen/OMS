@@ -8,6 +8,9 @@
  * Drag-and-drop photo uploader with preview and metadata entry
  */
 
+import { onDestroy } from 'svelte';
+import { filePreviewKind } from '$lib/files/file-preview';
+import FilePreviewDialog from '$lib/files/FilePreviewDialog.svelte';
 import Icon from '$lib/ui/Icon.svelte';
 import { notifications } from '$lib/notify/store';
 
@@ -16,7 +19,7 @@ let {
   station,
   stationLogId = null,
   maxFiles = 5,
-  accept = 'image/jpeg,image/png,image/webp,application/pdf',
+  accept = 'image/jpeg,image/png,image/webp,application/pdf,.jpeg,.jpg,.png,.webp,.pdf,.dxf,.dfx,.cdr,.eps',
   onuploaded
 }: {
   orderId: string;
@@ -30,6 +33,12 @@ let {
 let files: File[] = $state([]);
 let previews: string[] = $state([]);
 let uploading = $state(false);
+let opened = $state<File | null>(null);
+function clearSelection() {
+  previews.forEach(url => URL.revokeObjectURL(url));
+  files = []; previews = []; opened = null;
+}
+onDestroy(clearSelection);
 let uploadProgress = $state(0);
 let dragOver = $state(false);
 
@@ -44,8 +53,7 @@ const typeOptions = [
   { value: 'damage_report', label: 'Damage Report' },
   { value: 'quality_check', label: 'Quality Check' },
   { value: 'progress', label: 'Progress Update' },
-  { value: 'rework_doc', label: 'Rework Documentation' },
-  { value: 'other', label: 'Other' }
+  { value: 'rework_doc', label: 'Rework Documentation' }
 ];
 
 function handleDrop(event: DragEvent) {
@@ -60,41 +68,38 @@ function handleFileSelect(event: Event) {
   const input = event.target as HTMLInputElement;
   const selectedFiles = Array.from(input.files || []);
   addFiles(selectedFiles);
+  input.value = '';
 }
 
 function addFiles(newFiles: File[]) {
+  if (uploading) return;
   if (files.length + newFiles.length > maxFiles) {
     notifications.warning(`Maximum ${maxFiles} files allowed`);
     return;
   }
 
   for (const file of newFiles) {
-    if (!accept.split(',').includes(file.type)) {
+    const types = accept.toLowerCase().split(',').map(t => t.trim());
+    if (!types.includes(file.type.toLowerCase()) && !types.includes('.'+file.name.split('.').pop()?.toLowerCase())) {
       notifications.error(`Invalid file type: ${file.type}`);
       continue;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
+    if (!file.size || file.size > 10 * 1024 * 1024) {
       notifications.warning(`File too large: ${file.name} (max 10MB)`);
       continue;
     }
 
     files = [...files, file];
 
-    // Generate preview for images
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        previews = [...previews, e.target?.result as string];
-      };
-      reader.readAsDataURL(file);
-    } else {
-      previews = [...previews, ''];
-    }
+    // Keep thumbnails in input order even when large images decode later.
+    previews = [...previews, URL.createObjectURL(file)];
   }
 }
 
 function removeFile(index: number) {
+  if (opened === files[index]) opened = null;
+  URL.revokeObjectURL(previews[index]);
   files = files.filter((_, i) => i !== index);
   previews = previews.filter((_, i) => i !== index);
 }
@@ -108,8 +113,8 @@ async function handleUpload() {
   uploading = true;
   uploadProgress = 0;
 
+  const uploadedAttachments = [];
   try {
-    const uploadedAttachments = [];
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
@@ -142,14 +147,18 @@ async function handleUpload() {
     onuploaded?.({ attachments: uploadedAttachments });
     
     // Reset form
-    files = [];
-    previews = [];
+    clearSelection();
     caption = '';
     notes = '';
     tags = '';
     attachmentType = 'photo';
 
   } catch (err) {
+    // A partial retry must not duplicate the files already saved.
+    if (uploadedAttachments.length) {
+      for (let i=0; i<uploadedAttachments.length; i++) removeFile(0);
+      onuploaded?.({ attachments: uploadedAttachments });
+    }
     console.error('Upload error:', err);
     notifications.error(err instanceof Error ? err.message : 'Upload failed');
   } finally {
@@ -180,12 +189,12 @@ function handleDragLeave() {
     aria-label="Drop files here or click to browse"
   >
     <Upload size={48} />
-    <p class="drop-text">Drop photos here or click to browse</p>
-    <p class="drop-hint">Max {maxFiles} files, 10MB each (JPEG, PNG, WebP, PDF)</p>
+    <p class="drop-text">Drop photos or drawings here or click to browse</p>
+    <p class="drop-hint">Max {maxFiles} files, 10MB each (JPEG, PNG, WebP, PDF, DXF, CDR, EPS)</p>
     <input
       type="file"
       multiple
-      {accept}
+      {accept} disabled={uploading}
       onchange={handleFileSelect}
       aria-label="Select files"
     />
@@ -196,17 +205,17 @@ function handleDragLeave() {
       {#each files as file, i (i)}
         <div class="file-item" role="listitem">
           <div class="file-preview">
-            {#if previews[i]}
+            {#if filePreviewKind(file.name, file.type) === 'image'}
               <img src={previews[i]} alt={file.name} />
             {:else}
               <FileText size={32} />
             {/if}
           </div>
           <div class="file-info">
-            <span class="file-name">{file.name}</span>
+            <button type="button" class="file-name" aria-haspopup="dialog" onclick={() => opened = file}>{file.name}</button>
             <span class="file-size">{(file.size / 1024).toFixed(1)} KB</span>
           </div>
-          <button
+          <button type="button"
             class="remove-btn"
             onclick={() => removeFile(i)}
             aria-label="Remove {file.name}"
@@ -273,10 +282,10 @@ function handleDragLeave() {
           </div>
         </div>
       {:else}
-        <button class="btn-secondary" onclick={() => { files = []; previews = []; }}>
+        <button type="button" class="btn-secondary" onclick={clearSelection} disabled={uploading}>
           Cancel
         </button>
-        <button class="btn-primary" onclick={handleUpload}>
+        <button type="button" class="btn-primary" onclick={handleUpload}>
           <Upload size={16} />
           Upload {files.length} {files.length === 1 ? 'File' : 'Files'}
         </button>
@@ -284,6 +293,11 @@ function handleDragLeave() {
     </div>
   {/if}
 </div>
+
+{#if opened && previews[files.indexOf(opened)]}
+  <FilePreviewDialog name={opened.name} file={opened} mime={opened.type}
+    src={previews[files.indexOf(opened)]} onClose={() => opened = null} />
+{/if}
 
 <style>
   .photo-upload {

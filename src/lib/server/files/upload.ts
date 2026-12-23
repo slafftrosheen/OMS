@@ -89,7 +89,8 @@ export async function uploadOrderFile(request: Request, locals: App.Locals) {
     requestId = requestValue.toLowerCase();
   }
   const buffer=Buffer.from(await candidate.arrayBuffer());
-  const originalName = candidate.name.slice(0, 255);
+  const originalName = candidate.name.length <= 255 ? candidate.name :
+    candidate.name.slice(0, 254 - metadata.extension.length) + '.' + metadata.extension;
   if (!matchesOrderFileSignature(metadata.extension,buffer.subarray(0,4096))) {
     throw kitError(415,'File contents do not match the declared image/PDF/archive format');
   }

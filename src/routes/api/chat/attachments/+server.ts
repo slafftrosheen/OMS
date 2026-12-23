@@ -1,3 +1,4 @@
+import { cadAttachment } from '$lib/server/files/cad-attachment';
 import { randomUUID } from 'node:crypto';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
@@ -41,16 +42,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     const ext = file.name.split('.').pop()?.toLowerCase() || 'bin';
     const safeExt = /^[a-z0-9]{1,10}$/.test(ext) ? ext : 'bin';
     const storagePath = `files/${locals.user.id}/${randomUUID()}.${safeExt}`;
-    const declared = file.type.toLowerCase();
-    const mime = declared && declared !== 'application/octet-stream' ? declared :
-      Object.entries(previewMimes).find(([extension]) => matchesOrderFileSignature(extension, bytes))?.[1] || 'application/octet-stream';
+    const declared = file.type.toLowerCase().split(';')[0].trim();
+    const cad = cadAttachment(file, bytes);
+    if (!cad && (/\.(dxf|dfx|eps|cdr)$/i.test(file.name) ||
+      ['application/dxf','application/postscript','application/vnd.corel-draw'].includes(declared))) throw new ChatVoiceError('Invalid drawing file.', 415);
+    const mime = cad?.mime ?? (declared && declared !== 'application/octet-stream' ? declared :
+      Object.entries(previewMimes).find(([extension]) => matchesOrderFileSignature(extension, bytes))?.[1] || 'application/octet-stream');
     const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file';
     const bucket = service.storage.from('chat-attachments');
     const { error: uploadError } = await bucket.upload(storagePath, bytes, { contentType: mime, upsert: false });
     if (uploadError) throw new ChatVoiceError('The file could not be uploaded. Please retry.', 503, 'UPLOAD_FAILED');
     let row: any;
     try { row = await voiceRpc(service, 'chat_voice_store_file', {
-      p_message: messageId, p_room: roomId, p_actor: locals.user.id, p_name: file.name.slice(0, 255),
+      p_message: messageId, p_room: roomId, p_actor: locals.user.id, p_name: file.name.length > 255 && cad ? file.name.slice(0, 254-safeExt.length)+'.'+safeExt : file.name.slice(0,255),
       p_mime: mime, p_size: file.size, p_path: storagePath, p_kind: kind
     }); } catch (error) {
       await bucket.remove([storagePath]).catch(() => {});

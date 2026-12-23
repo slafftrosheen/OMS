@@ -137,3 +137,22 @@ describe('saved and rendered production vector previews', () => {
     assert.equal(vectorPreviewError(new Error('cdr-converter-unavailable')), 'converter');
   }));
 });
+
+it('previews native OMS curves locally without asking the PDF viewer to open missing bytes', async () => {
+  const { buildNativeCdr } = await import('../../src/lib/components/canvas/cad-native-cdr');
+  const { nodeAt } = await import('../../src/lib/components/canvas/cad-curves');
+  const bytes = buildNativeCdr({widthMm: 160, heightMm: 90, paths: [{
+    contours: [{closed:true,nodes:[[10,10],[150,10],[80,80]].map(([x,y])=>nodeAt({x,y}))}],
+    fill:'#d42a55',stroke:'none',strokeWidthMm:0
+  }]});
+  const file = new File([new Uint8Array(bytes)],'triangle.CDR');
+  const book = await openSavedCdrPages(file,signal());
+  assert.equal(book?.pageCount,1);
+  const proof = await book!.thumbnail(1,signal());
+  assert.equal(proof?.blob.type,'image/svg+xml');
+  const svg = await proof!.blob.text();
+  assert.match(svg,/viewBox="0 0 160 90"/);
+  assert.match(svg,/fill="#d42a55"/);
+  assert.equal(await (await createVectorRenderer(file,'cdr')(1,signal())).text(),svg);
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()),bytes);
+});

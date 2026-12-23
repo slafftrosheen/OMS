@@ -3,7 +3,7 @@ export type FilePreviewKind = 'image' | 'pdf' | 'dxf' | 'eps' | 'cdr' | 'text' |
 const extensions: Record<string, FilePreviewKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', jfif: 'image', gif: 'image', webp: 'image',
   avif: 'image', svg: 'image', bmp: 'image', ico: 'image', apng: 'image',
-  pdf: 'pdf', dxf: 'dxf', eps: 'eps', cdr: 'cdr', txt: 'text', csv: 'text', tsv: 'text', xlsx: 'xlsx', docx: 'docx',
+  pdf: 'pdf', dxf: 'dxf', dfx: 'dxf', eps: 'eps', cdr: 'cdr', txt: 'text', csv: 'text', tsv: 'text', xlsx: 'xlsx', docx: 'docx',
   mp3: 'audio', wav: 'audio', m4a: 'audio', aac: 'audio', oga: 'audio', ogg: 'audio', flac: 'audio', opus: 'audio',
   mp4: 'video', m4v: 'video', webm: 'video', ogv: 'video', mov: 'video'
 };
@@ -13,7 +13,7 @@ export function filePreviewKind(name?: string | null, mime?: string | null): Fil
   if (type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'xlsx';
   if (type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
   if (type === 'application/pdf' || type === 'application/x-pdf') return 'pdf';
-  if (/^(?:application\/(?:vnd\.corel-draw|(?:x-)?coreldraw)|image\/x-coreldraw)$/.test(type ?? '')) return 'cdr';
+  if (/^(?:application|image)\/(?:vnd\.|x-)?(?:corel-?draw|cdr)$/.test(type ?? '')) return 'cdr';
   if (/^(?:application|image)\/(?:x-)?eps$/.test(type ?? '') ||
       type === 'application/postscript' && !/\.ps$/i.test(name ?? '')) return 'eps';
   if (/^(?:application|image)\/(?:vnd\.|x-)?(?:dxf|acad-dxf)$/.test(type ?? '')) return 'dxf';
@@ -24,7 +24,9 @@ export function filePreviewKind(name?: string | null, mime?: string | null): Fil
   // media types for all other files, including an error page named drawing.pdf.
   const ext = (name ?? '').trim().toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
   if ((type === 'application/zip' || type === 'application/x-zip-compressed') && (ext === 'xlsx' || ext === 'docx')) return ext;
-  if (type === 'text/plain' && ext === 'dxf') return 'dxf';
+  if (ext === 'cdr' && ['application/zip','application/x-zip-compressed','application/x-riff'].includes(type ?? '')) return 'cdr';
+  if ((ext === 'dxf' || ext === 'dfx') && ['text/plain','text/x-dxf','application/acad','application/x-autocad'].includes(type ?? '')) return 'dxf';
+  if (ext === 'eps' && ['text/plain','application/x-postscript','application/x-epsf','image/x-epsf'].includes(type ?? '')) return 'eps';
   if (['text/plain', 'text/csv', 'application/csv', 'text/tab-separated-values'].includes(type ?? '')) {
     return !ext || extensions[ext] === 'text' ? 'text' : 'other';
   }

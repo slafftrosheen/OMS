@@ -6,8 +6,8 @@
   import { pdfRasterSize } from './raster-size';
   import { expandPdfViewer } from './expand-viewer';
 
-  let { src = '', maxScale = 3, defaultScale = 1, po = '', revision = 'current' } = $props<{
-    src?: string; maxScale?: number; defaultScale?: number; po?: string; revision?: string;
+  let { src = '', maxScale = 3, defaultScale = 1, po = '', revision = 'current', proof = false } = $props<{
+    src?: string; maxScale?: number; defaultScale?: number; po?: string; revision?: string; proof?: boolean;
   }>();
   let canvasEl = $state<HTMLCanvasElement>();
   let hostEl = $state<HTMLDivElement>();
@@ -151,16 +151,18 @@
   });
 </script>
 
-<div class="pdf-host" bind:this={hostEl}>
+<div class="pdf-host" class:proof bind:this={hostEl}>
   <div class="pdf-controls" bind:this={container}>
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <strong>PDF</strong>
+      {#if !proof}<strong>PDF</strong>{/if}
       <div class="row">
+        {#if !proof || pageCount > 1}
         <div class="row">
           <button class="tag" onclick={prev} disabled={pageNum <= 1}>{$t('pdf.prev')}</button>
           <div class="tag">{$t('pdf.page', { current: pageNum, total: pageCount })}</div>
           <button class="tag" onclick={next} disabled={pageNum >= pageCount}>{$t('pdf.next')}</button>
         </div>
+        {/if}
         <div class="row">
           <button
             class="tag"
@@ -256,6 +258,9 @@
   color: var(--danger);
   border-color: color-mix(in oklab, var(--danger) 40%, transparent);
 }
+.proof .pdf-controls .row {justify-content:center !important;flex-wrap:wrap}
+.proof .pdf-stage {margin-inline:auto}
+.proof .viewer {border-radius:0}
 .pdf-stage { position:relative;width:max-content; }
 .pdf-annotations { position:absolute;inset:0; }
 .viewer{

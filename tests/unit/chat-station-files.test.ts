@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { cadAttachment } from '../../src/lib/server/files/cad-attachment';
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { GET as listChat } from '../../src/routes/api/chat/attachments/+server';
@@ -76,9 +78,9 @@ describe('chat and station attachment views', () => {
       storage: { from: () => ({ upload: async (path: string, _data: unknown, options: any) => { uploads.push({ path, payload: _data, ...options }); return {}; } }) },
       from: () => ({ insert: (row: any) => { inserts.push(row); return { select: () => ({ single: async () => ({ data: { id: 'file', ...row } }) }) }; } })
     } };
-    const submit = (type: string) => {
+    const submit = (type: string, name = 'Proof.pdf', data: BlobPart = '%PDF-1.7') => {
       const form = new FormData();
-      form.set('file', new File(['%PDF-1.7'], 'Proof.pdf', { type }));
+      form.set('file', new File([data], name, { type }));
       form.set('orderId', 'order'); form.set('station', 'CNC');
       return uploadStation({ locals, request: new Request('https://oms/api/station-attachments', { method: 'POST', body: form }) } as any) as Promise<Response>;
     };
@@ -90,6 +92,20 @@ describe('chat and station attachment views', () => {
     assert.ok(uploads[0].path.endsWith('.pdf'));
     assert.equal(inserts[0].file_type, 'application/pdf');
     await assert.rejects(() => submit('image/png'), (err: any) => err.status === 400);
+    await assert.rejects(() => submit('application/octet-stream','Wrong.cdr'), (err: any) => err.status === 400);
     assert.equal(uploads.length, 1);
+    const dxf = readFileSync('tests/fixtures/cad/production-reference.dxf');
+    const eps = readFileSync('tests/fixtures/cad-external/artwork.eps');
+    for (const [name, data, mime] of [
+      ['Cut.dfx',dxf,'application/dxf'], ['Cut.DXF',dxf,'application/dxf'], ['Proof.eps',eps,'application/postscript']
+    ] as const) {
+      assert.equal((await submit('text/plain', name, new Uint8Array(data))).status, 201);
+      assert.equal(uploads.at(-1).contentType, mime);
+      assert.equal(inserts.at(-1).file_name, name);
+      assert.equal(inserts.at(-1).mime_type, mime);
+    }
+    assert.equal(cadAttachment({ name:'wrong.dxf',type:'text/plain' },eps),null);
+    assert.equal(cadAttachment({ name:'wrong.cdr',type:'application/zip' },eps),null);
+    assert.equal(cadAttachment({ name:'wrong.eps',type:'image/png' },eps),null);
   });
 });

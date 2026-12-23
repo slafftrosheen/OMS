@@ -1,3 +1,4 @@
+import { cadAttachment } from '$lib/server/files/cad-attachment';
 /**
  * Station Attachments API
  * Handles photo/document uploads for station logs
@@ -97,13 +98,16 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   if (file.size > MAX_FILE_SIZE) {
     throw error(400, `File too large. Maximum size: ${MAX_FILE_SIZE / 1024 / 1024}MB`);
   }
-  // The longest accepted signature is WebP (12 bytes). A PDF can pass
+  // Image and PDF signatures fit in 12 bytes. A PDF can pass
   // straight from the multipart file to Storage without a full Buffer copy.
   const signature = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  const recognized = Object.entries(stationTypes).find(([ext]) => matchesOrderFileSignature(ext, signature));
+  const original = Object.entries(stationTypes).find(([ext]) => matchesOrderFileSignature(ext, signature));
   const declared = file.type.toLowerCase().split(';')[0].trim();
-  if (!recognized || (declared && declared !== 'application/octet-stream' && declared !== recognized[1])) {
-    throw error(400, 'Invalid file type. Allowed: JPEG, PNG, WebP, PDF');
+  const drawing = /\.(dxf|dfx|eps|cdr)$/i.test(file.name);
+  const cad = drawing ? cadAttachment(file, new Uint8Array(await file.arrayBuffer())) : null;
+  const recognized = cad ? [cad.extension, cad.mime] : drawing ? undefined : original;
+  if (!recognized || (!cad && declared && declared !== 'application/octet-stream' && declared !== recognized[1])) {
+    throw error(400, 'Invalid file type. Allowed: JPEG, PNG, WebP, PDF, DXF, EPS, CDR');
   }
   const [fileExtension, mime] = recognized;
 

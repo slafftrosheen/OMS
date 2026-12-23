@@ -7,7 +7,7 @@ export const orderFileLimit = (name: string) => isCdrName(name) ? CDR_SOURCE_MAX
 export const ORDER_FILE_MIME: Readonly<Record<string, string>> = Object.freeze(Object.assign(Object.create(null), {
   pdf: 'application/pdf', eps: 'application/postscript', svg: 'image/svg+xml',
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-  dxf: 'application/dxf', cdr: 'application/octet-stream', zip: 'application/zip',
+  dxf: 'application/dxf', dfx: 'application/dxf', cdr: 'application/octet-stream', zip: 'application/zip',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain'
 }));
@@ -34,7 +34,7 @@ export function orderFileMime(name: string, rawType: string): string | undefined
   if (extension === 'png' && declared === 'image/x-png' || (extension === 'jpg' || extension === 'jpeg') && declared === 'image/pjpeg') return canonical;
   // These formats each have a distinct preview kind. The image viewer covers
   // many formats, so its general 'image' result cannot validate an extension.
-  if (filePreviewKind(name, declared) === extension) return canonical;
+  if (filePreviewKind(name, declared) === (extension === 'dfx' ? 'dxf' : extension)) return canonical;
 }
 
 /** Browsers may label a DOCX as ZIP or an ASCII DXF as plain text. Preserve

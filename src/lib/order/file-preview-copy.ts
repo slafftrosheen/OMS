@@ -1,5 +1,5 @@
 const en = {
-  fileSizeLimit: 'Choose a nonempty file up to 25 MiB.', unsupportedFile: 'This file format is not supported.',
+  fileSizeLimit: 'Choose a nonempty file up to 25 MiB (CDR 30 MiB).', unsupportedFile: 'This file format is not supported.',
   loading: 'Loading DXF preview…', failed: 'This DXF cannot be previewed. The original file is still available to download.',
   limit: 'DXF previews support files up to 8 MiB. Download the original to open it in CAD.',
   substitutedFont: 'Lettering uses the preview font.',
@@ -16,7 +16,7 @@ const en = {
   nestingLimited: 'Original order kept · nesting check reached its limit', rapidTravel: 'Tool travel before and after',
 };
 const ru: typeof en = {
-  fileSizeLimit: 'Выберите непустой файл размером до 25 МиБ.', unsupportedFile: 'Этот формат файла не поддерживается.',
+  fileSizeLimit: 'Выберите непустой файл размером до 25 МиБ (CDR 30 МиБ).', unsupportedFile: 'Этот формат файла не поддерживается.',
   loading: 'Загрузка DXF…', failed: 'Не удалось показать DXF. Исходный файл доступен для скачивания.',
   limit: 'Предпросмотр DXF поддерживает файлы до 8 МиБ. Скачайте исходник для открытия в CAD.',
   substitutedFont: 'Для надписей использован шрифт предпросмотра.',
@@ -33,7 +33,7 @@ const ru: typeof en = {
   nestingLimited: 'Сохранён исходный порядок · достигнут предел проверки вложенности', rapidTravel: 'Перемещение инструмента до и после',
 };
 const lv: typeof en = {
-  fileSizeLimit: 'Izvēlieties failu, kas nav tukšs un nepārsniedz 25 MiB.', unsupportedFile: 'Šis faila formāts netiek atbalstīts.',
+  fileSizeLimit: 'Izvēlieties failu, kas nav tukšs un nepārsniedz 25 MiB (CDR 30 MiB).', unsupportedFile: 'Šis faila formāts netiek atbalstīts.',
   loading: 'Ielādē DXF priekšskatījumu…', failed: 'Šo DXF nevar priekšskatīt. Oriģinālais fails joprojām ir lejupielādējams.',
   limit: 'DXF priekšskatījums atbalsta failus līdz 8 MiB. Lejupielādējiet oriģinālu atvēršanai CAD.',
   substitutedFont: 'Uzrakstiem izmantots priekšskatījuma fonts.',

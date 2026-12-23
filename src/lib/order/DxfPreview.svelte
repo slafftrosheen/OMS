@@ -52,6 +52,9 @@
     {:else}
       <div class="card-drawing">{@render drawing()}</div>
     {/if}
+    {#if data.unit && data.width > 0 && data.height > 0}
+      <output class="drawing-size">DXF · {Number(data.width.toFixed(2))} × {Number(data.height.toFixed(2))} mm</output>
+    {/if}
     {#if data.substitutedFont}<p>{copy.substitutedFont}</p>{/if}
     {#if !data.unit}<p>{copy.units}</p>{/if}
     {#if data.omitted.length}<p role="status">{copy.partial} {Array.from(new Set(data.omitted.map(item => item.type))).join(', ')}</p>{/if}
@@ -62,5 +65,6 @@
   svg{background:#ededeb;display:block;width:100%;height:100%;}
   .card-drawing{position:relative;flex:1;min-height:200px;width:100%}
   .card-drawing svg{position:absolute;inset:0}
+  .drawing-size{font-size:12px;font-variant-numeric:tabular-nums;padding:.25rem .5rem;color:var(--ink-secondary,var(--muted))}
   p{padding:8px;margin:0;font-size:12px;overflow-wrap:anywhere}
 </style>

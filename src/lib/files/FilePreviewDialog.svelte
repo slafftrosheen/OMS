@@ -12,7 +12,7 @@
 </script>
 
 <Modal open title={name} size="xl" {onClose}>
-  <FilePreview {src} {name} {mime} {file} {downloadUrl} />
+  <FilePreview autoRender={!!file || src.startsWith('/api/files/') || src.startsWith('/api/toolkit/assets/')} {src} {name} {mime} {file} {downloadUrl} />
   {#snippet footer()}
     {@render navigation?.()}
     {#if original}<a href={original} download={name}>{$t('orderFiles.download')}</a>{/if}

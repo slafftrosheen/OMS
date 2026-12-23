@@ -60,3 +60,19 @@ describe('order file storage and DTO contract', () => {
     expect(canDeleteGlobalFile(2, 2)).toBe(true);
   });
 });
+
+it('recognizes CAD aliases across form uploads, saved attachments and drawing intake', async () => {
+  const { drawingFileKind } = await import('../../components/canvas/drawing-file-types');
+  for (const [name, type, kind] of [
+    ['work.CDR','application/zip','cdr'],['plate.cdr','application/x-cdr','cdr'],
+    ['print.EPS','text/plain','eps'],['print.eps','application/x-postscript','eps'],
+    ['plan.DFX','text/plain','dxf'],['shape.dxf','application/acad','dxf']
+  ]) {
+    const file = new File(['bytes'],name,{type});
+    assert.equal(filePreviewKind(name,type),kind);
+    assert.equal(drawingFileKind(file),kind);
+    assert.equal(filePreviewKind(name,normalizeOrderFile(file).mime),kind);
+  }
+  assert.ok(normalizeOrderFile(new File(['x'],'x'.repeat(240)+'.cdr')).fileName.endsWith('.cdr'));
+  assert.throws(()=>normalizeOrderFile(new File(['x'],'part.cdr',{type:'text/html'})));
+});

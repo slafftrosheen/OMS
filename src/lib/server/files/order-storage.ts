@@ -18,7 +18,8 @@ export function normalizeOrderFile(file: Pick<File,'name'|'type'|'size'>) {
     throw new Error('File extension does not match its MIME type');
   }
   if (file.size < 1 || file.size > orderFileLimit(file.name)) throw new Error(`File must be 1 byte–${orderFileLimit(file.name) / 1024 ** 2} MiB`);
-  const safeName=file.name.replace(/[\\/\r\n\0<>]/g,'_').slice(0,180);
+  const clean=file.name.replace(/[\\/\r\n\0<>]/g,'_');
+  const safeName=clean.length <= 180 ? clean : clean.slice(0,179-ext.length) + '.' + ext;
   return { mime:expected, fileName:safeName, extension:ext };
 }
 /** Verify common safe formats against magic bytes, not only browser headers.
