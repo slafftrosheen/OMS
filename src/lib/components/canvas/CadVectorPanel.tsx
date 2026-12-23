@@ -162,6 +162,21 @@ function Preview({
   const bounds = corners?.[detail - 1]?.bounds ?? review.previewBounds ?? analyticBounds ?? curveBounds(plan.contours),
     minimumSpan = review.previewBounds || analyticBounds ? 1e-6 : 1,
     padding = Math.max(bounds.w, bounds.h, minimumSpan) * 0.05;
+  // Keep fine cutting outlines legible when fitting a full-size sheet in
+  // the review panel. Only the screen preview gets a one-pixel minimum.
+  const previewRef = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const svg = previewRef.current;
+    if (!svg || typeof ResizeObserver === "undefined") return;
+    const sync = () => {
+      const scale = svg.getScreenCTM()?.a;
+      if (scale && scale > 0) svg.style.setProperty("--tl-scale", String(1 / scale));
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, [review, detail]);
   const stale = review.key !== inputKey || plan.revision !== revision;
   return (
     <div className="drawing-cad-report" data-testid="vector-review">
@@ -187,6 +202,7 @@ function Preview({
         <figure>
           <figcaption>{t("result")}</figcaption>
           <svg
+            ref={previewRef}
             role="img"
             aria-label={t("result")}
             viewBox={`${bounds.x - padding} ${bounds.y - padding} ${Math.max(bounds.w, minimumSpan) + 2 * padding} ${Math.max(bounds.h, minimumSpan) + 2 * padding}`}
@@ -203,6 +219,7 @@ function Preview({
               return (
                 <VectorArtwork
                   key={i}
+                  live
                   id={`preview-${i}`}
                   contours={s.props.contours as any}
                   fillRule={s.props.fillRule as any}

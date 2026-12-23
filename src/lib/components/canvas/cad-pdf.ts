@@ -62,6 +62,38 @@ type State = {
   strokeUnsupported: boolean;
 };
 
+// Keep every overlapping or nested set together so splitting a large flat
+// fill cannot change counters or winding. Reject dense or indivisible sets.
+function fillComponents(contours: CadContour[]) {
+  const boxes = contours.map((c, i) => ({ ...curveBounds([c]), i })).sort((a, b) => a.x - b.x);
+  const parent = contours.map((_, i) => i);
+  const root = (i: number) => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  let comparisons = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i];
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (b.x > a.x + a.w + 1e-6) break;
+      if (++comparisons > 250000) throw new Error("limit");
+      if (b.y <= a.y + a.h + 1e-6 && a.y <= b.y + b.h + 1e-6)
+        parent[root(b.i)] = root(a.i);
+    }
+  }
+  const sets = new Map<number, CadContour[]>();
+  contours.forEach((c, i) => {
+    const key = root(i);
+    if (!sets.has(key)) sets.set(key, []);
+    sets.get(key)!.push(c);
+  });
+  return sets.values();
+}
+
 /** Interpret PDF.js's normalized drawing operators; never evaluate PDF/PostScript in JS. */
 export function pdfOperatorsToVectors(
   list: { fnArray: number[]; argsArray: any[] },
@@ -214,22 +246,23 @@ export function pdfOperatorsToVectors(
 
     let batches = [cs];
     if (count > CAD_CURVE_NODE_LIMIT || cs.length > CAD_CURVE_CONTOUR_LIMIT) {
-      // Splitting a compound fill changes holes and winding. Splitting translucent
-      // strokes changes overlap opacity. Keep those paint operations intact.
-      if (paint.fill !== "none" || paint.gradient || paint.raster ||
-          paint.stroke === "none" || paint.strokeOpacity !== 1)
+      const opaqueStroke = paint.fill === "none" && paint.stroke !== "none" && paint.strokeOpacity === 1;
+      const separateFills = resources?.orderDrawing && paint.stroke === "none" &&
+        paint.fill !== "none";
+      if (paint.gradient || paint.raster || (!opaqueStroke && !separateFills))
         throw new Error("limit");
       batches = [];
       let batch: CadContour[] = [], nodes = 0;
-      for (const contour of cs) {
-        const length = contour.nodes.length;
-        if (length > CAD_CURVE_NODE_LIMIT) throw new Error("limit");
-        if (nodes + length > CAD_CURVE_NODE_LIMIT || batch.length === CAD_CURVE_CONTOUR_LIMIT) {
+      const parts = separateFills ? fillComponents(cs) : cs.map(c => [c]);
+      for (const part of parts) {
+        const length = part.reduce((n, c) => n + c.nodes.length, 0);
+        if (part.length > CAD_CURVE_CONTOUR_LIMIT || length > CAD_CURVE_NODE_LIMIT) throw new Error("limit");
+        if (nodes + length > CAD_CURVE_NODE_LIMIT || batch.length + part.length > CAD_CURVE_CONTOUR_LIMIT) {
           batches.push(batch);
           batch = [];
           nodes = 0;
         }
-        batch.push(contour);
+        batch.push(...part);
         nodes += length;
       }
       batches.push(batch);

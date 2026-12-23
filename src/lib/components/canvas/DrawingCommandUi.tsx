@@ -163,7 +163,7 @@ export function DrawingMenuBar({ resolve, toolSections, toolRow, openMenu, summa
     if (typeof entry === 'object' && 'embed' in entry) {
       return toolSections.map(section => <MenuBranch key={section.id} id={section.id} title={section.label}>{section.tools.map(toolRow)}</MenuBranch>);
     }
-    if (typeof entry === 'object') return <MenuBranch key={entry.sub} id={entry.sub} title={words.submenus[entry.sub]}>{entries(entry.items)}</MenuBranch>;
+    if (typeof entry === 'object') return <MenuBranch key={'submenu-' + entry.sub} id={entry.sub} title={words.submenus[entry.sub]}>{entries(entry.items)}</MenuBranch>;
     const spec: DrawingCommandSpec = drawingCommands[entry];
     const testId = spec.testId && !usedIds.has(spec.testId) ? spec.testId : undefined;
     if (testId) usedIds.add(testId);
