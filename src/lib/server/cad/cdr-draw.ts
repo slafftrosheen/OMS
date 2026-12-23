@@ -1,7 +1,7 @@
 // Bundled alongside the adapter-node handler so both listeners use the same
 // helper. The only argument is the validated page number. Input, output,
 // profile and private UNO pipe all belong to one temporary conversion job.
-export const drawCdrPage = String.raw`import os, signal, subprocess, sys, time, uuid
+export const drawCdrPage = String.raw`import os, re, signal, subprocess, sys, time, uuid, zipfile
 from pathlib import Path
 try:
     import uno
@@ -21,6 +21,16 @@ def export(desktop):
     try:
         index = int(sys.argv[1])-1
         pages = doc.getDrawPages()
+        # Some X6 archives expose Symbols.dat as an extra leading Draw
+        # page. Shift only for an exact match to the numbered page set.
+        if zipfile.is_zipfile("input.cdr"):
+            with zipfile.ZipFile("input.cdr") as archive:
+                names = {name.lower() for name in archive.namelist()}
+            numbered = {int(m[1]) for name in names
+                        if (m := re.fullmatch(r"content/data/page([1-9]\d{0,3})\.dat", name))}
+            if ("content/data/symbols.dat" in names and numbered
+                    and numbered == set(range(1, pages.getCount()))):
+                index += 1
         if index < 0 or index >= pages.getCount():
             sys.exit(65)
         sheet = pages.getByIndex(index)
@@ -46,7 +56,8 @@ def fit(sheet):
         return
     margin = 200  # 2 mm, with room for the PDF page limit
     width, height = right-left+2*margin, bottom-top+2*margin
-    if max(width,height) > 507000:
+    # Draw emits PDF UserUnit for large full-scale signage.
+    if max(width,height) > 3000000:
         sys.exit(66)
     sheet.Width, sheet.Height = width, height
     if sheet.Width != width or sheet.Height != height:

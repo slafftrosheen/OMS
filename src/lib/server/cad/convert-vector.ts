@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { drawCdrPage } from "./cdr-draw";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, open, readFile, writeFile, rm } from "node:fs/promises";
@@ -128,6 +129,23 @@ export async function convertVectorFile(
   active++;
   let directory: string | undefined;
   try {
+    // Optional read-only, administrator pre-rendered proofs. Never use
+    // document names, user paths or a previous version of the same drawing.
+    // Large bitmap pools are never inflated by the request process.
+    const proofRoot = process.env.OMS_CDR_PROOF_DIR;
+    if (proofRoot && bytes[0] === 0x50 && bytes[1] === 0x4b && isCdrArchive(bytes)) {
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const file = await open(join(proofRoot, digest + "-p" + page + ".pdf"), "r").catch(() => null);
+      if (file) {
+        try {
+          const info = await file.stat();
+          if (info.isFile() && info.size >= 8 && info.size <= PDF_OUTPUT_LIMIT) {
+            const proof = await file.readFile({ signal });
+            if (proof.length === info.size && vectorPayloadKind(proof) === "pdf") return proof;
+          }
+        } finally { await file.close(); }
+      }
+    }
     const kind = vectorFileKind(bytes);
     if (kind === "pdf" && bytes.length > VECTOR_PDF_INPUT_LIMIT)
       throw new VectorConversionError("vector-input-limit", 413);

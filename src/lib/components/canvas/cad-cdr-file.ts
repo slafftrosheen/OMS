@@ -11,12 +11,12 @@ export function isRiffCdr(bytes: Uint8Array, size = bytes.length): boolean {
   return length >= 4 && length + 8 <= size;
 }
 
-function checkDirectory(directory: Uint8Array, count: number, start: number, check?: (entry: ZipEntry) => boolean) {
+function checkDirectory(directory: Uint8Array, count: number, start: number, check?: (entry: ZipEntry) => boolean, opaqueBitmap = false) {
   let content = false;
   return checkZipDirectory(directory, count, start, entry => {
     if (/^content\/(?:riffData\.cdr|root\.dat)$/i.test(entry.name) && entry.length >= 12) content = true;
     return !check || check(entry);
-  }) && content;
+  }, opaqueBitmap) && content;
 }
 
 /** Browser preflight reads only the ZIP directory. Local headers and the
@@ -29,7 +29,7 @@ export async function probeCdrArchive(file: Blob): Promise<boolean> {
   const { start, end, count } = archive;
   const directory = start >= tailStart ? tail.subarray(start - tailStart, end - tailStart)
     : new Uint8Array(await file.slice(start, end).arrayBuffer());
-  return checkDirectory(directory, count, start);
+  return checkDirectory(directory, count, start, undefined, true);
 }
 
 /** Check the directory and every local entry before a native decoder inflates the package. */
@@ -51,7 +51,7 @@ export function isCdrArchive(
     const dataStart = nameStart + nameLength + view.getUint16(local + 28, true);
     if (dataStart + compressed > start || name !== text.decode(bytes.subarray(nameStart, nameStart + nameLength))) return false;
     return !verifyEntry || verifyEntry(bytes.subarray(dataStart, dataStart + compressed), length, method);
-  });
+  }, !verifyEntry);
 }
 
 export const MAX_CDR_PAGE = 5000;

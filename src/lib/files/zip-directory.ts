@@ -25,6 +25,7 @@ export type ZipEntry = { name: string; nameLength: number; local: number; method
 
 export function checkZipDirectory(
   directory: Uint8Array, count: number, start: number, checkEntry?: (entry: ZipEntry) => boolean,
+  allowStoredCdrBitmap = false,
 ): boolean {
   const view = new DataView(directory.buffer, directory.byteOffset, directory.byteLength);
   const end = directory.length;
@@ -37,10 +38,17 @@ export function checkZipDirectory(
     const nameLength = view.getUint16(offset + 28, true), extra = view.getUint16(offset + 30, true);
     const comment = view.getUint16(offset + 32, true), local = view.getUint32(offset + 42, true);
     const next = offset + 46 + nameLength + extra + comment;
-    expanded += length;
-    if (!nameLength || next > end || expanded > maxExpandedBytes || flags & 1 ||
+    if (!nameLength || next > end || flags & 1 ||
         (method !== 0 && method !== 8) || view.getUint16(offset + 34, true) || local + 30 + nameLength + compressed > start) return false;
     const name = text.decode(directory.subarray(offset + 46, offset + 46 + nameLength));
+    // A Corel bitmap pool is opaque during attachment storage and browser
+    // probing. Never grant this exception to an inflater or generic ZIP reader.
+    if (allowStoredCdrBitmap && name === 'content/data/Bitmaps.dat') {
+      if (length > 640 * 1024 * 1024) return false;
+    } else {
+      expanded += length;
+      if (expanded > maxExpandedBytes) return false;
+    }
     if (name.startsWith('/') || /[\\:\u0000]/.test(name) || name.split('/').includes('..') || names.has(name)) return false;
     if (checkEntry && !checkEntry({ name, nameLength, local, method, flags, length, compressed })) return false;
     names.add(name);

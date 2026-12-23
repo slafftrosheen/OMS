@@ -75,3 +75,44 @@ describe('CDR upload classification', () => {
     assert.ok(slices.reduce((sum, size) => sum + size, 0) < 70_000);
   });
 });
+
+describe('private CDR proofs', () => {
+  it('only serves an exact content and page match, with strict live conversion limits', async () => {
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const { createHash } = await import('node:crypto');
+    const { convertVectorFile } = await import('../../src/lib/server/cad/convert-vector');
+    const { isCdrArchive } = await import('../../src/lib/components/canvas/cad-cdr-file');
+    const root = packedCdr();
+    const pool = packedCdr('content/data/Bitmaps.dat', 600 * 1024 * 1024);
+    const a = root.readUInt32LE(root.length - 6), b = pool.readUInt32LE(pool.length - 6);
+    pool.writeUInt32LE(a, b + 42);
+    const footer = root.subarray(-22);
+    footer.writeUInt16LE(2, 8);
+    footer.writeUInt16LE(2, 10);
+    footer.writeUInt32LE(root.length + pool.length - 44 - a - b, 12);
+    footer.writeUInt32LE(a + b, 16);
+    const archive = Buffer.concat([root.subarray(0,a), pool.subarray(0,b),
+      root.subarray(a,-22), pool.subarray(b,-22), footer]);
+    assert.ok(isCdrArchive(archive));
+    assert.equal((await vectorUploadPayload(blob(archive))).kind, 'cdr');
+    assert.throws(() => vectorFileKind(archive), /format/);
+    const original = process.env.OMS_CDR_PROOF_DIR;
+    const directory = await mkdtemp(join(tmpdir(), 'cdr-proof-'));
+    try {
+      process.env.OMS_CDR_PROOF_DIR = directory;
+      const hash = createHash('sha256').update(archive).digest('hex');
+      const proof = Buffer.from('%PDF-1.6\n%%EOF');
+      await writeFile(join(directory, hash + '-p1.pdf'), proof);
+      assert.deepEqual(await convertVectorFile(archive, 1), proof);
+      await assert.rejects(convertVectorFile(archive, 2), /format/);
+      archive[14] ^= 1;
+      await assert.rejects(convertVectorFile(archive, 1), /format/);
+    } finally {
+      if (original === undefined) delete process.env.OMS_CDR_PROOF_DIR;
+      else process.env.OMS_CDR_PROOF_DIR = original;
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
