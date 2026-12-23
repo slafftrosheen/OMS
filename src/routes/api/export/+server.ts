@@ -127,7 +127,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
       data: {
         id: exportId,
         fileName,
-        downloadUrl: signedUrl?.signedUrl,
+        downloadUrl: process.env.OMS_TEST_LISTENER === '1' && signedUrl?.signedUrl
+          ? '/_oms' + new URL(signedUrl.signedUrl).pathname + new URL(signedUrl.signedUrl).search
+          : signedUrl?.signedUrl,
         recordsCount,
         fileSize: fileBuffer.length,
         processingTime

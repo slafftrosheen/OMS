@@ -13,7 +13,7 @@
     attachments?: Array<Attachment | string>; contextKey?: string;
     onattach?: (file: File, onRejected: (reason: 'size' | 'audio') => void) => Promise<Attachment | null>;
   } = $props();
-  let picker: HTMLInputElement;
+  let picker = $state<HTMLInputElement>();
   let upload = $state<{ context: string; state: 'busy' | 'sent' | 'failed' | 'invalid' | 'audio' | 'size'; name: string } | null>(null);
   let opened = $state<{ key: string; context: string } | null>(null);
   let copy = $derived(conversationCopy($locale));
@@ -78,7 +78,7 @@
   <div class="add-file">
     <input bind:this={picker} type="file" hidden onchange={attach} />
     <button type="button" class="attach-button" aria-label={copy.attachFile} title={copy.attachFile}
-      disabled={upload?.context === contextKey && upload.state === 'busy'} onclick={() => picker.click()}>
+      disabled={upload?.context === contextKey && upload.state === 'busy'} onclick={() => picker?.click()}>
       <Icon name="paperclip" size="xs" />
     </button>
     {#if upload?.context === contextKey}

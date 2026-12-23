@@ -53,6 +53,7 @@
     <p role="status">{labels.loading}</p>
   {:else if doc.kind === 'xlsx' && sheet}
     {#if sheet.rows.length}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need focus here to scroll the preview.) -->
       <div class="scroll" role="region" aria-label={doc.names[selected]} tabindex="0">
         <table class="grid"><thead><tr><td></td>{#each sheet.columns as col}<th scope="col">{col}</th>{/each}</tr></thead>
           <tbody>{#each sheet.rows as row}<tr><th scope="row">{row.number}</th>{#each row.values as value, index}<td>{rawNumbers ? row.originals?.[index] ?? value : value}</td>{/each}</tr>{/each}</tbody>
@@ -62,6 +63,7 @@
     {#if sheet.missingValues}<p role="status">{msg.uncached}</p>{/if}
     {#if sheet.partial}<p role="status">{msg.partial}</p>{/if}
   {:else if doc.kind === 'docx'}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need focus here to scroll the preview.) -->
     <div class="scroll" role="region" aria-label={name} tabindex="0">
       <article>
         {#each doc.blocks as block}

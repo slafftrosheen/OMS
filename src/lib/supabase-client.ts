@@ -12,6 +12,11 @@ if (SUPABASE_LEGACY_HOST && supabaseUrl.includes(SUPABASE_HOST)) {
     supabaseUrl = supabaseUrl.replace(SUPABASE_HOST, SUPABASE_LEGACY_HOST);
 }
 
+// The temporary HTTPS listener exposes only the authenticated realtime and sync routes.
+if (typeof window !== 'undefined' && env.PUBLIC_OMS_TEST_LISTENER === '1') {
+    supabaseUrl = window.location.origin + '/_oms';
+}
+
 const supabaseAnonKey = env.PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);

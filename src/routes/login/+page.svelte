@@ -6,6 +6,7 @@
   import Lock from 'lucide-svelte/icons/lock';
   import Mail from 'lucide-svelte/icons/mail';
   import User from 'lucide-svelte/icons/user';
+  import { env } from '$env/dynamic/public';
   import { onMount } from 'svelte';
   import { base } from '$app/paths';
   import { safeLoginDestination } from '$lib/auth/login-destination';
@@ -314,6 +315,7 @@
       </button>
     </form>
     
+    {#if env.PUBLIC_OMS_TEST_LISTENER !== '1'}
     <div class="toggle-section">
       <p>
         {mode === 'login' ? $t('auth.noAccount') : $t('auth.haveAccount')}
@@ -322,6 +324,7 @@
         </button>
       </p>
     </div>
+    {/if}
   </div>
   
   <div class="footer">

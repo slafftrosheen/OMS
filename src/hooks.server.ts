@@ -12,7 +12,7 @@ import { startSwarmHealthLoop } from '$lib/server/ai/swarm';
 import { startTelegramWorker } from '$lib/server/notifications/telegram-worker';
 import { startWorkforceWorker } from '$lib/server/workforce/worker';
 import { startChatVoiceRetentionWorker } from '$lib/server/chat/voice-retention-worker';
-import type { SessionUser } from '$lib/server/auth/session';
+import { isAdminRole, type SessionUser } from '$lib/server/auth/session';
 import * as Sentry from '@sentry/node';
 
 // Sentry server-side init (no DSN → no-op).
@@ -30,7 +30,9 @@ enforceEnvironmentSecurity(building);
 
 // Start AI swarm health monitoring
 startSwarmHealthLoop();
-if (!building && !dev && process.env.NODE_ENV !== 'test') {
+// The temporary HTTPS listener shares the database, never the scheduled jobs.
+const testListener = process.env.OMS_TEST_LISTENER === '1';
+if (!testListener && !building && !dev && process.env.NODE_ENV !== 'test') {
   startTelegramWorker();
   startWorkforceWorker();
   startChatVoiceRetentionWorker();
@@ -129,7 +131,7 @@ const securityHeaders: Handle = async ({ event, resolve }) => {
 	// This ensures browsers always revalidate HTML, preventing 404s for JS chunks
 	const contentType = response.headers.get('content-type') || '';
 	if (contentType.includes('text/html')) {
-		response.headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+		response.headers.set('Cache-Control', 'private, no-store');
 	}
 
 	// Remove manual CSP override to let SvelteKit handle it natively
@@ -155,6 +157,24 @@ const securityHeaders: Handle = async ({ event, resolve }) => {
 
 // Authentication handler
 const authHandler: Handle = async ({ event, resolve }) => {
+	// On the shared test URL only login and its bootstrap data are public.
+	if (testListener) {
+		const path = event.url.pathname;
+		const method = event.request.method;
+		if (path === '/api/users' && method === 'POST' && !isAdminRole(event.locals.user?.role)) {
+			return Response.json({ error: 'Registration disabled' }, { status: 403 });
+		}
+		if (!event.locals.user) {
+			const bootstrap = path === '/api/auth' ||
+				(method === 'GET' && ['/login', '/login/__data.json', '/api/preferences'].includes(path));
+			if (!bootstrap) {
+				if (method === 'GET' && !path.startsWith('/api/') && event.request.headers.get('accept')?.includes('text/html')) {
+					return new Response(null, { status: 303, headers: { Location: '/login', 'Cache-Control': 'no-store' } });
+				}
+				return Response.json({ error: 'Unauthorized' }, { status: 401 });
+			}
+		}
+	}
 	// Check if this is an API route
 	const isApiRoute = event.url.pathname.startsWith('/api');
 

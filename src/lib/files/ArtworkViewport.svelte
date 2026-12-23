@@ -49,6 +49,7 @@
   </div>
   <div class="port" bind:clientWidth={roomWidth} bind:clientHeight={roomHeight}
     style:max-height={pixels && height > 0 ? `${Math.max(160, height)}px` : undefined}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need focus here to scroll the preview.) -->
     <div class="scroller" bind:this={view} use:artworkNavigation={commands} role="region" aria-label={`${copy.region} · ${name}`} tabindex="0"
       class:pannable={ready && (width * scale > roomWidth + 1 || height * scale > roomHeight + 1)}>
       <div class="plane">
