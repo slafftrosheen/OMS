@@ -51,6 +51,10 @@ for (const width of [1440,390]) test('production artwork on the order form at '+
   expect(calls).toHaveLength(1);
   await expect(page.locator('.file-list-name')).toHaveCount(3);
   expect(await proof.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThan(3);
+  // New uploads, including a revised file with the same name, own the preview.
+  await page.locator('#file-upload').setInputFiles(files[0]);
+  await expect(proof.locator('[data-vector-preview=cdr] img')).toBeVisible();
+  await expect(proof.locator('.navigation')).toContainText('4 / 4');
 });
 test('production artwork on saved sketch cards', async ({page},info) => {
   const calls=await routing(page);

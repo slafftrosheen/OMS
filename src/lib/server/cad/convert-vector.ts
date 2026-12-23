@@ -1,5 +1,6 @@
+import { drawCdrPage } from "./cdr-draw";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, open, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -61,28 +62,41 @@ async function convertCdrPage(directory: string, input: string, page: number, si
     '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>' +
     '<prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>' +
     '</item></oor:items>', { mode: 0o600 });
-  const filter = JSON.stringify({ PageRange: { type: "string", value: String(page) } });
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: directory,
+    TMPDIR: directory, TEMP: directory, TMP: directory };
+  const options = { cwd: directory, env, timeout: 35_000, signal, maxBuffer: 64 * 1024, windowsHide: true };
   try {
-    await runProcess(process.platform === "win32" ? "soffice.com" : "soffice", [
-      `-env:UserInstallation=${pathToFileURL(profile).href}`,
-      "--headless", "--invisible", "--nologo", "--norestore", "--nodefault",
-      "--infilter=Corel Draw Document", "--convert-to", `pdf:draw_pdf_Export:${filter}`,
-      "--outdir", directory, input,
-    ], {
-      cwd: directory,
-      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: directory,
-        TMPDIR: directory, TEMP: directory, TMP: directory },
-      timeout: 35_000,
-      signal,
-      killSignal: "SIGKILL",
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-    });
+    let exported = false;
+    if (process.platform === "linux") {
+      // Draw's CLI clips to the paper rectangle, even when all shapes are on
+      // the pasteboard. Use the private Draw bridge before the PDF is made.
+      try {
+        await runProcess("/usr/bin/python3", ["-I", "-c", drawCdrPage, String(page)], options);
+        exported = true;
+      } catch (error) {
+        // Keep the existing paper-only CLI path on installations without PyUNO.
+        // Never retry a failed page conversion with an export that could clip it.
+        const code = (error as { code?: string | number }).code;
+        if (signal?.aborted || (code !== "ENOENT" && code !== 78)) throw error;
+      }
+    }
+    if (!exported) {
+      const filter = JSON.stringify({ PageRange: { type: "string", value: String(page) } });
+      await runProcess(process.platform === "win32" ? "soffice.com" : "soffice", [
+        `-env:UserInstallation=${pathToFileURL(profile).href}`,
+        "--headless", "--invisible", "--nologo", "--norestore", "--nodefault",
+        "--infilter=Corel Draw Document", "--convert-to", `pdf:draw_pdf_Export:${filter}`,
+        "--outdir", directory, input,
+      ], { ...options, killSignal: "SIGKILL" });
+    }
   } catch (cause) {
     if (signal?.aborted) throw new VectorConversionError("cancelled", 499);
-    const error = cause as NodeJS.ErrnoException & { killed?: boolean };
-    if (error.code === "ENOENT") throw new VectorConversionError("cdr-converter-unavailable", 503);
-    if (error.killed) throw new VectorConversionError("timeout");
+    const error = cause as { code?: string | number; killed?: boolean };
+    if (error.code === "ENOENT" || error.code === 78) throw new VectorConversionError("cdr-converter-unavailable", 503);
+    if (error.code === 65) throw new VectorConversionError("page", 400);
+    if (error.code === 66) throw new VectorConversionError("vector-output-limit", 413);
+    if (error.code === 67) throw new VectorConversionError("cdr-empty");
+    if (error.killed || error.code === 70) throw new VectorConversionError("timeout");
     throw new VectorConversionError("cdr-conversion");
   }
   const output = join(directory, "input.pdf");
@@ -124,6 +138,12 @@ export async function convertVectorFile(
     await writeFile(input, bytes, { mode: 0o600, signal });
     if (kind === "cdr") {
       input = await convertCdrPage(directory, input, page, signal);
+      // Draw already produced a bounded single-page PDF. Re-distilling artwork
+      // without text can flatten curves into thousands of line segments.
+      // Keep the outlining step for fonts and compressed object dictionaries.
+      const drawing = await readFile(input, { signal });
+      if (!/\/(?:Type\s*\/Font|BaseFont|FontDescriptor|ObjStm)\b/.test(drawing.toString("latin1")))
+        return drawing;
       page = 1;
     }
     return await new Promise<Buffer>((resolve, reject) => {

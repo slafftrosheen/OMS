@@ -605,9 +605,11 @@
         } catch { failed.push(`${input.name}: ${$t('orders.new.files.readError')}`); }
       }
       if (added.length) {
-        const selectFirst = uploadedFiles.length === 0;
+        const firstAdded = uploadedFiles.length;
         uploadedFiles = [...uploadedFiles, ...added];
-        if (selectFirst) selectFile(0);
+        // Preview this batch, including a revised drawing with the same name.
+        // Saving raster assets from the editor must not steal the selection.
+        if (!firstAdded || (!canvasMode && !exportDetails)) selectFile(firstAdded);
       }
       if (failed.length) error = failed.join(' | ').slice(0,1200);
       return added;

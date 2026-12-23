@@ -17,7 +17,7 @@ The private unit is a template. Set ORIGIN to the actual private OMS origin befo
 
 ## Release checks
 
-Build with npm ci and npm run build in a separate checkout at the target revision. Keep a database backup and both prior builds. Verify pending migrations before switching releases. The chat drawings migration adds three MIME types to the existing private chat bucket. EPS uses Ghostscript and CorelDRAW conversion uses LibreOffice Draw. Check that gs and soffice are available to the service.
+Build with npm ci and npm run build in a separate checkout at the target revision. Keep a database backup and both prior builds. Verify pending migrations before switching releases. The chat drawings migration adds three MIME types to the existing private chat bucket. EPS uses Ghostscript and CorelDRAW conversion uses LibreOffice Draw with the Debian python3-uno package. Verify the bridge with `/usr/bin/python3 -I -c "import uno"`. Check that gs and soffice are available to the service.
 
 The private service runs build/index.js on port 3000. The optional HTTPS listener uses its own copy of build, node_modules, packages and package.json in /opt/oms-preview. Keep those files root-owned and readable by the dynamic service user. Refresh both builds together. Keep the environment file out of that directory.
 

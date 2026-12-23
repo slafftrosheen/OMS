@@ -10,10 +10,10 @@
   const pageList = $props.id();
   let native = $state(false);
   const detail = $derived($locale?.startsWith('lv')
-    ? {native: 'Vektoru priekšskatījums', action: 'Atveidot priekšskatījumu OMS serverī', retry: 'Mēģināt vēlreiz'}
+    ? {savedNote: 'Saglabātais attēls var būt novecojis.', native: 'Vektoru priekšskatījums', action: 'Atveidot priekšskatījumu OMS serverī', retry: 'Mēģināt vēlreiz'}
     : $locale?.startsWith('ru')
-      ? {native: 'Векторный просмотр', action: 'Создать предпросмотр на сервере OMS', retry: 'Повторить'}
-      : {native: 'Vector preview', action: 'Render a preview on the OMS server', retry: 'Try again'});
+      ? {savedNote: 'Сохранённое изображение может быть устаревшим.', native: 'Векторный просмотр', action: 'Создать предпросмотр на сервере OMS', retry: 'Повторить'}
+      : {savedNote: 'Saved image may be outdated.', native: 'Vector preview', action: 'Render a preview on the OMS server', retry: 'Try again'});
   let page = $state(1), book = $state.raw<Awaited<ReturnType<typeof openSavedCdrPages>>>(null);
   const last = $derived(book?.pageCount ?? MAX_CDR_PAGE);
   // Sparse packages can offer saved page numbers without building a long option list.
@@ -55,12 +55,13 @@
     return () => { job.controller.abort(); if (job.url) URL.revokeObjectURL(job.url); };
   });
 
-  // Check for a saved preview first. Never send an entire board to the converter.
+  // A saved Corel thumbnail may predate the current artwork. Only the local
+  // OMS curve proof can replace a fresh render on an explicitly opened file.
   $effect(() => {
-    if (!autoRender || compact || kind !== 'cdr' || checking || reading || thumbnail || problem || pdf || busy) return;
+    if (!autoRender || compact || kind !== 'cdr' || checking || reading || native || problem || pdf || busy) return;
     const job = active;
     const timer = setTimeout(() => {
-      if (job === active && !thumbnail && !reading && !checking && !problem) void render();
+      if (job === active && !native && !reading && !checking && !problem) void render();
     }, 180);
     return () => clearTimeout(timer);
   });
@@ -111,7 +112,7 @@
 <div class="vector-preview" class:compact data-vector-preview={kind} aria-busy={busy || checking || reading}>
   <div class="controls">
     <strong class="format">{kind.toUpperCase()}</strong>
-    {#if kind === 'cdr' && !native && !checking}
+    {#if kind === 'cdr' && !native && !checking && last > 1}
       <button class="tag" type="button" aria-label={copy.previous} title={copy.previous} disabled={page <= 1} onclick={() => page--}>‹</button>
       <label>{copy.page} <input type="number" min="1" max={last} step="1" value={page} list={pageHints.length ? pageList : undefined}
         onchange={event => choose(event.currentTarget)} onkeydown={event => {
@@ -142,7 +143,7 @@
       <p role="alert">{copy.failed}</p>
     {/await}
     {/if}
-  {:else if thumbnail}
+  {:else if thumbnail && (native || !autoRender || problem)}
     <figure>
       {#if compact}
         <img src={thumbnail} alt={name} draggable="false" onerror={() => { thumbnail = ''; native = false; }} />
@@ -153,10 +154,11 @@
           onerror={() => { thumbnail = ''; native = false; }} />
       </ArtworkViewport>
       {/if}
-      <figcaption>{native ? detail.native : cover ? copy.cover : copy.saved + ' · ' + page}</figcaption>
+      <figcaption><span>{native ? detail.native : cover ? copy.cover : copy.saved + ' · ' + page}</span>
+      {#if !native}<span class="saved-note">{detail.savedNote}</span>{/if}</figcaption>
     </figure>
   {:else if !problem}
-    <p role="status" class="waiting">{busy ? copy.rendering : checking || reading ? labels.loading : kind === 'cdr' ? copy.unavailable : detail.action}</p>
+    <p role="status" class="waiting">{busy || (autoRender && !checking && !reading) ? copy.rendering : checking || reading ? labels.loading : kind === 'cdr' ? copy.unavailable : detail.action}</p>
   {/if}
 </div>
 
@@ -177,10 +179,11 @@
   .compact .controls label,.compact input{font-size:12px}
   .compact .controls button{font-size:12px}
   .compact .waiting{margin:auto}
+  .saved-note{display:block}
   figcaption{font-size:.8rem;color:var(--ink-secondary,var(--muted))}
   .controls{display:flex;align-items:center;justify-content:center;gap:.5rem;flex-wrap:wrap}
   .controls label{display:flex;align-items:center;gap:.4rem}
-  input{width:5em;color:inherit;background:var(--panel);border:1px solid var(--border);border-radius:.25rem;padding:.25rem}
+  .controls input{width:5em;color:inherit;background:var(--panel);border:1px solid var(--border);border-radius:.25rem;padding:.25rem}
   figure{margin:0}
   img{display:block;width:100%;height:100%;object-fit:contain}
   p,figcaption{margin:.5rem 0}

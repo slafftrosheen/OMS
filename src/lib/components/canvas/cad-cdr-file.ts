@@ -68,7 +68,7 @@ export async function openCdrPages(source: { size: number; read(start: number, e
   let content = false, cover: string | undefined, metadata: string | undefined;
   for (const entry of archive.entries.values()) {
     if (/^content\/(?:riffData\.cdr|root\.dat)$/i.test(entry.name) && entry.length >= 12) content = true;
-    else if (/^META-INF\/metadata\.xml$/i.test(entry.name)) metadata = entry.name;
+    else if (/^(?:META-INF|metadata)\/metadata\.xml$/i.test(entry.name)) metadata = entry.name;
     else if (entry.length >= 45 && Math.max(entry.length, entry.compressed) <= 4 * 1024 * 1024) {
       if (/^previews\/thumbnail\.png$/i.test(entry.name)) cover = entry.name;
       const match = /^previews\/page([1-9]\d{0,3})\.png$/i.exec(entry.name);
@@ -84,7 +84,8 @@ export async function openCdrPages(source: { size: number; read(start: number, e
       const xml = new TextDecoder().decode(bytes);
       if (!/<!DOCTYPE|<!ENTITY|\0/i.test(xml)) {
         const doc = new DOMParser().parseFromString(xml, 'application/xml');
-        const field = doc.getElementsByTagNameNS('http://namespace.corel.com/cdr/metadata/1.0/fileinfo/', 'NumPages')[0];
+        const field = doc.getElementsByTagNameNS('http://namespace.corel.com/cdr/metadata/1.0/fileinfo/', 'NumPages')[0] ??
+          doc.getElementsByTagNameNS('http://namespace.corel.com/Cdr/metadata', 'NumPages')[0];
         const count = Number(field?.textContent);
         if (!doc.querySelector('parsererror') && Number.isInteger(count) && count >= (pages.at(-1) ?? 1) && count <= MAX_CDR_PAGE)
           pageCount = count;

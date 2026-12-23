@@ -3,7 +3,7 @@ import { vectorPayloadKind, vectorUploadPayload } from './cad-vector-file';
 import { drawingFileKind } from './drawing-file-types';
 
 const conversionCodes = new Set([
-  'format', 'page', 'font', 'conversion', 'cdr-conversion', 'converter-unavailable', 'cdr-converter-unavailable',
+  'format', 'page', 'font', 'conversion', 'cdr-conversion', 'cdr-empty', 'converter-unavailable', 'cdr-converter-unavailable',
   'cancelled', 'busy', 'timeout', 'vector-input-limit', 'vector-output-limit',
 ]);
 

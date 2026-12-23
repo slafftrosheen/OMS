@@ -876,6 +876,7 @@ export function vectorError(error: unknown): string {
         "converter-unavailable": "unavailable",
         "cdr-converter-unavailable": "cdr-converter-unavailable",
         "cdr-conversion": "cdr-conversion",
+        "cdr-empty": "empty",
         font: "fontError",
         page: "pageError",
         format: "vector-format",

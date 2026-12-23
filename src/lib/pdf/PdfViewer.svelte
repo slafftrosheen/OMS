@@ -18,7 +18,7 @@
   const minZoom = .001;
   let fitMode = $state(true);
   const scale = $derived(fitMode ? fittedScale : manualScale);
-  let fitWidth = $state(0);
+  let fitWidth = $state(0), fitHeight = $state(0);
   let mounted = $state(false), visible = $state(false), full = $state(false);
   let restoreViewer: ((restore?: boolean) => void) | undefined;
   const viewLabels = $derived($locale?.startsWith('ru') ? { fit: 'По ширине', full: 'Во весь экран' } :
@@ -41,6 +41,7 @@
   function setZoom(value: number) {
     manualScale = boundedZoom(Math.round(value * 10000) / 10000);
     fitMode = false;
+    if (proof) return;
     try {
       localStorage.setItem('rf_pdf_zoom', String(manualScale));
       localStorage.setItem('rf_pdf_zoom_mode', 'manual');
@@ -48,6 +49,7 @@
   }
   function selectFit() {
     fitMode = true;
+    if (proof) return;
     try { localStorage.setItem('rf_pdf_zoom_mode', 'fit'); } catch { /* Preference storage is optional. */ }
   }
   function closeViewer() {
@@ -63,14 +65,20 @@
   onMount(() => {
     try {
       const saved = localStorage.getItem('rf_pdf_zoom');
-      if (saved && localStorage.getItem('rf_pdf_zoom_mode') === 'manual') { manualScale = boundedZoom(Number(saved)); fitMode = false; }
+      if (!proof && saved && localStorage.getItem('rf_pdf_zoom_mode') === 'manual') { manualScale = boundedZoom(Number(saved)); fitMode = false; }
     }
     catch { /* Use the supplied default when storage is unavailable. */ }
     manualScale = boundedZoom(manualScale);
     mounted = true;
-    const measure = () => { fitWidth = Math.max(0, (container?.clientWidth ?? 0) - 24); };
+    // Proofs are already opened explicitly. A long form may start below the fold.
+    if (proof) visible = true;
+    const measure = () => {
+      fitWidth = Math.max(0, (container?.clientWidth ?? 0) - 24);
+      fitHeight = Math.max(1, (hostEl?.clientHeight ?? 0) - (container?.offsetHeight ?? 0) - 20);
+    };
     const resize = new ResizeObserver(measure);
     if (container) { measure(); resize.observe(container); }
+    if (proof && hostEl) resize.observe(hostEl);
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { visible = true; observer.disconnect(); }
     }, { threshold: .1 });
@@ -102,6 +110,7 @@
   $effect(() => {
     const doc = pdfDoc, canvas = canvasEl, currentPage = pageNum;
     const width = fitMode ? fitWidth : null, maximum = maxZoom;
+    const height = proof && fitMode ? fitHeight : Infinity;
     const requestedZoom = width === null ? boundedZoom(manualScale, maximum) : 1;
     const token = ++paintGeneration;
     const previous = renderTask;
@@ -122,7 +131,8 @@
         if (!active || token !== paintGeneration) return;
         // Fit the page before allocating the backing canvas. A poster or a
         // mixed-size page never paints once at the previous page's zoom.
-        const zoom = width === null ? requestedZoom : boundedZoom(width / page.getViewport({ scale: 1 }).width, maximum);
+        const natural = page.getViewport({ scale: 1 });
+        const zoom = width === null ? requestedZoom : boundedZoom(Math.min(width / natural.width, height / natural.height), maximum);
         if (width !== null) fittedScale = zoom;
         const viewport = page.getViewport({ scale: zoom });
         const raster = pdfRasterSize(viewport.width, viewport.height, window.devicePixelRatio);
@@ -175,7 +185,7 @@
             onclick={() => setZoom(scale + Math.min(.2, scale / 4))}
             aria-label={$t('common.zoom_in')} disabled={scale >= maxZoom}>+
           </button>
-          <button class="tag" onclick={selectFit} aria-pressed={fitMode}>{viewLabels.fit}</button>
+          <button class="tag" onclick={selectFit} aria-pressed={fitMode}>{proof ? ($locale?.startsWith('lv') ? 'Ietilpināt lapu' : $locale?.startsWith('ru') ? 'Вся страница' : 'Fit page') : viewLabels.fit}</button>
         </div>
         <button class="tag" data-pdf-expand aria-expanded={full} onclick={toggleExpanded}>{full ? $t('common.close') : viewLabels.full}</button>
       </div>

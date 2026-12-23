@@ -243,11 +243,12 @@ Review also lists live text, masks, filters, markers, and strokes with nonunifor
 
 ## Deployment
 
-The Docker image includes Ghostscript and LibreOffice Draw. On the Debian/Ubuntu systemd host, install both distribution packages before using CDR, EPS, or PDF text outlining.
+The Docker image includes Ghostscript and LibreOffice Draw. On the Debian/Ubuntu systemd host, install the distribution packages below before using CDR, EPS, or PDF text outlining.
 
 ```sh
 sudo apt-get update
-sudo apt-get install ghostscript libreoffice-draw
+sudo apt-get install ghostscript libreoffice-draw python3-uno
+/usr/bin/python3 -I -c "import uno"
 gs --version
 soffice --version
 npm ci
@@ -256,6 +257,8 @@ sudo systemctl restart reclame-oms.service
 ```
 
 After applying a CDR import, open **CAD → Files → Original CorelDRAW files**. Each entry names the source file and the imported page. **Download verified original** returns the original file, including its other pages and native effects. The panel reports when the imported objects or their placement have changed. Every download checks its exact size and SHA-256 hash. **Locate original on disk** provides the same verification if the attachment is unavailable.
+
+On the Pi, Draw measures the selected page before export. When the drawing extends beyond the paper, OMS uses the bounds of all objects on that page with a 2 mm margin. Distances and physical scale are preserved. The adjusted sheet includes objects on the pasteboard. Confirm the sheet size before production. Neither the source file nor its embedded previews are modified.
 
 **Use source sheet size and original positions** restores the selected CDR page’s physical dimensions and places its paths relative to the top-left sheet origin. The preview lists the source dimensions. Applying the import updates the active sheet and adds the paths in one undo step. Leaving this option clear places the artwork at the drop point or viewport center.
 
