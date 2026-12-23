@@ -494,7 +494,7 @@ test('the PDF card and its full viewer share one live source', async ({page}) =>
   }
 });
 
-test('a production CDR card switches saved pages before requesting a full render', async ({ page }) => {
+test('a production CDR card renders current pages on open and labels saved images after access denial', async ({ page }) => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64');
   const metadata = Buffer.from('<x xmlns="http://namespace.corel.com/cdr/metadata/1.0/fileinfo/"><NumPages>2</NumPages></x>');
   const source = Buffer.from(archive([
@@ -511,15 +511,19 @@ test('a production CDR card switches saved pages before requesting a full render
   await page.goto('/order-canvas-bridge.html');
   await expect(page.getByTestId('editor-mounts')).toHaveText('1', { timeout: 45000 });
   await page.evaluate(() => (window as any).__orderCanvasBridge.focusFileCard('cdr-proof', 'Cut layout.cdr', 'application/vnd.corel-draw'));
+  await expect(page.locator('[data-vector-card=cdr] img')).toBeVisible();
+  expect(converted).toEqual([]);
   await page.getByRole('button', {name: 'Open Cut layout.cdr', exact: true}).click();
   const dialog = page.getByRole('dialog', {name: 'Cut layout.cdr'});
   await expect(dialog.getByText('Saved page preview · 1')).toBeVisible();
+  await expect(dialog.getByText('Saved image may be outdated.')).toBeVisible();
+  expect(converted).toEqual(['1']);
   await dialog.getByRole('button', {name: 'Next page', exact: true}).click();
   await expect(dialog.getByText('Saved page preview · 2')).toBeVisible();
   await expect(dialog.getByRole('button', {name: 'Next page', exact: true})).toBeDisabled();
-  expect(converted).toEqual([]);
-  await dialog.getByRole('button', {name: 'Render page'}).click();
+  expect(converted).toEqual(['1','2']);
+  await dialog.getByRole('button', {name: 'Try again'}).click();
+  await expect.poll(() => converted.slice()).toEqual(['1', '2', '2']);
   await expect(dialog.getByRole('alert')).toContainText('Server rendering');
-  expect(converted).toEqual(['2']);
   await expect(dialog.getByRole('img', {name: 'Cut layout.cdr'})).toBeVisible();
 });
