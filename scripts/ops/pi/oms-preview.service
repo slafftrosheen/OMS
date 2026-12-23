@@ -1,0 +1,22 @@
+[Unit]
+Description=OMS temporary login-only HTTPS listener
+After=docker.service network-online.target
+ConditionPathExists=/run/oms-preview/origin
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/oms-preview
+EnvironmentFile=/opt/reclame-oms/.env
+Environment=HOME=/tmp
+ExecStart=/usr/bin/node listener.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+UMask=0077

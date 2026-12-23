@@ -1,0 +1,17 @@
+[Unit]
+Description=Reclame Fabriek OMS (SvelteKit adapter-node)
+After=network-online.target docker.service
+
+[Service]
+WorkingDirectory=/opt/reclame-oms
+EnvironmentFile=/opt/reclame-oms/.env
+# Explicitly set the origin, port, and host for adapter-node
+Environment="ORIGIN=http://127.0.0.1:3000"
+Environment="PORT=3000"
+Environment="HOST=0.0.0.0"
+Environment="BODY_SIZE_LIMIT=32M"
+ExecStart=/usr/bin/node build/index.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

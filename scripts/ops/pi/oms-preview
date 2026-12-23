@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd /
+test "$EUID" = 0 || { echo "Run with sudo oms-preview $1"; exit 1; }
+case "${1:-status}" in
+  stop)
+    systemctl stop oms-quick-tunnel.service oms-preview.service
+    echo 'Temporary URL offline.'
+    ;;
+  status)
+    if systemctl is-active --quiet oms-quick-tunnel.service && systemctl is-active --quiet oms-preview.service && curl --noproxy '*' -sf --max-time 4 http://127.0.0.1:20381/ready >/dev/null; then
+      cat /run/oms-preview/origin
+    else
+      echo 'Temporary link not ready.'
+      exit 1
+    fi
+    ;;
+  start)
+    if systemctl is-active --quiet oms-quick-tunnel; then
+      echo 'Tunnel is already running. Check status or stop it first.'
+      exit 1
+    fi
+    systemctl stop oms-preview
+    if ss -H -ltn 'sport = :3080' | grep -q .; then echo 'Port 3080 is already in use.'; exit 1; fi
+    install -d -o root -g root -m 755 /run/oms-preview
+    trap 'systemctl stop oms-quick-tunnel oms-preview' ERR
+    systemctl start oms-quick-tunnel
+    id=$(systemctl show -p InvocationID --value oms-quick-tunnel)
+    for n in {1..45}; do
+      url=$(journalctl "_SYSTEMD_INVOCATION_ID=$id" --no-pager -o cat | grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' | head -1 || true)
+      if [[ -n "$url" ]] && curl --noproxy '*' -sf --max-time 2 http://127.0.0.1:20381/ready >/dev/null; then break; fi
+      sleep 1
+    done
+    test -n "$url"
+    printf '%s\n' "$url" >/run/oms-preview/origin
+    chmod 644 /run/oms-preview/origin
+    systemctl start oms-preview
+    curl -fsS --retry 8 --retry-connrefused --retry-delay 2 --max-time 12 -o /dev/null -H "Host: ${url#https://}" http://127.0.0.1:3080/login
+    test "$(curl -sS -H "Host: ${url#https://}" -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/api/orders)" = 401
+    echo "$url"
+    ;;
+  *) echo 'Usage: sudo oms-preview {status|stop|start}'; exit 2 ;;
+esac

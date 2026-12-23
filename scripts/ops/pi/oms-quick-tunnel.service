@@ -1,0 +1,14 @@
+[Unit]
+Description=Temporary Cloudflare Quick Tunnel for OMS
+After=network-online.target
+[Service]
+DynamicUser=yes
+Environment=HOME=/tmp
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20381 --protocol http2 --url http://127.0.0.1:3080
+Restart=no
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
